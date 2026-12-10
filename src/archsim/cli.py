@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any, Literal
@@ -64,14 +65,18 @@ def _load_spec(
             return parse_architecture_text(text, fmt=fmt, use_llm=use_llm, allow_fallback=allow_fallback)
         if source:
             p = Path(source)
-            if p.exists():
+            try:
+                path_exists = p.exists()
+            except OSError:
+                path_exists = False
+            if path_exists:
                 return parse_architecture_path(p, fmt=fmt, use_llm=use_llm, allow_fallback=allow_fallback)
             # Treat non-existent source string as inline natural language description
             return parse_architecture_text(source, fmt=fmt, use_llm=use_llm, allow_fallback=allow_fallback)
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
-    except (ValueError, yaml.YAMLError, FileNotFoundError) as exc:
+    except (ValidationError, ValueError, yaml.YAMLError, FileNotFoundError) as exc:
         console.print(f"[bold red]Input Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
     raise typer.BadParameter("Provide either a file/directory path or --text.")
@@ -121,7 +126,7 @@ def _load_custom_scenarios(
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
-    except (ValueError, yaml.YAMLError, FileNotFoundError) as exc:
+    except (ValidationError, ValueError, yaml.YAMLError, FileNotFoundError) as exc:
         console.print(f"[bold red]Input Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
     return merged
@@ -195,16 +200,16 @@ def cmd_predict(
         use_llm=use_llm,
         allow_fallback=not strict_llm,
     )
-    cfg = ScaleConfig(
-        preset=scale,
-        total_actors=total_actors,
-        scale_multiplier=multiplier,
-        category_overrides=_parse_overrides(override),
-        threat_ratio=threat_ratio,
-        attack_scenarios=scenario,
-        seed=seed,
-    )
     try:
+        cfg = ScaleConfig(
+            preset=scale,
+            total_actors=total_actors,
+            scale_multiplier=multiplier,
+            category_overrides=_parse_overrides(override),
+            threat_ratio=threat_ratio,
+            attack_scenarios=scenario,
+            seed=seed,
+        )
         pred = predict_actors(
             spec,
             cfg,
@@ -215,7 +220,7 @@ def cmd_predict(
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
-    except ValueError as exc:
+    except (ValidationError, ValueError) as exc:
         console.print(f"[bold red]Input Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
@@ -281,18 +286,18 @@ def cmd_generate(
         use_llm=use_llm,
         allow_fallback=not strict_llm,
     )
-    cfg = ScaleConfig(
-        preset=scale,
-        total_actors=total_actors,
-        scale_multiplier=multiplier,
-        category_overrides=_parse_overrides(override),
-        threat_ratio=threat_ratio,
-        attack_scenarios=scenario,
-        duration_minutes=duration,
-        events_per_actor=events_per_actor,
-        seed=seed,
-    )
     try:
+        cfg = ScaleConfig(
+            preset=scale,
+            total_actors=total_actors,
+            scale_multiplier=multiplier,
+            category_overrides=_parse_overrides(override),
+            threat_ratio=threat_ratio,
+            attack_scenarios=scenario,
+            duration_minutes=duration,
+            events_per_actor=events_per_actor,
+            seed=seed,
+        )
         stream = stream_telemetry(
             spec,
             cfg,
@@ -305,7 +310,7 @@ def cmd_generate(
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
-    except ValueError as exc:
+    except (ValidationError, ValueError) as exc:
         console.print(f"[bold red]Input Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
@@ -388,7 +393,7 @@ def _build_sink(
         line_fmt: Literal["syslog", "cef"] = "cef" if resolved_fmt == "cef" else "syslog"
         return SyslogSink(host=host, port=port, protocol=proto, line_format=line_fmt, strip_labels=strip_labels)
     if sink_kind == "splunk-hec":
-        hec_token = token or os.environ.get("SPLUNK_HEC_TOKEN") or ""
+        hec_token = (token if token is not None else (os.environ.get("SPLUNK_HEC_TOKEN") or "")).strip()
         return SplunkHECSink(
             url=target,
             token=hec_token,
@@ -398,18 +403,23 @@ def _build_sink(
             verify_tls=verify_tls,
         )
     if sink_kind == "opensearch":
+        cleaned_user = username.strip() if username is not None else None
+        cleaned_pwd = password if password else None
         if username is not None or password is not None:
             api_key = token
-            os_user = username
-            os_pwd = password
+            os_user = cleaned_user
+            os_pwd = cleaned_pwd
         else:
-            api_key = token or os.environ.get("OPENSEARCH_API_KEY")
+            env_key = (os.environ.get("OPENSEARCH_API_KEY") or "").strip()
+            api_key = (token.strip() if token else None) or env_key or None
             if api_key:
                 os_user = None
                 os_pwd = None
             else:
-                os_user = os.environ.get("OPENSEARCH_USERNAME")
-                os_pwd = os.environ.get("OPENSEARCH_PASSWORD") if os_user else None
+                env_user = (os.environ.get("OPENSEARCH_USERNAME") or "").strip()
+                env_pwd = os.environ.get("OPENSEARCH_PASSWORD") or ""
+                os_user = env_user or None
+                os_pwd = (env_pwd or None) if os_user else None
         return OpenSearchSink(
             url=target,
             index=index,
@@ -466,24 +476,8 @@ def cmd_replay(
         use_llm=use_llm,
         allow_fallback=not strict_llm,
     )
-    cfg = ScaleConfig(
-        preset=scale,
-        total_actors=total_actors,
-        threat_ratio=threat_ratio,
-        attack_scenarios=scenario,
-        duration_minutes=duration,
-        events_per_actor=events_per_actor,
-        seed=seed,
-    )
     try:
-        stream = stream_telemetry(
-            spec,
-            cfg,
-            use_llm=use_llm,
-            allow_fallback=not strict_llm,
-            custom_scenarios=custom_map or None,
-        )
-        with _build_sink(
+        sink_client = _build_sink(
             sink,
             target,
             export_fmt=export_fmt,
@@ -493,7 +487,24 @@ def cmd_replay(
             password=password,
             index=index,
             verify_tls=not insecure,
-        ) as sink_client:
+        )
+        with sink_client:
+            cfg = ScaleConfig(
+                preset=scale,
+                total_actors=total_actors,
+                threat_ratio=threat_ratio,
+                attack_scenarios=scenario,
+                duration_minutes=duration,
+                events_per_actor=events_per_actor,
+                seed=seed,
+            )
+            stream = stream_telemetry(
+                spec,
+                cfg,
+                use_llm=use_llm,
+                allow_fallback=not strict_llm,
+                custom_scenarios=custom_map or None,
+            )
             report = replay_events(
                 stream,
                 sink_client,
@@ -507,7 +518,7 @@ def cmd_replay(
     except SinkError as exc:
         console.print(f"[bold red]Sink Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
-    except ValueError as exc:
+    except (ValidationError, ValueError) as exc:
         console.print(f"[bold red]Input Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 
@@ -522,42 +533,48 @@ def cmd_replay(
         raise typer.Exit(code=1)
 
 
+def _iter_json_or_ndjson_lines(lines: Iterable[str], source_label: str, model_cls: type[SecurityEvent] | type[DetectionAlert]) -> Iterator[Any]:
+    it = iter(lines)
+    first_line: str | None = None
+    for raw in it:
+        if raw.strip():
+            first_line = raw
+            break
+    if first_line is None:
+        return
+    if first_line.lstrip().startswith("["):
+        buf = [first_line, *list(it)]
+        try:
+            raw_items = json.loads("".join(buf))
+        except json.JSONDecodeError as exc:
+            raise ValueError(f"Invalid JSON array in {source_label}: {exc}") from exc
+        if not isinstance(raw_items, list):
+            raise ValueError(f"Expected JSON array in {source_label}.")
+        for idx, item in enumerate(raw_items, start=1):
+            try:
+                yield model_cls.model_validate(item)
+            except ValidationError as exc:
+                raise ValueError(f"Invalid {model_cls.__name__} at index {idx} in {source_label}: {exc}") from exc
+        return
+
+    for line_no, raw in enumerate([first_line, *it], start=1):
+        stripped = raw.strip()
+        if not stripped:
+            continue
+        try:
+            yield model_cls.model_validate_json(stripped)
+        except (ValidationError, ValueError) as exc:
+            raise ValueError(f"Invalid {model_cls.__name__} at {source_label}:{line_no}: {exc}") from exc
+
+
 def _iter_json_or_ndjson(path: Path, model_cls: type[SecurityEvent] | type[DetectionAlert]) -> Iterator[Any]:
+    if str(path) in ("-", "/dev/stdin"):
+        yield from _iter_json_or_ndjson_lines(sys.stdin, str(path), model_cls)
+        return
     if not path.is_file():
         raise ValueError(f"File does not exist: {path}")
     with path.open("r", encoding="utf-8") as fh:
-        first_char = ""
-        while True:
-            ch = fh.read(1)
-            if not ch:
-                break
-            if not ch.isspace():
-                first_char = ch
-                break
-        if not first_char:
-            return
-        fh.seek(0)
-        if first_char == "[":
-            try:
-                raw_items = json.load(fh)
-            except json.JSONDecodeError as exc:
-                raise ValueError(f"Invalid JSON array in {path}: {exc}") from exc
-            if not isinstance(raw_items, list):
-                raise ValueError(f"Expected JSON array in {path}.")
-            for idx, item in enumerate(raw_items, start=1):
-                try:
-                    yield model_cls.model_validate(item)
-                except ValidationError as exc:
-                    raise ValueError(f"Invalid {model_cls.__name__} at index {idx} in {path}: {exc}") from exc
-            return
-        for line_no, line in enumerate(fh, start=1):
-            stripped = line.strip()
-            if not stripped:
-                continue
-            try:
-                yield model_cls.model_validate_json(stripped)
-            except (ValidationError, ValueError) as exc:
-                raise ValueError(f"Invalid {model_cls.__name__} at {path}:{line_no}: {exc}") from exc
+        yield from _iter_json_or_ndjson_lines(fh, str(path), model_cls)
 
 
 def _load_events_file(path: Path) -> Iterator[SecurityEvent]:
@@ -650,7 +667,7 @@ def cmd_benchmark(
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
-    except (ValueError, yaml.YAMLError, FileNotFoundError) as exc:
+    except (ValidationError, ValueError, yaml.YAMLError, FileNotFoundError) as exc:
         console.print(f"[bold red]Benchmark Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
 

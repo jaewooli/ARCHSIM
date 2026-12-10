@@ -63,7 +63,7 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
         NetworkZone.MANAGEMENT, "restricted", "openssh", (LogSourceType.SSH_AUTH, LogSourceType.FIREWALL)
     ),
     AssetType.MICROSERVICE: AssetMetadata(
-        NetworkZone.PRIVATE_APP, "internal", "grpc_svc", (LogSourceType.HTTP_ACCESS, LogSourceType.K8S_AUDIT)
+        NetworkZone.PRIVATE_APP, "internal", "grpc_svc", (LogSourceType.HTTP_ACCESS,)
     ),
     # Identity & Access
     AssetType.IDP_SSO: AssetMetadata(
@@ -172,14 +172,11 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
         description="Compromised employee endpoint receives malicious attachment/link, spawns encoded PowerShell via Office, runs discovery & LSASS access, and beacons to C2.",
         actor_category=ActorCategory.COMPROMISED_ENDPOINT,
         mitre_tactics=("Initial Access", "Execution", "Discovery", "Credential Access", "Command and Control"),
-        mitre_techniques=("T1566.001", "T1059.001", "T1087", "T1003.001", "T1071.001"),
+        mitre_techniques=("T1566.001", "T1059.001", "T1087", "T1003.001", "T1071.004", "T1071.001"),
         required_any_assets=(
             AssetType.WORKSTATION,
             AssetType.EDR,
             AssetType.EMAIL_GATEWAY,
-            AssetType.ACTIVE_DIRECTORY,
-            AssetType.IDP_SSO,
-            AssetType.VPN,
         ),
         required_log_sources=(
             LogSourceType.EMAIL_SECURITY,
@@ -193,14 +190,13 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
         name="Off-Hours Insider Privilege Abuse & Bulk Data Exfiltration",
         description="Authenticated internal user or admin abuses off-hours access to query large database tables or download bulk object storage files and escalate IAM permissions.",
         actor_category=ActorCategory.INSIDER_THREAT,
-        mitre_tactics=("Persistence", "Collection", "Exfiltration"),
-        mitre_techniques=("T1098", "T1530", "T1048"),
+        mitre_tactics=("Initial Access", "Persistence", "Collection", "Exfiltration"),
+        mitre_techniques=("T1078", "T1098", "T1530", "T1048"),
         required_any_assets=(
             AssetType.DATABASE,
             AssetType.OBJECT_STORAGE,
             AssetType.DATA_WAREHOUSE,
             AssetType.IAM,
-            AssetType.BASTION,
             AssetType.WORKSTATION,
         ),
         required_log_sources=(
@@ -215,21 +211,17 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
         name="Compromised Service Account / CI-CD Token Lateral Movement & Secret Dump",
         description="Hijacked service account or CI/CD runner token lists Kubernetes secrets, accesses Secrets Manager, and attempts anomalous cloud API calls.",
         actor_category=ActorCategory.COMPROMISED_SERVICE,
-        mitre_tactics=("Credential Access", "Lateral Movement", "Execution"),
-        mitre_techniques=("T1552.007", "T1021", "T1609"),
+        mitre_tactics=("Credential Access", "Discovery", "Execution"),
+        mitre_techniques=("T1552.007", "T1087.004", "T1609"),
         required_any_assets=(
             AssetType.KUBERNETES,
-            AssetType.MICROSERVICE,
-            AssetType.CICD,
             AssetType.SECRETS_MANAGER,
             AssetType.IAM,
-            AssetType.SERVERLESS,
         ),
         required_log_sources=(
             LogSourceType.K8S_AUDIT,
             LogSourceType.CLOUD_AUDIT,
             LogSourceType.IAM_AUDIT,
-            LogSourceType.CICD_AUDIT,
         ),
     ),
     "ransomware_encryption_chain": AttackScenarioSpec(
@@ -273,8 +265,11 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
             AssetType.API_GATEWAY,
             AssetType.WEB_APP,
             AssetType.LOAD_BALANCER,
+            AssetType.WAF,
             AssetType.SERVERLESS,
-            AssetType.VM_SERVER,
+            AssetType.KUBERNETES,
+            AssetType.OBJECT_STORAGE,
+            AssetType.IAM,
         ),
         required_log_sources=(
             LogSourceType.HTTP_ACCESS,
@@ -319,13 +314,12 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
         description="Compromised Kubernetes workload deploys a privileged hostPath pod, breaks out to the Linux host namespace via nsenter, and reads /host/etc/shadow.",
         actor_category=ActorCategory.COMPROMISED_SERVICE,
         mitre_tactics=("Execution", "Privilege Escalation", "Credential Access"),
-        mitre_techniques=("T1609", "T1611", "T1003.008"),
-        required_any_assets=(AssetType.KUBERNETES, AssetType.MICROSERVICE),
+        mitre_techniques=("T1610", "T1611", "T1003.008"),
+        required_any_assets=(AssetType.KUBERNETES, AssetType.VM_SERVER),
         required_log_sources=(
             LogSourceType.K8S_AUDIT,
             LogSourceType.EDR_PROCESS,
             LogSourceType.EDR_FILE,
-            LogSourceType.CLOUD_AUDIT,
         ),
     ),
 }

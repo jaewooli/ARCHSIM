@@ -65,6 +65,9 @@ detection:
       - PutRolePolicy
       - CreateAccessKey
     policy_arn|contains: AdministratorAccess
+  sel_iam_inline:
+    eventName: PutRolePolicy
+    policy_name|contains: Admin
   sel_iam_key:
     eventName:
       - CreateAccessKey
@@ -72,7 +75,7 @@ detection:
   sel_secrets:
     eventName: GetSecretValue
     secret_ids_accessed|exists: true
-  condition: sel_iam_admin or sel_iam_key or sel_secrets
+  condition: sel_iam_admin or sel_iam_inline or sel_iam_key or sel_secrets
 ---
 title: Kubernetes Privileged Container Breakout & Secret Harvesting
 id: archsim-k8s-container-escape

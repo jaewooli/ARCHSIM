@@ -41,14 +41,35 @@ class SinkDeliveryReport(BaseModel):
 
 
 _OPENSEARCH_INDEX_RE = re.compile(r"^[a-z0-9][a-z0-9._-]{0,254}$")
+_MAX_HTTP_BATCH_BYTES = 4_500_000
 
 
 def _validate_http_url(url: str) -> str:
     cleaned = url.strip()
     parsed = urlparse(cleaned)
-    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+    if parsed.scheme not in ("http", "https") or not parsed.netloc or not parsed.hostname:
         raise SinkError(f"Invalid HTTP(S) sink URL '{url}'. Expected http:// or https:// URL.")
     return cleaned
+
+
+def _redact_url_credentials(url: str) -> str:
+    """Return URL with userinfo (username/password) stripped for safe display/logging."""
+    parsed = urlparse(url)
+    if parsed.username is None and parsed.password is None:
+        return url
+    host = parsed.hostname or ""
+    if ":" in host and not host.startswith("["):
+        host = f"[{host}]"
+    netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+    return urlunparse(parsed._replace(netloc=netloc))
+
+
+def _extract_url_secrets(url: str) -> tuple[str, ...]:
+    parsed = urlparse(url)
+    out: list[str] = []
+    if parsed.password:
+        out.append(parsed.password)
+    return tuple(out)
 
 
 def _append_url_path(url: str, suffix: str, *, only_if_root: bool = False) -> str:
@@ -71,6 +92,19 @@ def _scrub_secrets(text: str, secrets: tuple[str, ...]) -> str:
     return cleaned
 
 
+def _retry_delay_seconds(resp: httpx.Response | None, attempt: int) -> float:
+    if resp is not None and resp.status_code in (429, 503):
+        ra = resp.headers.get("Retry-After")
+        if ra is not None:
+            try:
+                val = float(ra.strip())
+                if math.isfinite(val) and val >= 0:
+                    return min(10.0, val)
+            except ValueError:
+                pass
+    return min(1.0, 0.2 * attempt)
+
+
 def _post_with_retries(
     client: httpx.Client,
     url: str,
@@ -90,12 +124,12 @@ def _post_with_retries(
             if attempt >= max_retries:
                 raise SinkError(f"HTTP sink delivery error: {_scrub_secrets(str(exc), secrets)}") from exc
             attempt += 1
-            sleep_fn(min(1.0, 0.2 * attempt))
+            sleep_fn(_retry_delay_seconds(None, attempt))
             continue
 
         if resp.status_code in (429, 500, 502, 503, 504) and attempt < max_retries:
             attempt += 1
-            sleep_fn(min(1.0, 0.2 * attempt))
+            sleep_fn(_retry_delay_seconds(resp, attempt))
             continue
         if resp.status_code >= 400:
             body_preview = _scrub_secrets(resp.text[:240], secrets)
@@ -140,8 +174,12 @@ class SyslogSink(TelemetrySink):
             raise SinkError("Syslog host must not be empty.")
         if not (1 <= port <= 65535):
             raise SinkError(f"Invalid Syslog port '{port}'. Expected 1..65535.")
+        if protocol not in ("udp", "tcp"):
+            raise SinkError(f"SyslogSink protocol must be 'udp' or 'tcp', got '{protocol}'.")
         if line_format not in ("syslog", "cef"):
             raise SinkError(f"SyslogSink line_format must be 'syslog' or 'cef', got '{line_format}'.")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise SinkError("SyslogSink timeout_seconds must be a finite number > 0.")
 
         self.host = cleaned_host
         self.port = port
@@ -255,9 +293,12 @@ class SplunkHECSink(TelemetrySink):
         cleaned_index = index.strip()
         if not cleaned_index:
             raise SinkError("Splunk HEC index must not be empty.")
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise SinkError("SplunkHECSink timeout_seconds must be a finite number > 0.")
 
         self.url = hec_url
         self._token = sec_token
+        self._url_secrets = _extract_url_secrets(hec_url)
         self.index = cleaned_index
         self.sourcetype = sourcetype
         self.source = source
@@ -266,7 +307,7 @@ class SplunkHECSink(TelemetrySink):
         self.max_retries = max(0, max_retries)
         self._sleep_fn = sleep_fn
         self.sink_type = "splunk-hec"
-        self.target = hec_url
+        self.target = _redact_url_credentials(hec_url)
         self._client = httpx.Client(
             verify=verify_tls,
             timeout=timeout_seconds,
@@ -294,12 +335,31 @@ class SplunkHECSink(TelemetrySink):
                 "event": self._encode_event(ev),
             }
             lines.append(json.dumps(envelope, ensure_ascii=False))
-        body = ("\n".join(lines) + "\n").encode("utf-8")
+
         secret = self._token.get_secret_value()
+        all_secrets = (secret, *self._url_secrets)
         headers = {
             "Authorization": f"Splunk {secret}",
             "Content-Type": "application/json",
         }
+
+        total_bytes = 0
+        chunk: list[str] = []
+        chunk_bytes = 0
+        for line in lines:
+            line_bytes = len(line.encode("utf-8")) + 1
+            if chunk and chunk_bytes + line_bytes > _MAX_HTTP_BATCH_BYTES:
+                total_bytes += self._send_encoded_chunk(chunk, headers, all_secrets)
+                chunk.clear()
+                chunk_bytes = 0
+            chunk.append(line)
+            chunk_bytes += line_bytes
+        if chunk:
+            total_bytes += self._send_encoded_chunk(chunk, headers, all_secrets)
+        return total_bytes, 0, []
+
+    def _send_encoded_chunk(self, chunk: list[str], headers: dict[str, str], secrets: tuple[str, ...]) -> int:
+        body = ("\n".join(chunk) + "\n").encode("utf-8")
         resp = _post_with_retries(
             self._client,
             self.url,
@@ -307,7 +367,7 @@ class SplunkHECSink(TelemetrySink):
             headers=headers,
             max_retries=self.max_retries,
             sleep_fn=self._sleep_fn,
-            secrets=(secret,),
+            secrets=secrets,
         )
         try:
             payload = resp.json()
@@ -316,10 +376,10 @@ class SplunkHECSink(TelemetrySink):
         if isinstance(payload, dict) and payload.get("code", 0) != 0:
             detail = _scrub_secrets(
                 f"Splunk HEC error code={payload.get('code')}: {payload.get('text', '')}",
-                (secret,),
+                secrets,
             )
             raise SinkError(detail)
-        return len(body), 0, []
+        return len(body)
 
     def close(self) -> None:
         self._client.close()
@@ -351,8 +411,11 @@ class OpenSearchSink(TelemetrySink):
             raise SinkError(
                 f"Invalid OpenSearch index name '{index}'. Expected lowercase alphanumeric/._- starting with [a-z0-9]."
             )
+        if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+            raise SinkError("OpenSearchSink timeout_seconds must be a finite number > 0.")
 
         self.url = bulk_url
+        self._url_secrets = _extract_url_secrets(bulk_url)
         self.index = cleaned_index
         self._api_key = (
             api_key
@@ -381,7 +444,7 @@ class OpenSearchSink(TelemetrySink):
         self.max_retries = max(0, max_retries)
         self._sleep_fn = sleep_fn
         self.sink_type = "opensearch"
-        self.target = bulk_url
+        self.target = _redact_url_credentials(bulk_url)
 
         auth = (cleaned_user, pwd_val) if cleaned_user and pwd_val else None
         self._client = httpx.Client(
@@ -409,23 +472,59 @@ class OpenSearchSink(TelemetrySink):
     def send_batch(self, events: list[SecurityEvent]) -> tuple[int, int, list[str]]:
         if not events:
             return 0, 0, []
-        lines: list[str] = []
+        pairs: list[tuple[str, str]] = []
         for ev in events:
             action_meta = {"index": {"_index": self.index, "_id": ev.event_id}}
             doc = self._encode_doc(ev)
-            lines.append(json.dumps(action_meta, ensure_ascii=False))
-            lines.append(json.dumps(doc, ensure_ascii=False))
-        body = ("\n".join(lines) + "\n").encode("utf-8")
+            pairs.append((json.dumps(action_meta, ensure_ascii=False), json.dumps(doc, ensure_ascii=False)))
 
         headers: dict[str, str] = {"Content-Type": "application/x-ndjson"}
-        secrets: list[str] = []
+        secrets: list[str] = list(self._url_secrets)
         if self._api_key is not None and self._api_key.get_secret_value():
             key_val = self._api_key.get_secret_value()
             headers["Authorization"] = f"ApiKey {key_val}"
             secrets.append(key_val)
         if self._password is not None:
             secrets.append(self._password.get_secret_value())
+        secret_tuple = tuple(secrets)
 
+        total_bytes = 0
+        total_failed = 0
+        errors: list[str] = []
+        chunk_lines: list[str] = []
+        chunk_bytes = 0
+
+        for meta_line, doc_line in pairs:
+            pair_bytes = len(meta_line.encode("utf-8")) + len(doc_line.encode("utf-8")) + 2
+            if chunk_lines and chunk_bytes + pair_bytes > _MAX_HTTP_BATCH_BYTES:
+                c_bytes, c_failed, c_errs = self._send_bulk_chunk(chunk_lines, headers, secret_tuple)
+                total_bytes += c_bytes
+                total_failed += c_failed
+                for e in c_errs:
+                    if len(errors) < 5:
+                        errors.append(e)
+                chunk_lines.clear()
+                chunk_bytes = 0
+            chunk_lines.extend((meta_line, doc_line))
+            chunk_bytes += pair_bytes
+
+        if chunk_lines:
+            c_bytes, c_failed, c_errs = self._send_bulk_chunk(chunk_lines, headers, secret_tuple)
+            total_bytes += c_bytes
+            total_failed += c_failed
+            for e in c_errs:
+                if len(errors) < 5:
+                    errors.append(e)
+
+        return total_bytes, total_failed, errors
+
+    def _send_bulk_chunk(
+        self,
+        chunk_lines: list[str],
+        headers: dict[str, str],
+        secrets: tuple[str, ...],
+    ) -> tuple[int, int, list[str]]:
+        body = ("\n".join(chunk_lines) + "\n").encode("utf-8")
         resp = _post_with_retries(
             self._client,
             self.url,
@@ -433,7 +532,7 @@ class OpenSearchSink(TelemetrySink):
             headers=headers,
             max_retries=self.max_retries,
             sleep_fn=self._sleep_fn,
-            secrets=tuple(secrets),
+            secrets=secrets,
         )
         failed = 0
         errors: list[str] = []
@@ -447,7 +546,7 @@ class OpenSearchSink(TelemetrySink):
                         if isinstance(op_res, dict) and op_res.get("error"):
                             failed += 1
                             if len(errors) < 5:
-                                errors.append(str(op_res["error"])[:180])
+                                errors.append(_scrub_secrets(str(op_res["error"])[:180], secrets))
         except ValueError:
             pass
         return len(body), failed, errors
@@ -500,7 +599,7 @@ def replay_events(
         for ev in events:
             if speed > 0 and last_ts is not None and ev.timestamp > last_ts:
                 _flush()
-                delta_sec = (ev.timestamp - last_ts).total_seconds()
+                delta_sec = max(0.0, (ev.timestamp - last_ts).total_seconds())
                 sleep_sec = min(max_sleep_seconds, delta_sec / speed)
                 if sleep_sec > 0:
                     sleep_fn(sleep_sec)
@@ -511,6 +610,9 @@ def replay_events(
                 _flush()
         _flush()
     finally:
+        close_events = getattr(events, "close", None)
+        if callable(close_events):
+            close_events()
         sink.close()
 
     elapsed = round(time.monotonic() - t0, 4)

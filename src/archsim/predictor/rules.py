@@ -212,7 +212,7 @@ def _apportion_counts(weights: dict[ActorCategory, float], total: int) -> dict[A
     # Adjust difference using largest remainders
     diff = total - sum(counts.values())
     if diff > 0:
-        remainders = sorted(weights.keys(), key=lambda k: raw[k] - int(raw[k]), reverse=True)
+        remainders = sorted(weights.keys(), key=lambda k: raw[k] - counts[k], reverse=True)
         for idx in range(diff):
             counts[remainders[idx % len(remainders)]] += 1
     elif diff < 0:
@@ -256,6 +256,8 @@ def select_attack_scenarios(
         for sc_id in custom_scenarios:
             matched.append(catalog[sc_id])
     for scenario in ATTACK_SCENARIOS.values():
+        if custom_scenarios and scenario.id in custom_scenarios:
+            continue
         if any(a in present_types for a in scenario.required_any_assets):
             matched.append(scenario)
     return matched
@@ -283,17 +285,19 @@ def predict_cohorts(
             matched_baseline[rule.category] = (rule, triggers)
 
     # Ensure explicit overrides for baseline categories not auto-matched are still materialized
+    fallback_comp_ids = [c.id for c in spec.components[:3]] or ["core_infra"]
     for cat, override_count in scale.category_overrides.items():
         if override_count > 0 and cat in rule_by_category and cat not in matched_baseline:
-            matched_baseline[cat] = (rule_by_category[cat], ["explicit_override"])
+            matched_baseline[cat] = (rule_by_category[cat], list(fallback_comp_ids))
 
     # Fallback if architecture was very minimal/empty
     if not matched_baseline:
         fallback_rule = BASELINE_RULES[2]  # internal_employee
-        matched_baseline[fallback_rule.category] = (fallback_rule, [c.id for c in spec.components] or ["default"])
+        matched_baseline[fallback_rule.category] = (fallback_rule, [c.id for c in spec.components] or ["core_infra"])
 
-    # 2. Match threat cohorts (preserving multiple scenarios per category)
-    active_scenarios = select_attack_scenarios(spec, scale, custom_scenarios=custom_scenarios) if scale.threat_ratio > 0 else []
+    # 2. Match threat cohorts (preserving multiple scenarios per category); always validate explicit scenarios
+    selected_scenarios = select_attack_scenarios(spec, scale, custom_scenarios=custom_scenarios)
+    active_scenarios = selected_scenarios if scale.threat_ratio > 0 else []
     threat_by_category: dict[ActorCategory, list[AttackScenarioSpec]] = {}
     for sc in active_scenarios:
         bucket = threat_by_category.setdefault(sc.actor_category, [])
@@ -341,14 +345,24 @@ def predict_cohorts(
         if cat not in overrides
     }
 
+    if dynamic_total > 0 and not baseline_weights and not (threat_weights and scale.threat_ratio > 0):
+        raise ValueError(
+            f"category_overrides locked all dynamic categories (fixed={fixed_baseline + fixed_threat} < total_actors={scaled_total})."
+        )
+
     if threat_weights and scale.threat_ratio > 0 and dynamic_total > 0:
-        target_threat_total = int(round(scaled_total * scale.threat_ratio))
-        remaining_threat = max(0, target_threat_total - fixed_threat)
-        if remaining_threat == 0 and fixed_threat == 0:
-            remaining_threat = 1
-        reserve_for_baseline = 1 if (baseline_weights and fixed_baseline == 0 and dynamic_total > 1) else 0
-        max_threat = dynamic_total - reserve_for_baseline
-        remaining_threat = min(remaining_threat, max_threat)
+        if not baseline_weights:
+            remaining_threat = dynamic_total
+        elif dynamic_total == 1:
+            remaining_threat = 1 if scale.threat_ratio >= 0.5 else 0
+        else:
+            target_threat_total = int(round(scaled_total * scale.threat_ratio))
+            remaining_threat = max(0, target_threat_total - fixed_threat)
+            if remaining_threat == 0 and fixed_threat == 0:
+                remaining_threat = 1
+            reserve_for_baseline = 1 if (baseline_weights and fixed_baseline == 0) else 0
+            max_threat = dynamic_total - reserve_for_baseline
+            remaining_threat = min(remaining_threat, max_threat)
     else:
         remaining_threat = 0
 
@@ -370,6 +384,8 @@ def predict_cohorts(
     )
     grand_total = max(1, grand_total)
 
+    present_sorted_sources = sorted(present_log_sources, key=lambda s: s.value)
+    comp_by_id = {c.id: c for c in spec.components}
     cohorts: list[ActorCohortPrediction] = []
     for cat, (rule, triggers) in matched_baseline.items():
         count = baseline_counts.get(cat, 0)
@@ -378,7 +394,14 @@ def predict_cohorts(
         display_name, nature = ACTOR_DISPLAY_NAMES[cat]
         expected_sources = [s for s in rule.preferred_log_sources if s in present_log_sources]
         if not expected_sources:
-            expected_sources = list(rule.preferred_log_sources[:2])
+            trigger_sources: list[LogSourceType] = []
+            for tid in triggers:
+                trig_comp = comp_by_id.get(tid)
+                if trig_comp is not None:
+                    for ls in trig_comp.log_sources:
+                        if ls in present_log_sources and ls not in trigger_sources:
+                            trigger_sources.append(ls)
+            expected_sources = trigger_sources or present_sorted_sources[:2] or list(rule.preferred_log_sources[:2])
         cohorts.append(
             ActorCohortPrediction(
                 category=cat,
@@ -399,7 +422,7 @@ def predict_cohorts(
             continue
         display_name, nature = ACTOR_DISPLAY_NAMES[cat]
         req_assets = {a for sc in scenarios for a in sc.required_any_assets}
-        triggers = [c.id for c in spec.components if c.type in req_assets]
+        triggers = [c.id for c in spec.components if c.type in req_assets] or list(fallback_comp_ids)
 
         all_req_sources: list[LogSourceType] = []
         for sc in scenarios:
@@ -408,7 +431,7 @@ def predict_cohorts(
                     all_req_sources.append(s)
         expected_sources = [s for s in all_req_sources if s in present_log_sources]
         if not expected_sources:
-            expected_sources = list(all_req_sources)
+            expected_sources = present_sorted_sources[:3] or list(all_req_sources)
 
         mitre_list: list[str] = []
         for sc in scenarios:

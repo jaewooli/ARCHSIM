@@ -44,6 +44,13 @@ jobs:
       - name: Dashboard JS syntax check
         run: node --check src/archsim/api/static/app.js
 
+      - name: Wheel build & install smoke test
+        run: |
+          python -m pip wheel --no-deps --wheel-dir dist .
+          python -m venv /tmp/wheel-smoke
+          /tmp/wheel-smoke/bin/pip install dist/*.whl
+          /tmp/wheel-smoke/bin/archsim --help
+
   test:
     name: Pytest & Coverage (Python ${{ matrix.python-version }})
     runs-on: ubuntu-latest

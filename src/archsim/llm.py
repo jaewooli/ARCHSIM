@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
+from urllib.parse import urlparse
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr
@@ -44,8 +46,20 @@ def _read_dotenv_file(dotenv_path: Path | None = None) -> dict[str, str]:
             continue
         if len(val) >= 2 and ((val[0] == '"' and val[-1] == '"') or (val[0] == "'" and val[-1] == "'")):
             val = val[1:-1]
-        parsed.setdefault(key, val)
+        else:
+            comment_idx = re.search(r"\s+#", val)
+            if comment_idx is not None:
+                val = val[: comment_idx.start()].rstrip()
+        parsed[key] = val
     return parsed
+
+
+def _is_official_provider_base(base_url: str, expected_host: str) -> bool:
+    try:
+        host = (urlparse(base_url.strip()).hostname or "").lower()
+    except ValueError:
+        return False
+    return host == expected_host
 
 
 class LLMConfig(BaseModel):
@@ -69,7 +83,8 @@ class LLMConfig(BaseModel):
         if _is_truthy(os.getenv("ARCHSIM_LLM_DISABLED")):
             return None
 
-        env = {**_read_dotenv_file(dotenv_path), **os.environ} if load_dotenv else dict(os.environ)
+        non_empty_env = {k: v for k, v in os.environ.items() if v != ""}
+        env = {**_read_dotenv_file(dotenv_path), **non_empty_env} if load_dotenv else non_empty_env
         if _is_truthy(env.get("ARCHSIM_LLM_DISABLED")):
             return None
 
@@ -84,8 +99,10 @@ class LLMConfig(BaseModel):
         if timeout_raw:
             try:
                 timeout = float(timeout_raw)
+                if not math.isfinite(timeout) or timeout <= 0:
+                    raise ValueError("must be finite and > 0")
             except ValueError as exc:
-                raise LLMError(f"Invalid ARCHSIM_LLM_TIMEOUT '{timeout_raw}': must be a number.") from exc
+                raise LLMError(f"Invalid ARCHSIM_LLM_TIMEOUT '{timeout_raw}': {exc}") from exc
 
         max_tokens_raw = env.get("ARCHSIM_LLM_MAX_TOKENS")
         max_tokens: int | None = None
@@ -98,10 +115,18 @@ class LLMConfig(BaseModel):
                 raise LLMError(f"Invalid ARCHSIM_LLM_MAX_TOKENS '{max_tokens_raw}': {exc}") from exc
 
         if custom_base or custom_key:
-            resolved_key = custom_key or openai_key or gemini_key
+            resolved_base = custom_base or "https://api.openai.com/v1"
+            if custom_key:
+                resolved_key: str | None = custom_key
+            elif not custom_base or _is_official_provider_base(resolved_base, "api.openai.com"):
+                resolved_key = openai_key or gemini_key
+            elif _is_official_provider_base(resolved_base, "generativelanguage.googleapis.com"):
+                resolved_key = gemini_key
+            else:
+                resolved_key = None
             return cls(
                 api_key=SecretStr(resolved_key) if resolved_key else None,
-                base_url=custom_base or "https://api.openai.com/v1",
+                base_url=resolved_base,
                 model=custom_model or "gpt-4o-mini",
                 timeout_seconds=timeout,
                 max_tokens=max_tokens,

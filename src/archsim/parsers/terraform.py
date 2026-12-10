@@ -295,7 +295,10 @@ def _capture_attr_expr(body: str, start_idx: int, stop_on_comma: bool = False) -
         if ch == "<" and (hd := _is_heredoc_start(body, i)) is not None:
             marker, strip_indent, body_start = hd
             i = _advance_heredoc(body, body_start, marker, strip_indent)
-            return body[expr_start:i].strip(), i
+            if paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
+                return body[expr_start:i].strip(), i
+            last_sig_char = '"'
+            continue
         if ch == "(":
             paren_depth += 1
             last_sig_char = ch
@@ -320,6 +323,12 @@ def _capture_attr_expr(body: str, start_idx: int, stop_on_comma: bool = False) -
             if ch == "\n":
                 # Keep consuming if trailing operator/punctuation continues the expression
                 if last_sig_char in ("", ",", "?", ":", "+", "-", "*", "/", "&", "|", "=", "!", "<", ">", "."):
+                    i += 1
+                    continue
+                k = i + 1
+                while k < n and body[k] in " \t\r\n":
+                    k += 1
+                if k < n and (body[k : k + 2] in ("&&", "||", "==", "!=") or body[k] in ("?", ":")):
                     i += 1
                     continue
                 return body[expr_start:i].strip(), i + 1
@@ -497,6 +506,33 @@ def _find_depth0_ternary(expr: str) -> tuple[str, str, str] | None:
     return None
 
 
+def _find_depth0_logical(expr: str, target_op: str) -> tuple[str, str] | None:
+    i = 0
+    n = len(expr)
+    p = b = c = 0
+    while i < n:
+        ch = expr[i]
+        if ch == '"':
+            i = _advance_quoted_string(expr, i)
+            continue
+        if ch == "(":
+            p += 1
+        elif ch == ")":
+            p = max(0, p - 1)
+        elif ch == "[":
+            b += 1
+        elif ch == "]":
+            b = max(0, b - 1)
+        elif ch == "{":
+            c += 1
+        elif ch == "}":
+            c = max(0, c - 1)
+        elif p == 0 and b == 0 and c == 0 and expr[i : i + 2] == target_op:
+            return expr[:i].strip(), expr[i + 2 :].strip()
+        i += 1
+    return None
+
+
 def _find_depth0_eq(expr: str) -> tuple[str, str, str] | None:
     i = 0
     n = len(expr)
@@ -657,6 +693,18 @@ def _resolve_expr(expr: str, variables: dict[str, Any], locals_map: dict[str, An
         cond_val = _resolve_expr(cond_e, variables, locals_map)
         return _resolve_expr(true_e if _is_truthy(cond_val) else false_e, variables, locals_map)
 
+    if (or_parts := _find_depth0_logical(s, "||")) is not None:
+        lhs_e, rhs_e = or_parts
+        if _is_truthy(_resolve_expr(lhs_e, variables, locals_map)):
+            return True
+        return _is_truthy(_resolve_expr(rhs_e, variables, locals_map))
+
+    if (and_parts := _find_depth0_logical(s, "&&")) is not None:
+        lhs_e, rhs_e = and_parts
+        if not _is_truthy(_resolve_expr(lhs_e, variables, locals_map)):
+            return False
+        return _is_truthy(_resolve_expr(rhs_e, variables, locals_map))
+
     if (eq_parts := _find_depth0_eq(s)) is not None:
         lhs_e, op, rhs_e = eq_parts
         lhs = _resolve_expr(lhs_e, variables, locals_map)
@@ -800,14 +848,30 @@ def _match_token_rules(tokens: set[str]) -> tuple[AssetType, str] | None:
     return None
 
 
+_NON_ASSET_HELPER_MODULES = {"security-group", "security_group", "vpc", "subnets"}
+_HELPER_SUBMODULE_TOKENS = {"parameter", "option", "subnet"}
+
+
 def _resolve_module_mapping(source: str, mname: str) -> tuple[AssetType, str] | None:
     """Match module source/name safely, avoiding submodule/helper false positives."""
     root_part, _, sub_part = source.partition("//")
     # 3-segment Terraform Registry source: <namespace>/<name>/<provider>
     if re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+", root_part.strip()):
         registry_mod_name = root_part.strip().split("/")[1]
-        tokens = {t for t in re.split(r"[/\\._:\s-]+", registry_mod_name.lower()) if t}
-        return _match_token_rules(tokens)
+        reg_low = registry_mod_name.lower()
+        if reg_low in _NON_ASSET_HELPER_MODULES:
+            return None
+        if sub_part:
+            sub_tokens = {t for t in re.split(r"[/\\._:\s-]+", sub_part.lower()) if t}
+            if sub_tokens & _HELPER_SUBMODULE_TOKENS:
+                return None
+        tokens = {t for t in re.split(r"[/\\._:\s-]+", reg_low) if t}
+        if (matched := _match_token_rules(tokens)) is not None:
+            return matched
+        if sub_part:
+            sub_tokens = {t for t in re.split(r"[/\\._:\s-]+", sub_part.lower()) if t}
+            return _match_token_rules(sub_tokens)
+        return None
 
     if sub_part:
         sub_tokens = {t for t in re.split(r"[/\\._:\s-]+", sub_part.lower()) if t}
@@ -887,7 +951,7 @@ def _add_tf_ref(ref_map: dict[str, list[str]], ref_key: str, comp_id: str) -> No
 
 
 def _body_references_tf_ref(body: str, tf_ref: str) -> bool:
-    pattern = re.compile(rf"(?<![A-Za-z0-9_-]){re.escape(tf_ref)}(?![A-Za-z0-9_-])")
+    pattern = re.compile(rf"(?<![A-Za-z0-9_.-]){re.escape(tf_ref)}(?![A-Za-z0-9_-])")
     return bool(pattern.search(body))
 
 
@@ -1290,15 +1354,18 @@ def _resolve_plan_ref_targets(
         return []
 
     is_module_ref = ref.startswith("module.")
-    candidates = [ref]
+    candidates: list[tuple[str, int]] = []
     if prefix:
-        candidates.insert(0, f"{prefix}.{ref}")
+        prefix_depth = len(_split_tf_address_parts(prefix))
+        candidates.append((f"{prefix}.{ref}", prefix_depth + 1))
+    candidates.append((ref, 1))
+    norm_prefix = _strip_index(prefix) if prefix else ""
 
     results: list[str] = []
-    for cand in candidates:
+    for cand, min_end in candidates:
         parts = _split_tf_address_parts(cand)
         # Walk prefixes from longest to shortest (handles .arn / .id / attribute suffixes)
-        for end in range(len(parts), 1, -1):
+        for end in range(len(parts), min_end, -1):
             sub = ".".join(parts[:end])
             if sub in addr_to_id:
                 results.append(addr_to_id[sub])
@@ -1307,7 +1374,7 @@ def _resolve_plan_ref_targets(
             if sub_base in base_addr_to_ids:
                 results.extend(base_addr_to_ids[sub_base])
                 return results
-            if is_module_ref and sub_base != prefix and sub_base in module_prefix_to_ids:
+            if is_module_ref and sub_base != norm_prefix and sub_base in module_prefix_to_ids:
                 results.extend(module_prefix_to_ids[sub_base])
                 return results
     return results
@@ -1638,6 +1705,7 @@ def parse_terraform_json_config(
                 _add_tf_ref(ref_map, f"{rtype}.{rname}", comp.id)
                 block_bodies[comp.id] = _expand_local_refs(_extract_json_ref_text(raw_cfg), local_ref_exprs)
 
+    local_mod_children: list[tuple[list[str], str]] = []
     for mod_sec in _iter_json_sections(data.get("module")):
         for mname, raw_cfg in mod_sec.items():
             if not isinstance(raw_cfg, dict):
@@ -1677,8 +1745,10 @@ def parse_terraform_json_config(
                         warnings.extend(c_warns)
                         for e_val in c_envs:
                             _record_env(e_val)
-                        for cid in [c.id for c in c_comps]:
+                        child_ids = [c.id for c in c_comps]
+                        for cid in child_ids:
                             _add_tf_ref(ref_map, mod_ref, cid)
+                        local_mod_children.append((child_ids, expanded_body))
                         continue
 
             mod_mapping = _resolve_module_mapping(source, str(mname))
@@ -1711,6 +1781,13 @@ def parse_terraform_json_config(
             if _body_references_tf_ref(body, tf_ref):
                 for target_id in target_ids:
                     _add_edge(comp_id, target_id)
+
+    for child_ids, mod_body in local_mod_children:
+        for tf_ref, target_ids in ref_map.items():
+            if _body_references_tf_ref(mod_body, tf_ref):
+                for cid in child_ids:
+                    for target_id in target_ids:
+                        _add_edge(cid, target_id)
 
     if not components:
         warnings.append("No recognized security-relevant Terraform resources were found in .tf.json.")

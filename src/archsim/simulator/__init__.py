@@ -81,7 +81,7 @@ def _sample_timestamp(
     slots: list[tuple[int, int, int]] = []
     cursor = 0
     while cursor <= window_sec:
-        cur_dt = start_dt + timedelta(seconds=cursor)
+        cur_dt = (start_dt + timedelta(seconds=cursor)).astimezone(timezone.utc)
         secs_to_next_hour = 3600 - (cur_dt.minute * 60 + cur_dt.second)
         slot_end = min(window_sec, cursor + secs_to_next_hour - 1)
         slots.append((cursor, slot_end, cur_dt.hour))
@@ -114,6 +114,7 @@ class StreamingSummaryTracker:
         self.by_category: Counter[str] = Counter()
         self.by_severity: Counter[str] = Counter()
         self.mitre_counts: Counter[str] = Counter()
+        self.malicious_by_component: Counter[str] = Counter()
         self.min_ts: datetime | None = None
         self.max_ts: datetime | None = None
 
@@ -127,6 +128,8 @@ class StreamingSummaryTracker:
             tech = ev.labels.get("mitre_technique")
             if tech:
                 self.mitre_counts[str(tech)] += 1
+            if ev.dst_component:
+                self.malicious_by_component[ev.dst_component] += 1
         if self.min_ts is None or ev.timestamp < self.min_ts:
             self.min_ts = ev.timestamp
         if self.max_ts is None or ev.timestamp > self.max_ts:
@@ -149,6 +152,7 @@ class StreamingSummaryTracker:
             events_by_actor_category=dict(sorted(self.by_category.items())),
             events_by_severity=dict(sorted(self.by_severity.items())),
             mitre_technique_counts=dict(sorted(self.mitre_counts.items())),
+            malicious_hits_by_component=dict(sorted(self.malicious_by_component.items())),
             time_range_start=self.min_ts or fallback_start_dt,
             time_range_end=self.max_ts or fallback_start_dt,
         )
@@ -210,19 +214,6 @@ def _generate_actor_events(
     actor_source_set = set(sources)
 
     if actor.is_threat:
-        if actor.endpoint is not None:
-            bg_sources = [s for s in sources if s in _ENDPOINT_BG_SOURCES]
-            if not bg_sources:
-                bg_sources = [s for s in spec.detected_log_sources if s in _ENDPOINT_BG_SOURCES] or sources
-            bg_window = max(1, window_sec // 3)
-            for seq in range(2):
-                ts = _sample_timestamp(rng, start_dt, bg_window, actor.behavior.active_hours_utc)
-                actor_events.append(
-                    generate_baseline_event(
-                        rng, spec, actor, rng.choice(bg_sources), ts, seq, ctx=ctx, telemetry_plan=plan
-                    )
-                )
-
         chain_window = max(1, window_sec - min(360, window_sec // 2))
         prefer_off_hours = actor.category == ActorCategory.INSIDER_THREAT
         chain_ts = _sample_timestamp(
@@ -242,6 +233,7 @@ def _generate_actor_events(
             custom_scenarios=custom_scenarios,
         )
         if chain_events and chain_events[-1].timestamp > end_dt:
+            orig_timestamps = [cev.timestamp for cev in chain_events]
             anchor = start_dt if chain_ts >= end_dt else chain_ts
             available_sec = max(1, int((end_dt - anchor).total_seconds()))
             span_sec = max(1.0, (chain_events[-1].timestamp - chain_events[0].timestamp).total_seconds())
@@ -250,6 +242,35 @@ def _generate_actor_events(
                 rel = (cev.timestamp - base_ts).total_seconds()
                 scaled_sec = min(available_sec, int(round((rel / span_sec) * available_sec)))
                 cev.timestamp = anchor + timedelta(seconds=scaled_sec)
+            if any(cev.timestamp != orig for cev, orig in zip(chain_events, orig_timestamps, strict=True)):
+                origin_ts = next(
+                    (cev.timestamp for cev in chain_events if cev.event_type == "origin_session_auth"),
+                    None,
+                )
+                if origin_ts is not None:
+                    for cev in chain_events:
+                        if cev.event_type == "impossible_travel_login":
+                            delta_sec = max(1, int(round((cev.timestamp - origin_ts).total_seconds())))
+                            cev.details["time_delta_sec"] = delta_sec
+                            dist_km = cev.details.get("distance_km")
+                            if isinstance(dist_km, (int, float)):
+                                cev.details["implied_speed_kmh"] = round(float(dist_km) / (delta_sec / 3600.0), 1)
+
+        if actor.endpoint is not None:
+            bg_sources = [s for s in sources if s in _ENDPOINT_BG_SOURCES]
+            if not bg_sources:
+                bg_sources = [s for s in spec.detected_log_sources if s in _ENDPOINT_BG_SOURCES] or sources
+            limit_ts = chain_events[0].timestamp if chain_events else chain_ts
+            bg_span = int((limit_ts - start_dt).total_seconds())
+            if bg_span >= 2:
+                for seq in range(2):
+                    ts = _sample_timestamp(rng, start_dt, bg_span - 1, actor.behavior.active_hours_utc)
+                    actor_events.append(
+                        generate_baseline_event(
+                            rng, spec, actor, rng.choice(bg_sources), ts, seq, ctx=ctx, telemetry_plan=plan
+                        )
+                    )
+
         actor_events.extend(chain_events)
         return actor_events
 
@@ -287,6 +308,18 @@ def _generate_actor_events(
         actor_events.extend(sess_events)
         remaining_events = max(0, num_events - len(sess_events))
 
+    is_ext_cust_with_idp = (
+        actor.category == ActorCategory.EXTERNAL_CUSTOMER and LogSourceType.IDP_AUTH in actor_source_set
+    )
+    first_login_ts: datetime | None = next(
+        (
+            sev.timestamp
+            for sev in actor_events
+            if sev.log_source == LogSourceType.IDP_AUTH and str(sev.outcome) == "success"
+        ),
+        None,
+    )
+
     for seq in range(remaining_events):
         ts = _sample_timestamp(
             rng,
@@ -296,7 +329,13 @@ def _generate_actor_events(
             burst_anchor_offset=burst_anchor,
         )
         src = select_weighted_log_source(rng, actor, sources)
-        ev = generate_baseline_event(rng, spec, actor, src, ts, seq, ctx=ctx, telemetry_plan=plan)
+        allow_auth = (not is_ext_cust_with_idp) or (first_login_ts is not None and ts >= first_login_ts)
+        ev = generate_baseline_event(
+            rng, spec, actor, src, ts, seq, ctx=ctx, telemetry_plan=plan, allow_auth_paths=allow_auth
+        )
+        if src == LogSourceType.IDP_AUTH and str(ev.outcome) == "success":
+            if first_login_ts is None or ts < first_login_ts:
+                first_login_ts = ts
         actor_events.append(ev)
 
         if seq % 2 == 0 and ev.dst_component in ctx.by_id:
@@ -310,6 +349,14 @@ def _generate_actor_events(
                     hop_source = rng.choice(eligible_sources)
                     hop_ts = min(end_dt, ts + timedelta(seconds=rng.randint(1, 3)))
                     upstream_ip = ctx.by_id[ev.dst_component].ip_address or actor.source_ip
+                    hop_src_ip = (
+                        None
+                        if (hop_source == LogSourceType.EMAIL_SECURITY or hop_source.value.startswith("edr_"))
+                        else upstream_ip
+                    )
+                    hop_allow_auth = (not is_ext_cust_with_idp) or (
+                        first_login_ts is not None and hop_ts >= first_login_ts
+                    )
                     hop_ev = generate_baseline_event(
                         rng,
                         spec,
@@ -320,8 +367,9 @@ def _generate_actor_events(
                         ctx=ctx,
                         correlation_id=corr_id,
                         override_target=target_comp,
-                        src_ip_override=upstream_ip,
+                        src_ip_override=hop_src_ip,
                         telemetry_plan=plan,
+                        allow_auth_paths=hop_allow_auth,
                     )
                     hop_ev.details["upstream_component"] = ev.dst_component
                     hop_ev.details["edge_protocol"] = edge.protocol
@@ -408,6 +456,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
         self.chunk_size = chunk_size
         self._tracker = StreamingSummaryTracker()
         self._consumed = False
+        self._active_iter: Iterator[SecurityEvent] | None = None
         self.summary: SimulationSummary | None = None
 
     def current_summary(self) -> SimulationSummary:
@@ -418,11 +467,32 @@ class TelemetryStream(Iterable[SecurityEvent]):
         self.summary = self._tracker.build(self.spec.name, self.prediction, self._start_dt)
         return self.summary
 
+    def close(self) -> None:
+        """Close the active underlying stream iterator and release any temp spill files."""
+        it = self._active_iter
+        self._active_iter = None
+        if it is not None:
+            close_fn = getattr(it, "close", None)
+            if callable(close_fn):
+                close_fn()
+        if self.summary is None and self._consumed:
+            self._finalize_summary()
+
+    def __enter__(self) -> TelemetryStream:
+        return self
+
+    def __exit__(self, *args: object) -> None:
+        self.close()
+
     def __iter__(self) -> Iterator[SecurityEvent]:
         if self._consumed:
             raise RuntimeError("TelemetryStream is single-pass and has already been consumed.")
         self._consumed = True
+        gen = self._iter_impl()
+        self._active_iter = gen
+        return gen
 
+    def _iter_impl(self) -> Iterator[SecurityEvent]:
         fallback_sources = self.spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
 
         if not self.sort_events:
@@ -445,6 +515,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
                         self._tracker.record(ev)
                         yield ev
             finally:
+                self._active_iter = None
                 self._finalize_summary()
             return
 
@@ -500,6 +571,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
                     self._tracker.record(ev)
                     yield ev
         finally:
+            self._active_iter = None
             self._finalize_summary()
             if spill_dir is not None:
                 spill_dir.cleanup()

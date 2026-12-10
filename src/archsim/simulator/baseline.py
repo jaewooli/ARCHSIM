@@ -68,6 +68,13 @@ BENIGN_PARTNER_HTTP_PATHS = (
     ("GET", "/api/v1/partner/status", 200),
 )
 
+BENIGN_SERVICE_HTTP_PATHS = (
+    ("GET", "/healthz", 200),
+    ("GET", "/metrics", 200),
+    ("GET", "/api/v1/status", 200),
+    ("POST", "/internal/rpc/heartbeat", 200),
+)
+
 BENIGN_K8S_READ_OPS = (
     ("get", "pods", "production"),
     ("list", "deployments", "production"),
@@ -269,6 +276,7 @@ def generate_baseline_event(
     override_target: InfraComponent | None = None,
     src_ip_override: str | None = None,
     telemetry_plan: TelemetryPlan | None = None,
+    allow_auth_paths: bool = True,
 ) -> SecurityEvent:
     from archsim.llm_content import ComponentTelemetrySpec, DomainContext
 
@@ -289,7 +297,7 @@ def generate_baseline_event(
         f"{actor.actor_id}:{source.value}:{ts.isoformat()}:{seq}:{correlation_id or ''}".encode()
     ).hexdigest()[:20]
     hostname = actor.endpoint.hostname if actor.endpoint else None
-    edr_aid = actor.endpoint.edr_agent_id if actor.endpoint else None
+    edr_aid = actor.endpoint.edr_agent_id if (actor.endpoint and source.value.startswith("edr_")) else None
 
     event_type = source.value
     action = "activity"
@@ -486,11 +494,13 @@ def generate_baseline_event(
             labels["is_benign_anomaly"] = True
             labels["anomaly_reason"] = "authorized_vuln_scan"
         else:
-            if actor.behavior.privilege_level == "anonymous":
-                if "robots_fetch" in typical and rng.random() < 0.35:
+            if actor.behavior.privilege_level == "anonymous" or not allow_auth_paths:
+                if actor.behavior.privilege_level == "anonymous" and "robots_fetch" in typical and rng.random() < 0.35:
                     method, path, status = ("GET", "/robots.txt", 200)
                 else:
                     method, path, status = rng.choice(comp_plan.http_public_paths)
+            elif actor.category in (ActorCategory.SECURITY_AGENT, ActorCategory.SERVICE_ACCOUNT):
+                method, path, status = rng.choice(BENIGN_SERVICE_HTTP_PATHS)
             elif "partner_api_sync" in typical or "webhook_deliver" in typical:
                 method, path, status = rng.choice(BENIGN_PARTNER_HTTP_PATHS)
             elif "checkout" in typical and rng.random() < 0.30:

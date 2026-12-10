@@ -10,6 +10,7 @@ from typing import get_args
 from fastapi.testclient import TestClient
 
 from archsim.exporters import ExportFormat
+from archsim.models import InfraComponent
 from archsim.parsers import InputFormat
 
 app_mod = importlib.import_module("archsim.api.app")
@@ -61,6 +62,23 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     export_opts = set(re.findall(r'<option value="([^"]+)"', export_sel.group(1)))
     assert export_opts == set(get_args(ExportFormat))
 
+    # InfraComponent field contract check: prevent schema drift (e.g. zone vs network_zone)
+    comp_attrs = set(re.findall(r"\b(?:comp|c)\.(zone|network_zone|exposure|internet_exposed|subnet_cidr|ip_address|fqdn|vendor|type|log_sources|id|name)\b", js))
+    assert comp_attrs <= set(InfraComponent.model_fields.keys()), (
+        f"app.js accesses invalid InfraComponent attributes: {comp_attrs - set(InfraComponent.model_fields.keys())}"
+    )
+
+    # #total-actors must not hardcode value=... so scale presets remain active
+    total_actors_tag = re.search(r'<input[^>]*id="total-actors"[^>]*>', html)
+    assert total_actors_tag is not None
+    assert "value=" not in total_actors_tag.group(0)
+
+    # ARTEX Console navigation views & interactive tools present
+    for expected_id in ("activity-feed", "severity-strip", "zone-filter-pills", "cmd-palette-modal", "btn-theme-toggle"):
+        assert expected_id in html_ids
+    for view_name in ("dashboard", "graph", "events", "mitre", "benchmark", "scope"):
+        assert f'data-view="{view_name}"' in html and f'id="view-{view_name}"' in html
+
 
 def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, monkeypatch):
     client = TestClient(app_mod.app)
@@ -80,6 +98,14 @@ def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, mo
     assert len(fb_data["examples"]) == 4
     assert all(ex["content"].strip() for ex in fb_data["examples"])
     assert "title:" in fb_data["sigma_rules_yaml"]
+
+    # Docker /app/examples layout resolution check via cwd
+    docker_ex = tmp_path / "examples"
+    docker_ex.mkdir()
+    (docker_ex / "enterprise_saas.yaml").write_text("name: DockerMounted\ncomponents:\n  - id: waf\n    type: waf\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("ARCHSIM_EXAMPLES_DIR", raising=False)
+    assert app_mod._find_default_examples_dir() == docker_ex
 
 
 def test_dashboard_e2e_api_workflow_across_formats():

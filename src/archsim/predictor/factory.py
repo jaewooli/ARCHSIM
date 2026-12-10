@@ -91,7 +91,71 @@ def _unique_ip(rng: random.Random, prefix: str, used_ips: set[str]) -> str:
 
 
 def _random_mac(rng: random.Random) -> str:
-    return ":".join(f"{rng.randint(0, 255):02x}" for _ in range(6))
+    first = (rng.randint(0, 255) & 0xFE) | 0x02
+    rest = [rng.randint(0, 255) for _ in range(5)]
+    return ":".join(f"{b:02x}" for b in (first, *rest))
+
+
+def _unique_external_ip(rng: random.Random, first_octet: int, used_ips: set[str]) -> str:
+    for _ in range(64):
+        second = rng.randint(10, 220)
+        if first_octet == 198 and second in (18, 19, 51):
+            second = rng.choice([20, 45, 72, 134, 210])
+        cand = f"{first_octet}.{second}.{rng.randint(2, 250)}.{rng.randint(2, 250)}"
+        if cand not in used_ips:
+            used_ips.add(cand)
+            return cand
+    return _unique_ip(rng, f"{first_octet}.20", used_ips)
+
+
+def _user_agent_for_os(os_type: Literal["windows", "macos", "linux"]) -> str:
+    if os_type == "windows":
+        return USER_AGENTS_HUMAN[0]
+    if os_type == "macos":
+        return USER_AGENTS_HUMAN[1]
+    return USER_AGENTS_HUMAN[3]
+
+
+def _alloc_unique_handle(
+    base: str,
+    used_handles: set[str],
+    domain: str,
+    used_emails: set[str],
+    *,
+    username_prefix: str = "",
+    email_prefix: str = "",
+) -> tuple[str, str]:
+    suffix = 0
+    while True:
+        cand_base = base if suffix == 0 else f"{base}{suffix}"
+        uname = f"{username_prefix}{cand_base}"
+        email = f"{email_prefix}{cand_base}@{domain}"
+        if uname not in used_handles and email not in used_emails:
+            used_handles.add(uname)
+            used_emails.add(email)
+            return uname, email
+        suffix += 1
+
+
+def _os_aware_mitre_techniques(
+    scenario_id: str | None,
+    base_techniques: list[str],
+    os_type: Literal["windows", "macos", "linux"],
+) -> list[str]:
+    if os_type == "windows" or not scenario_id:
+        return list(base_techniques)
+    if scenario_id == "phishing_edr_c2":
+        exec_tech = "T1059.002" if os_type == "macos" else "T1059.004"
+        cred_tech = "T1555.001" if os_type == "macos" else "T1003.008"
+        out = [
+            exec_tech if t == "T1059.001" else (cred_tech if t == "T1003.001" else t)
+            for t in base_techniques
+        ]
+        return out
+    if scenario_id == "ransomware_encryption_chain":
+        exec_tech = "T1059.002" if os_type == "macos" else "T1059.004"
+        return [exec_tech if t == "T1059.001" else t for t in base_techniques]
+    return list(base_techniques)
 
 
 def _detect_edr_vendor(spec: ArchitectureSpec) -> str:
@@ -168,8 +232,10 @@ def materialize_actors(
     service_names = tuple(ctx.service_names)
     insider_departments = (corp_departments[0], eng_departments[0], admin_departments[-1])
     used_hostnames: set[str] = set()
-    used_ips: set[str] = set()
+    used_ips: set[str] = {c.ip_address for c in spec.components if c.ip_address}
     used_macs: set[str] = set()
+    used_usernames: set[str] = set()
+    used_emails: set[str] = set()
 
     for cohort in cohorts:
         cat = cohort.category
@@ -182,10 +248,10 @@ def materialize_actors(
 
         for i in range(1, cohort.count + 1):
             scenario_id = cohort_scenarios[(i - 1) % len(cohort_scenarios)] if cohort_scenarios else None
-            if scenario_id and scenario_id in ATTACK_SCENARIOS:
-                actor_mitre = list(ATTACK_SCENARIOS[scenario_id].mitre_techniques)
-            elif scenario_id and custom_scenarios and scenario_id in custom_scenarios:
+            if scenario_id and custom_scenarios and scenario_id in custom_scenarios:
                 actor_mitre = list(custom_scenarios[scenario_id].to_attack_scenario_spec().mitre_techniques)
+            elif scenario_id and scenario_id in ATTACK_SCENARIOS:
+                actor_mitre = list(ATTACK_SCENARIOS[scenario_id].mitre_techniques)
             else:
                 actor_mitre = list(cohort.mitre_techniques)
             actor_id = f"{cat.value}_{i:04d}"
@@ -195,16 +261,19 @@ def materialize_actors(
             short_user = f"{first[0].lower()}.{last.lower()}{i if i > 1 else ''}"
 
             if cat == ActorCategory.EXTERNAL_CUSTOMER:
+                cust_uname, cust_email = _alloc_unique_handle(
+                    short_user, used_usernames, cust_domain, used_emails, username_prefix="cust_"
+                )
                 actors.append(
                     MockActor(
                         actor_id=actor_id,
                         category=cat,
                         nature=cohort.nature,
-                        username=f"cust_{short_user}",
+                        username=cust_uname,
                         display_name=full_name,
-                        email=f"{short_user}@{cust_domain}",
+                        email=cust_email,
                         role="Customer",
-                        source_ip=_random_ip(rng, f"{rng.choice([52, 104, 121, 175, 211])}.{rng.randint(10, 220)}"),
+                        source_ip=_unique_external_ip(rng, rng.choice([52, 104, 121, 175, 211]), used_ips),
                         geo_country=rng.choice(EXTERNAL_COUNTRIES),
                         user_agent=rng.choice(USER_AGENTS_HUMAN),
                         behavior=BehaviorProfile(
@@ -228,7 +297,7 @@ def materialize_actors(
                         username=f"anon_{'bot' if is_bot else 'visitor'}_{i:04d}",
                         display_name=f"Anonymous {'Crawler' if is_bot else 'Visitor'} #{i}",
                         role="Crawler" if is_bot else "Unauthenticated Visitor",
-                        source_ip=_random_ip(rng, f"{rng.choice([34, 66, 157, 198])}.{rng.randint(1, 240)}"),
+                        source_ip=_unique_external_ip(rng, rng.choice([34, 66, 157, 198]), used_ips),
                         geo_country=rng.choice(EXTERNAL_COUNTRIES),
                         user_agent=rng.choice(USER_AGENTS_BOT if is_bot else USER_AGENTS_HUMAN),
                         behavior=BehaviorProfile(
@@ -244,6 +313,7 @@ def materialize_actors(
 
             elif cat == ActorCategory.INTERNAL_EMPLOYEE:
                 dept = rng.choice(corp_departments)
+                emp_uname, emp_email = _alloc_unique_handle(short_user, used_usernames, domain, used_emails)
                 ep = _make_endpoint(
                     rng,
                     dept[:3].upper(),
@@ -260,14 +330,14 @@ def materialize_actors(
                         actor_id=actor_id,
                         category=cat,
                         nature=cohort.nature,
-                        username=short_user,
+                        username=emp_uname,
                         display_name=full_name,
-                        email=f"{short_user}@{domain}",
+                        email=emp_email,
                         department=dept,
                         role=f"{dept} Specialist",
                         source_ip=ep.local_ip,
                         geo_country="KR",
-                        user_agent=rng.choice(USER_AGENTS_HUMAN[:2]),
+                        user_agent=_user_agent_for_os(ep.os_type),
                         endpoint=ep,
                         behavior=BehaviorProfile(
                             active_hours_utc=(0, 10),
@@ -282,6 +352,9 @@ def materialize_actors(
 
             elif cat == ActorCategory.INTERNAL_DEVELOPER:
                 dept = rng.choice(eng_departments)
+                dev_uname, dev_email = _alloc_unique_handle(
+                    short_user, used_usernames, domain, used_emails, username_prefix="dev_", email_prefix="dev."
+                )
                 ep = _make_endpoint(
                     rng,
                     "DEV",
@@ -298,14 +371,14 @@ def materialize_actors(
                         actor_id=actor_id,
                         category=cat,
                         nature=cohort.nature,
-                        username=f"dev_{short_user}",
+                        username=dev_uname,
                         display_name=full_name,
-                        email=f"{short_user}@{domain}",
+                        email=dev_email,
                         department=dept,
                         role="Software Engineer",
                         source_ip=ep.local_ip,
                         geo_country="KR",
-                        user_agent=rng.choice(USER_AGENTS_HUMAN[:2]),
+                        user_agent=_user_agent_for_os(ep.os_type),
                         endpoint=ep,
                         behavior=BehaviorProfile(
                             active_hours_utc=(1, 13),
@@ -320,6 +393,9 @@ def materialize_actors(
 
             elif cat == ActorCategory.PRIVILEGED_ADMIN:
                 dept = rng.choice(admin_departments)
+                adm_uname, adm_email = _alloc_unique_handle(
+                    short_user, used_usernames, domain, used_emails, username_prefix="adm_", email_prefix="adm."
+                )
                 ep = _make_endpoint(
                     rng,
                     "ADM",
@@ -336,14 +412,14 @@ def materialize_actors(
                         actor_id=actor_id,
                         category=cat,
                         nature=cohort.nature,
-                        username=f"adm_{short_user}",
+                        username=adm_uname,
                         display_name=f"{full_name} (Admin)",
-                        email=f"adm.{short_user}@{domain}",
+                        email=adm_email,
                         department=dept,
                         role=f"Principal {dept} Admin",
                         source_ip=ep.local_ip,
                         geo_country="KR",
-                        user_agent=rng.choice(USER_AGENTS_HUMAN[:2]),
+                        user_agent=_user_agent_for_os(ep.os_type),
                         endpoint=ep,
                         behavior=BehaviorProfile(
                             active_hours_utc=(0, 14),
@@ -443,7 +519,7 @@ def materialize_actors(
                         username=partner,
                         display_name=f"B2B API Partner #{i}",
                         role="External API Integrator",
-                        source_ip=_random_ip(rng, f"{rng.choice([18, 35, 54, 13])}.{rng.randint(20, 200)}"),
+                        source_ip=_unique_external_ip(rng, rng.choice([18, 35, 54, 13]), used_ips),
                         geo_country=rng.choice(("US", "SG", "KR", "JP")),
                         user_agent="PartnerSyncSDK/3.1",
                         behavior=BehaviorProfile(
@@ -466,7 +542,7 @@ def materialize_actors(
                         username="anonymous",
                         display_name=f"External Threat Actor #{i}",
                         role="External Attacker",
-                        source_ip=_random_ip(rng, f"{rng.choice([45, 91, 185, 194])}.{rng.randint(10, 240)}"),
+                        source_ip=_unique_external_ip(rng, rng.choice([45, 91, 185, 194]), used_ips),
                         geo_country=rng.choice(THREAT_COUNTRIES),
                         user_agent=rng.choice(USER_AGENTS_ATTACKER),
                         behavior=BehaviorProfile(
@@ -485,6 +561,7 @@ def materialize_actors(
 
             elif cat == ActorCategory.COMPROMISED_ENDPOINT:
                 dept = rng.choice(corp_departments)
+                ep_uname, ep_email = _alloc_unique_handle(short_user, used_usernames, domain, used_emails)
                 os_labels: dict[str, tuple[Literal["windows", "macos", "linux"], str]] = {
                     "windows": ("windows", "Windows 11 23H2"),
                     "macos": ("macos", "macOS 14.6"),
@@ -495,11 +572,11 @@ def materialize_actors(
                     custom_os = {
                         st.os_filter
                         for st in custom_scenarios[scenario_id].steps
-                        if st.log_source.value.startswith("edr_") and st.os_filter != "any"
+                        if st.os_filter != "any"
                     }
-                if len(custom_os) == 1:
-                    ep_os_choices: tuple[tuple[Literal["windows", "macos", "linux"], str], ...] = (
-                        os_labels[next(iter(custom_os))],
+                if custom_os:
+                    ep_os_choices: tuple[tuple[Literal["windows", "macos", "linux"], str], ...] = tuple(
+                        os_labels[o] for o in sorted(custom_os) if o in os_labels
                     )
                 elif i == 1:
                     ep_os_choices = (os_labels["windows"],)
@@ -516,19 +593,24 @@ def materialize_actors(
                     used_ips=used_ips,
                     used_macs=used_macs,
                 )
+                ep_mitre = (
+                    actor_mitre
+                    if (scenario_id and custom_scenarios and scenario_id in custom_scenarios)
+                    else _os_aware_mitre_techniques(scenario_id, actor_mitre, ep.os_type)
+                )
                 actors.append(
                     MockActor(
                         actor_id=actor_id,
                         category=cat,
                         nature=cohort.nature,
-                        username=short_user,
+                        username=ep_uname,
                         display_name=f"{full_name} (Compromised Endpoint)",
-                        email=f"{short_user}@{domain}",
+                        email=ep_email,
                         department=dept,
                         role="Compromised Employee Workstation",
                         source_ip=ep.local_ip,
                         geo_country="KR",
-                        user_agent=USER_AGENTS_HUMAN[0] if ep.os_type == "windows" else USER_AGENTS_HUMAN[1],
+                        user_agent=_user_agent_for_os(ep.os_type),
                         endpoint=ep,
                         behavior=BehaviorProfile(
                             active_hours_utc=(0, 23),
@@ -540,18 +622,36 @@ def materialize_actors(
                         log_sources=list(cohort.expected_log_sources),
                         is_threat=True,
                         assigned_scenario=scenario_id,
-                        mitre_techniques=actor_mitre,
+                        mitre_techniques=ep_mitre,
                     )
                 )
 
             elif cat == ActorCategory.INSIDER_THREAT:
                 dept = rng.choice(insider_departments)
+                ins_uname, ins_email = _alloc_unique_handle(short_user, used_usernames, domain, used_emails)
+                ins_os_labels: dict[str, tuple[Literal["windows", "macos", "linux"], str]] = {
+                    "windows": ("windows", "Windows 11 23H2"),
+                    "macos": ("macos", "macOS 14.6"),
+                    "linux": ("linux", "Ubuntu 24.04 LTS"),
+                }
+                ins_custom_os: set[str] = set()
+                if scenario_id and custom_scenarios and scenario_id in custom_scenarios:
+                    ins_custom_os = {
+                        st.os_filter
+                        for st in custom_scenarios[scenario_id].steps
+                        if st.os_filter != "any"
+                    }
+                ins_os_choices: tuple[tuple[Literal["windows", "macos", "linux"], str], ...] = (
+                    tuple(ins_os_labels[o] for o in sorted(ins_custom_os) if o in ins_os_labels)
+                    if ins_custom_os
+                    else (ins_os_labels["macos"], ins_os_labels["windows"])
+                )
                 ep = _make_endpoint(
                     rng,
                     dept[:3].upper(),
                     200 + i,
                     edr_vendor,
-                    (("macos", "macOS 14.6"), ("windows", "Windows 11 23H2")),
+                    ins_os_choices,
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
@@ -562,14 +662,14 @@ def materialize_actors(
                         actor_id=actor_id,
                         category=cat,
                         nature=cohort.nature,
-                        username=short_user,
+                        username=ins_uname,
                         display_name=f"{full_name} (Insider Risk)",
-                        email=f"{short_user}@{domain}",
+                        email=ins_email,
                         department=dept,
                         role="Privileged Insider",
                         source_ip=ep.local_ip,
                         geo_country="KR",
-                        user_agent=USER_AGENTS_HUMAN[1],
+                        user_agent=_user_agent_for_os(ep.os_type),
                         endpoint=ep,
                         behavior=BehaviorProfile(
                             active_hours_utc=(0, 10),

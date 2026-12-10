@@ -13,7 +13,7 @@ from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClien
 from archsim.models import ArchitectureSpec, AssetType, InfraComponent
 from archsim.simulator.episodes import EpisodeTemplate, build_fallback_episodes, sanitize_episodes
 
-_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$")
+_DOMAIN_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$")
 _SQL_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}$")
 _REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _K8S_NS_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -21,7 +21,10 @@ _BUCKET_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])$")
 _DEPT_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_-]{1,31}$")
 _SERVICE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{1,40}$")
 _STORAGE_PREFIX_RE = re.compile(r"^[A-Za-z0-9._/-]{1,80}$")
-_FORBIDDEN_SQL_RE = re.compile(r"\b(?:DROP|TRUNCATE|DELETE|ALTER|GRANT|REVOKE|CREATE|EXEC)\b", re.IGNORECASE)
+_FORBIDDEN_SQL_RE = re.compile(
+    r"\b(?:DROP|TRUNCATE|DELETE|ALTER|GRANT|REVOKE|CREATE|EXEC|EXECUTE|COPY|CALL|MERGE)\b",
+    re.IGNORECASE,
+)
 
 
 class DomainContext(BaseModel):
@@ -113,15 +116,23 @@ class TelemetryPlan(BaseModel):
 
 _INDUSTRY_TOKENS: dict[str, set[str]] = {
     "fintech": {"bank", "banking", "fintech", "payment", "payments", "ledger", "trading", "wallet", "card"},
-    "healthcare": {"health", "healthcare", "hospital", "clinic", "patient", "patients", "ehr", "medical", "dicom"},
-    "ecommerce": {"shop", "store", "cart", "ecommerce", "commerce", "retail", "catalog"},
+    "healthcare": {"healthcare", "hospital", "clinic", "patient", "patients", "ehr", "medical", "dicom", "hipaa", "fhir"},
+    "ecommerce": {"shop", "storefront", "cart", "ecommerce", "commerce", "retail", "catalog", "checkout"},
 }
 
 _INDUSTRY_KO_KEYWORDS: dict[str, tuple[str, ...]] = {
     "healthcare": ("병원", "의료", "환자"),
-    "fintech": ("은행", "금융", "결제", "송금", "카드"),
-    "ecommerce": ("쇼핑", "커머스", "주문", "장바구니"),
+    "fintech": ("은행", "금융", "결제", "송금", "신용카드", "체크카드", "카드결제"),
+    "ecommerce": ("쇼핑", "쇼핑몰", "커머스", "장바구니"),
 }
+
+_AUTO_PARSER_NOISE_PHRASES = (
+    "kubernetes secrets store",
+    "kubernetes network policy",
+    "health check",
+    "health_check",
+    "healthz",
+)
 
 _INDUSTRY_PRESETS: dict[str, tuple[DomainContext, ComponentTelemetrySpec]] = {
     "saas": (DomainContext(), ComponentTelemetrySpec()),
@@ -324,15 +335,28 @@ Return ONLY raw JSON without markdown fences."""
 
 
 def _detect_industry(spec: ArchitectureSpec) -> str:
-    corpus = " ".join(
-        [spec.name, spec.description, *spec.environments]
-        + [f"{c.id} {c.name} " + " ".join(f"{k} {v}" for k, v in c.tags.items()) for c in spec.components]
-    ).lower()
-    tokens = set(re.split(r"[^a-z0-9가-힣]+", corpus))
+    comp_parts = []
+    for c in spec.components:
+        comp_name = c.name.lower()
+        if comp_name in ("kubernetes secrets store", "kubernetes network policy"):
+            comp_name = ""
+        comp_parts.append(f"{c.id} {comp_name} " + " ".join(f"{k} {v}" for k, v in c.tags.items()))
+    corpus = " ".join([spec.name, spec.description, *spec.environments, *comp_parts]).lower()
+    for noise in _AUTO_PARSER_NOISE_PHRASES:
+        corpus = corpus.replace(noise, " ")
+    tokens = [tok for tok in re.split(r"[^a-z0-9가-힣]+", corpus) if tok]
+    token_set = set(tokens)
+
+    best_industry = "saas"
+    best_score = 0
     for industry in ("healthcare", "fintech", "ecommerce"):
-        if (tokens & _INDUSTRY_TOKENS[industry]) or any(kw in corpus for kw in _INDUSTRY_KO_KEYWORDS[industry]):
-            return industry
-    return "saas"
+        tok_hits = len(token_set & _INDUSTRY_TOKENS[industry])
+        ko_hits = sum(1 for kw in _INDUSTRY_KO_KEYWORDS[industry] if kw in corpus)
+        score = tok_hits + 2 * ko_hits
+        if score > best_score:
+            best_score = score
+            best_industry = industry
+    return best_industry
 
 
 def _slug_identifier(raw: str, sep: str = "_", fallback: str = "prod_core") -> str:
@@ -361,10 +385,13 @@ def build_fallback_telemetry_plan(spec: ArchitectureSpec) -> TelemetryPlan:
     for comp in spec.components:
         cplan = base_comp.model_copy(deep=True)
         if comp.type in (AssetType.DATABASE, AssetType.DATA_WAREHOUSE):
-            cplan.db_name = _slug_identifier(_logical_component_name(comp), sep="_", fallback=base_comp.db_name)[:40]
+            db_slug = _slug_identifier(_logical_component_name(comp), sep="_", fallback=base_comp.db_name)[:40].strip("_")
+            if db_slug and db_slug[0].isdigit():
+                db_slug = f"db_{db_slug}"[:40]
+            cplan.db_name = db_slug or base_comp.db_name
         if comp.type == AssetType.OBJECT_STORAGE:
             raw_bucket = _logical_component_name(comp)
-            slug_bucket = _slug_identifier(raw_bucket, sep="-", fallback=base_comp.storage_bucket)[:50]
+            slug_bucket = _slug_identifier(raw_bucket, sep="-", fallback=base_comp.storage_bucket)[:50].strip("-")
             if len(slug_bucket) >= 3:
                 cplan.storage_bucket = slug_bucket
         if comp.type == AssetType.KUBERNETES:
@@ -487,9 +514,9 @@ def _sanitize_db_queries(
         op = raw_op.strip().upper()
         tbl = raw_tbl.strip()
         sql = raw_sql.strip().rstrip(";").strip()
-        if op not in allowed_ops or not _SQL_IDENT_RE.fullmatch(tbl):
+        if op not in allowed_ops or not _SQL_IDENT_RE.fullmatch(tbl) or has_leak_marker(tbl):
             continue
-        if not sql or "\n" in sql or "\r" in sql or ";" in sql or "--" in sql or "/*" in sql:
+        if not sql or len(sql) > 300 or "\n" in sql or "\r" in sql or ";" in sql or "--" in sql or "/*" in sql or has_leak_marker(sql):
             continue
         if not sql.upper().startswith(f"{op} ") or _FORBIDDEN_SQL_RE.search(sql):
             continue
@@ -504,13 +531,16 @@ def _sanitize_telemetry_plan(
     spec: ArchitectureSpec,
     fallback: TelemetryPlan,
 ) -> TelemetryPlan:
+    if not isinstance(raw, dict) or not raw:
+        return fallback
+
     raw_dom_val = raw.get("domain")
     raw_dom: dict[str, Any] = raw_dom_val if isinstance(raw_dom_val, dict) else {}
     fb_dom = fallback.domain
 
     industry_raw = raw_dom.get("industry")
     industry = (
-        _slug_identifier(industry_raw, sep="-", fallback=fb_dom.industry)[:32]
+        _slug_identifier(industry_raw, sep="-", fallback=fb_dom.industry)[:32].strip("-")
         if isinstance(industry_raw, str) and industry_raw.strip() and not has_leak_marker(industry_raw)
         else fb_dom.industry
     )
@@ -536,15 +566,29 @@ def _sanitize_telemetry_plan(
         benign_domains=_sanitize_str_list(raw_dom.get("benign_domains"), fb_dom.benign_domains, domain_only=True),
     )
 
+    preset_comp_template = _INDUSTRY_PRESETS.get(industry, _INDUSTRY_PRESETS["saas"])[1]
     raw_comps_val = raw.get("components")
     raw_comps: dict[str, Any] = raw_comps_val if isinstance(raw_comps_val, dict) else {}
     comp_plans: dict[str, ComponentTelemetrySpec] = {}
+    accepted_comp = False
     for comp in spec.components:
         fb_c = fallback.components[comp.id]
+        if industry != fb_dom.industry and comp.id not in raw_comps:
+            # Keep fallback component identifiers while adopting LLM domain industry semantics
+            fb_c = fb_c.model_copy(
+                update={
+                    "http_public_paths": list(preset_comp_template.http_public_paths),
+                    "http_auth_paths": list(preset_comp_template.http_auth_paths),
+                    "db_read_queries": list(preset_comp_template.db_read_queries),
+                    "db_write_queries": list(preset_comp_template.db_write_queries),
+                    "storage_prefixes": list(preset_comp_template.storage_prefixes),
+                }
+            )
         rc = raw_comps.get(comp.id)
         if not isinstance(rc, dict):
             comp_plans[comp.id] = fb_c.model_copy(deep=True)
             continue
+        accepted_comp = True
 
         raw_db = rc.get("db_name")
         db_name = (
@@ -585,8 +629,11 @@ def _sanitize_telemetry_plan(
             k8s_namespaces=ns_list,
         )
 
-    episodes = sanitize_episodes(raw.get("episodes"), fallback.episodes)
-    return TelemetryPlan(domain=domain, components=comp_plans, episodes=episodes, source="llm")
+    episodes = sanitize_episodes(raw.get("episodes"), fallback.episodes, allowed_log_sources=set(spec.detected_log_sources))
+    accepted_dom = bool(raw_dom) and domain != fb_dom
+    accepted_eps = episodes != fallback.episodes
+    source: Literal["llm", "fallback"] = "llm" if (accepted_dom or accepted_comp or accepted_eps) else "fallback"
+    return TelemetryPlan(domain=domain, components=comp_plans, episodes=episodes, source=source)
 
 
 def generate_telemetry_plan(
@@ -602,7 +649,12 @@ def generate_telemetry_plan(
 
     client = llm_client
     if client is None:
-        cfg = LLMConfig.from_env()
+        try:
+            cfg = LLMConfig.from_env()
+        except LLMError:
+            if allow_fallback:
+                return fallback
+            raise
         if cfg is None:
             if allow_fallback:
                 return fallback

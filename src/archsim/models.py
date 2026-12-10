@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AssetType(str, Enum):
@@ -147,11 +147,24 @@ class ScalePreset(str, Enum):
     CUSTOM = "custom"
 
 
+SCALE_PRESET_BASE_TOTALS: dict[ScalePreset, int] = {
+    ScalePreset.TINY: 25,
+    ScalePreset.STARTUP: 80,
+    ScalePreset.SMALL: 250,
+    ScalePreset.MEDIUM: 1000,
+    ScalePreset.ENTERPRISE: 5000,
+    ScalePreset.CUSTOM: 200,
+}
+
+MAX_EFFECTIVE_ACTORS = 50_000
+MAX_ESTIMATED_EVENTS = 2_500_000
+
+
 class ScaleConfig(BaseModel):
     preset: ScalePreset = ScalePreset.SMALL
     total_actors: int | None = Field(default=None, ge=1, le=50000)
     scale_multiplier: float = Field(default=1.0, gt=0.0, le=100.0)
-    category_overrides: dict[ActorCategory, int] = Field(default_factory=dict)
+    category_overrides: dict[ActorCategory, Annotated[int, Field(ge=0)]] = Field(default_factory=dict)
     threat_ratio: float = Field(default=0.05, ge=0.0, le=0.5)
     attack_scenarios: list[str] = Field(default_factory=list)
     duration_minutes: int = Field(default=60, ge=1, le=10080)
@@ -159,12 +172,41 @@ class ScaleConfig(BaseModel):
     start_time: datetime | None = None
     seed: int = 42
 
+    @field_validator("category_overrides", mode="after")
+    @classmethod
+    def _validate_category_overrides_nonneg(cls, v: dict[ActorCategory, int]) -> dict[ActorCategory, int]:
+        for cat, cnt in v.items():
+            if cnt < 0:
+                raise ValueError(f"category_overrides[{cat.value}] must be >= 0 (got {cnt})")
+        return v
+
+    @model_validator(mode="after")
+    def _validate_effective_scale_caps(self) -> ScaleConfig:
+        base_total = (
+            self.total_actors
+            if self.total_actors is not None
+            else SCALE_PRESET_BASE_TOTALS.get(self.preset, 250)
+        )
+        effective_actors = max(1, round(base_total * self.scale_multiplier))
+        if effective_actors > MAX_EFFECTIVE_ACTORS:
+            raise ValueError(
+                f"Effective actor count ({effective_actors}) exceeds maximum allowed ({MAX_EFFECTIVE_ACTORS})."
+            )
+        est_events = effective_actors * self.events_per_actor
+        if est_events > MAX_ESTIMATED_EVENTS:
+            raise ValueError(
+                f"Estimated baseline event count ({int(est_events)}) exceeds maximum allowed ({MAX_ESTIMATED_EVENTS})."
+            )
+        return self
+
     @field_validator("start_time", mode="after")
     @classmethod
     def _normalize_start_time_utc(cls, v: datetime | None) -> datetime | None:
-        if v is not None and v.tzinfo is None:
+        if v is None:
+            return None
+        if v.tzinfo is None:
             return v.replace(tzinfo=timezone.utc)
-        return v
+        return v.astimezone(timezone.utc)
 
 
 class ActorCohortPrediction(BaseModel):
@@ -264,7 +306,7 @@ class SecurityEvent(BaseModel):
     def _normalize_timestamp_utc(cls, v: datetime) -> datetime:
         if v.tzinfo is None:
             return v.replace(tzinfo=timezone.utc)
-        return v
+        return v.astimezone(timezone.utc)
 
 
 class SimulationSummary(BaseModel):
@@ -278,6 +320,7 @@ class SimulationSummary(BaseModel):
     events_by_actor_category: dict[str, int] = Field(default_factory=dict)
     events_by_severity: dict[str, int] = Field(default_factory=dict)
     mitre_technique_counts: dict[str, int] = Field(default_factory=dict)
+    malicious_hits_by_component: dict[str, int] = Field(default_factory=dict)
     time_range_start: datetime | None = None
     time_range_end: datetime | None = None
 

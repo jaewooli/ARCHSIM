@@ -375,6 +375,8 @@ def _sanitize_uri_override(
 def sanitize_episodes(
     raw: Any,
     fallback: dict[str, list[EpisodeTemplate]],
+    *,
+    allowed_log_sources: set[LogSourceType] | None = None,
 ) -> dict[str, list[EpisodeTemplate]]:
     """Validate LLM-proposed episodes against category, OS, command, and URI guardrails."""
     result: dict[str, list[EpisodeTemplate]] = {
@@ -448,6 +450,16 @@ def sanitize_episodes(
             )
 
         if valid_eps:
+            has_usable = (
+                any(
+                    sum(1 for st in ep.steps if st.log_source in allowed_log_sources) >= 2
+                    for ep in valid_eps
+                )
+                if allowed_log_sources
+                else True
+            )
+            if not has_usable:
+                continue
             # If LLM didn't provide an "any" episode for this category, retain fallback coverage for uncovered OSes
             if any(ep.os_filter == "any" for ep in valid_eps):
                 result[cat.value] = valid_eps

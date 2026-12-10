@@ -71,19 +71,43 @@ def _coerce_asset_type(raw: str) -> AssetType:
 def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yaml") -> ArchitectureSpec:
     name = str(data.get("name") or "Untitled Architecture")
     description = str(data.get("description") or "")
-    environments = data.get("environments") or ["production"]
+    raw_envs = data.get("environments")
+    if raw_envs is None:
+        environments = ["production"]
+    elif isinstance(raw_envs, str):
+        environments = [raw_envs.strip()] if raw_envs.strip() else ["production"]
+    elif isinstance(raw_envs, list):
+        environments = [str(e).strip() for e in raw_envs if str(e).strip()] or ["production"]
+    else:
+        raise ValueError("'environments' must be a list or string.")
+
+    raw_components = data.get("components")
+    if raw_components is None:
+        raw_components = []
+    if not isinstance(raw_components, list):
+        raise ValueError("Topology field 'components' must be a list.")
 
     components: list[InfraComponent] = []
     warnings: list[str] = []
-    for idx, item in enumerate(data.get("components", []), start=1):
+    for idx, item in enumerate(raw_components, start=1):
         if not isinstance(item, dict) or "type" not in item:
             raise ValueError(f"Component #{idx} must be a mapping containing a 'type' field.")
         asset_type = _coerce_asset_type(str(item["type"]))
         meta = ASSET_CATALOG[asset_type]
         raw_zone = item.get("zone")
         zone = NetworkZone(raw_zone) if raw_zone else meta.default_zone
-        raw_sources = item.get("log_sources") or []
+        raw_sources = item.get("log_sources")
+        if raw_sources is None:
+            raw_sources = []
+        if not isinstance(raw_sources, list):
+            raise ValueError(f"Component #{idx} field 'log_sources' must be a list.")
         log_sources = [LogSourceType(s) for s in raw_sources]
+        raw_tags = item.get("tags")
+        if raw_tags is not None and not isinstance(raw_tags, dict):
+            raise ValueError(f"Component #{idx} field 'tags' must be a mapping.")
+        raw_meta = item.get("metadata")
+        if raw_meta is not None and not isinstance(raw_meta, dict):
+            raise ValueError(f"Component #{idx} field 'metadata' must be a mapping.")
         comp = InfraComponent(
             id=str(item.get("id") or f"{asset_type.value}_{idx}"),
             name=str(item.get("name") or item.get("id") or asset_type.value),
@@ -94,14 +118,22 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
             ip_address=str(item["ip_address"]) if item.get("ip_address") else None,
             fqdn=str(item["fqdn"]) if item.get("fqdn") else None,
             log_sources=log_sources,
-            tags=dict(item.get("tags") or {}),
-            metadata=dict(item.get("metadata") or {}),
+            tags={str(k): str(v) for k, v in (raw_tags or {}).items()},
+            metadata=dict(raw_meta or {}),
         )
         components.append(comp)
 
     valid_ids = {c.id for c in components}
+    raw_edges_list: list[Any] = []
+    for edge_key in ("edges", "connections"):
+        val = data.get(edge_key)
+        if val is not None:
+            if not isinstance(val, list):
+                raise ValueError(f"Topology field '{edge_key}' must be a list.")
+            raw_edges_list.extend(val)
+
     edges: list[InfraEdge] = []
-    for idx, edge in enumerate(data.get("edges", []) or data.get("connections", []), start=1):
+    for idx, edge in enumerate(raw_edges_list, start=1):
         if not isinstance(edge, dict):
             warnings.append(f"Skipped invalid edge #{idx}: expected mapping.")
             continue
@@ -130,7 +162,7 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
         source_format=source_format,
         components=components,
         edges=edges,
-        environments=list(environments),
+        environments=environments,
         warnings=warnings,
     )
     return enrich_architecture(spec)
@@ -139,10 +171,13 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
 def parse_topology_text(text: str, source_format: str = "topology_yaml") -> ArchitectureSpec:
     stripped = text.strip()
     if stripped.startswith("{"):
-        data = json.loads(stripped)
-        source_format = "topology_json"
+        try:
+            data = json.loads(stripped)
+            source_format = "topology_json"
+        except json.JSONDecodeError:
+            data = yaml.safe_load(stripped)
     else:
         data = yaml.safe_load(stripped)
-    if not isinstance(data, dict) or "components" not in data:
+    if not isinstance(data, dict) or not isinstance(data.get("components"), list):
         raise ValueError("Topology input must be a mapping containing a 'components' list.")
     return parse_topology_dict(data, source_format=source_format)

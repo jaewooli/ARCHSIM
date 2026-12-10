@@ -11,7 +11,14 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from archsim.catalog import ASSET_CATALOG, AttackScenarioSpec
-from archsim.guardrails import UNIX_ONLY_MARKERS, WIN_ONLY_MARKERS, is_valid_rfc1035_domain
+from archsim.guardrails import (
+    LINUX_ONLY_MARKERS,
+    MACOS_ONLY_MARKERS,
+    UNIX_ONLY_MARKERS,
+    WIN_ONLY_MARKERS,
+    has_leak_marker,
+    is_valid_rfc1035_domain,
+)
 from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import (
     ActorCategory,
@@ -108,22 +115,26 @@ class CustomScenarioStep(BaseModel):
 
     @model_validator(mode="after")
     def _check_cross_field_guardrails(self) -> CustomScenarioStep:
+        os_fields = ("command_line", "file_path", "process_name", "parent_process")
         if self.log_source.value.startswith("edr_") and self.os_filter == "any":
-            for k in ("command_line", "file_path", "process_name"):
+            all_markers = WIN_ONLY_MARKERS + UNIX_ONLY_MARKERS + MACOS_ONLY_MARKERS + LINUX_ONLY_MARKERS
+            for k in os_fields:
                 v = str(self.details.get(k, "")).lower()
-                if v and (any(m in v for m in WIN_ONLY_MARKERS) or any(m in v for m in UNIX_ONLY_MARKERS)):
+                if v and any(m in v for m in all_markers):
                     raise ValueError(
                         f"OS-specific marker in '{k}' requires explicit os_filter ('windows', 'macos', or 'linux'), not 'any'."
                     )
         elif self.os_filter in ("macos", "linux"):
-            for k in ("command_line", "file_path", "process_name"):
+            forbidden = WIN_ONLY_MARKERS + (LINUX_ONLY_MARKERS if self.os_filter == "macos" else MACOS_ONLY_MARKERS)
+            for k in os_fields:
                 v = str(self.details.get(k, "")).lower()
-                if v and any(m in v for m in WIN_ONLY_MARKERS):
-                    raise ValueError(f"Windows marker in '{k}' is incompatible with os_filter='{self.os_filter}'.")
+                if v and any(m in v for m in forbidden):
+                    raise ValueError(f"Incompatible OS marker in '{k}' for os_filter='{self.os_filter}'.")
         elif self.os_filter == "windows":
-            for k in ("command_line", "file_path"):
+            unix_forbidden = UNIX_ONLY_MARKERS + MACOS_ONLY_MARKERS + LINUX_ONLY_MARKERS
+            for k in os_fields:
                 v = str(self.details.get(k, "")).lower()
-                if v and any(m in v for m in UNIX_ONLY_MARKERS):
+                if v and any(m in v for m in unix_forbidden):
                     raise ValueError(f"Unix path marker in '{k}' is incompatible with os_filter='windows'.")
 
         if self.log_source in (LogSourceType.DNS_QUERY, LogSourceType.EDR_DNS) and "query_name" in self.details:
@@ -272,42 +283,42 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             sc_id = "custom_dns_tunnel_chain"
 
     steps: list[CustomScenarioStep] = []
+    explicit_insider = any(k in low for k in ("insider", "내부자", "퇴사자"))
+    explicit_service = any(k in low for k in ("kms", "iam", "k8s", "kubernetes", "pod", "role", "secret", "vault", "권한", "컨테이너", "쿠버네티스", "키"))
+    explicit_external = any(k in low for k in ("web", "waf", "http", "api", "ssrf", "웹", "브루트", "외부"))
+
     actor_cat = ActorCategory.INSIDER_THREAT
+    if not explicit_insider:
+        if explicit_external and (LogSourceType.HTTP_ACCESS in detected or LogSourceType.WAF in detected):
+            actor_cat = ActorCategory.EXTERNAL_ATTACKER
+        elif explicit_service and any(
+            s in detected for s in (LogSourceType.IAM_AUDIT, LogSourceType.CLOUD_AUDIT, LogSourceType.K8S_AUDIT)
+        ):
+            actor_cat = ActorCategory.COMPROMISED_SERVICE
 
-    # Prioritize scenario composition matching both prompt intent and actually detected log sources
-    if any(k in low for k in ("kms", "iam", "권한", "role", "secret", "vault", "키")):
-        actor_cat = ActorCategory.COMPROMISED_SERVICE
-        if LogSourceType.IAM_AUDIT in detected:
-            steps.append(
-                CustomScenarioStep(
-                    log_source=LogSourceType.IAM_AUDIT,
-                    mitre_tactic="Privilege Escalation",
-                    mitre_technique="T1098",
-                    event_type="iam_policy_tamper",
-                    action="iam:PutRolePolicy",
-                    severity=Severity.HIGH,
-                    delay_seconds=0,
-                    preferred_asset_types=[AssetType.IAM, AssetType.SECRETS_MANAGER],
-                    details={"target_role": "{service}-role", "policy_name": "InlineAdminAccess", "region": "ap-northeast-2"},
-                )
+    # Strictly ordered by MITRE ATT&CK kill-chain phase:
+    # 1. Initial Access
+    if any(k in low for k in ("web", "waf", "http", "api", "ssrf", "웹", "브루트", "탈취", "외부")) and (
+        LogSourceType.HTTP_ACCESS in detected or LogSourceType.WAF in detected
+    ):
+        http_src = LogSourceType.WAF if LogSourceType.WAF in detected else LogSourceType.HTTP_ACCESS
+        steps.append(
+            CustomScenarioStep(
+                log_source=http_src,
+                mitre_tactic="Initial Access",
+                mitre_technique="T1190",
+                event_type="custom_api_exploit",
+                action="block" if http_src == LogSourceType.WAF else "post",
+                outcome="blocked" if http_src == LogSourceType.WAF else "alert",
+                severity=Severity.HIGH,
+                delay_seconds=0,
+                preferred_asset_types=[AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.WEB_APP, AssetType.API_GATEWAY],
+                details={"http_method": "POST", "uri_path": "/api/v1/export", "status_code": 403 if http_src == LogSourceType.WAF else 200},
             )
-        if LogSourceType.CLOUD_AUDIT in detected:
-            steps.append(
-                CustomScenarioStep(
-                    log_source=LogSourceType.CLOUD_AUDIT,
-                    mitre_tactic="Impact",
-                    mitre_technique="T1485",
-                    event_type="kms_key_disable",
-                    action="kms:DisableKey",
-                    severity=Severity.CRITICAL,
-                    delay_seconds=45,
-                    preferred_asset_types=[AssetType.SECRETS_MANAGER, AssetType.KUBERNETES, AssetType.IAM],
-                    details={"api_operation": "kms:DisableKey", "key_id": "alias/{service}-data-key", "region": "ap-northeast-2"},
-                )
-            )
+        )
 
+    # 2. Execution / Privilege Escalation
     if any(k in low for k in ("k8s", "kubernetes", "pod", "컨테이너", "쿠버네티스")) and LogSourceType.K8S_AUDIT in detected:
-        actor_cat = ActorCategory.COMPROMISED_SERVICE
         steps.append(
             CustomScenarioStep(
                 log_source=LogSourceType.K8S_AUDIT,
@@ -322,11 +333,27 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
+    if any(k in low for k in ("kms", "iam", "권한", "role", "secret", "vault", "키")) and LogSourceType.IAM_AUDIT in detected:
+        steps.append(
+            CustomScenarioStep(
+                log_source=LogSourceType.IAM_AUDIT,
+                mitre_tactic="Privilege Escalation",
+                mitre_technique="T1098",
+                event_type="iam_policy_tamper",
+                action="iam:PutRolePolicy",
+                severity=Severity.HIGH,
+                delay_seconds=30,
+                preferred_asset_types=[AssetType.IAM, AssetType.SECRETS_MANAGER],
+                details={"target_role": "{service}-role", "policy_name": "InlineAdminAccess", "region": "ap-northeast-2"},
+            )
+        )
+
+    # 3. Collection
     if any(k in low for k in ("s3", "bucket", "storage", "스토리지", "버킷", "유출", "exfil")) and LogSourceType.STORAGE_ACCESS in detected:
         steps.append(
             CustomScenarioStep(
                 log_source=LogSourceType.STORAGE_ACCESS,
-                mitre_tactic="Exfiltration",
+                mitre_tactic="Collection",
                 mitre_technique="T1530",
                 event_type="storage_bulk_extract",
                 action="GetObject",
@@ -352,23 +379,38 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
-    if any(k in low for k in ("web", "waf", "http", "api", "ssrf", "웹", "브루트", "탈취", "외부")) and (
-        LogSourceType.HTTP_ACCESS in detected or LogSourceType.WAF in detected
+    # 4. Command and Control / Exfiltration over DNS
+    if any(k in low for k in ("dns", "tunnel", "터널")) and (
+        LogSourceType.DNS_QUERY in detected or LogSourceType.EDR_DNS in detected
     ):
-        actor_cat = ActorCategory.EXTERNAL_ATTACKER
-        http_src = LogSourceType.WAF if LogSourceType.WAF in detected else LogSourceType.HTTP_ACCESS
+        dns_src = LogSourceType.DNS_QUERY if LogSourceType.DNS_QUERY in detected else LogSourceType.EDR_DNS
         steps.append(
             CustomScenarioStep(
-                log_source=http_src,
-                mitre_tactic="Initial Access",
-                mitre_technique="T1190",
-                event_type="custom_api_exploit",
-                action="block" if http_src == LogSourceType.WAF else "post",
-                outcome="blocked" if http_src == LogSourceType.WAF else "alert",
+                log_source=dns_src,
+                mitre_tactic="Command and Control",
+                mitre_technique="T1071.004",
+                event_type="dns_tunneling_c2",
+                action="query",
                 severity=Severity.HIGH,
-                delay_seconds=0,
-                preferred_asset_types=[AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.WEB_APP, AssetType.API_GATEWAY],
-                details={"http_method": "POST", "uri_path": "/api/v1/export", "status_code": 403 if http_src == LogSourceType.WAF else 200},
+                delay_seconds=40,
+                preferred_asset_types=[AssetType.DNS, AssetType.EDR, AssetType.WORKSTATION],
+                details={"query_name": "c2-exfil.{domain}", "query_type": "TXT", "rcode": "NOERROR"},
+            )
+        )
+
+    # 5. Impact
+    if any(k in low for k in ("kms", "iam", "권한", "role", "secret", "vault", "키")) and LogSourceType.CLOUD_AUDIT in detected:
+        steps.append(
+            CustomScenarioStep(
+                log_source=LogSourceType.CLOUD_AUDIT,
+                mitre_tactic="Impact",
+                mitre_technique="T1485",
+                event_type="kms_key_disable",
+                action="kms:DisableKey",
+                severity=Severity.CRITICAL,
+                delay_seconds=45,
+                preferred_asset_types=[AssetType.SECRETS_MANAGER, AssetType.KUBERNETES, AssetType.IAM],
+                details={"api_operation": "kms:DisableKey", "key_id": "alias/{service}-data-key", "region": "ap-northeast-2"},
             )
         )
 
@@ -387,6 +429,11 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
                 details={"summary": "architecture_targeted_probe", "domain": "{domain}"},
             )
         )
+
+    steps[0].delay_seconds = 0
+    for step in steps[1:]:
+        if step.delay_seconds < 25:
+            step.delay_seconds = 30
 
     return CustomAttackScenario(
         id=sc_id,
@@ -430,22 +477,42 @@ Strict rules:
 Return ONLY raw JSON without markdown fences."""
 
 
+def _step_has_leak_marker(step: CustomScenarioStep) -> bool:
+    if has_leak_marker(step.event_type) or has_leak_marker(step.action):
+        return True
+    for val in step.details.values():
+        if isinstance(val, str) and has_leak_marker(val):
+            return True
+        if isinstance(val, list) and any(isinstance(item, str) and has_leak_marker(item) for item in val):
+            return True
+    return False
+
+
 def _sanitize_llm_scenario_payload(
     raw: Any,
     fallback: CustomAttackScenario,
+    allowed_log_sources: set[LogSourceType] | None = None,
 ) -> CustomAttackScenario:
     if not isinstance(raw, dict):
         return fallback
 
     raw_id = str(raw.get("id") or fallback.id).strip().lower()
     sc_id = raw_id if _SCENARIO_ID_RE.fullmatch(raw_id) else _slug_id(raw_id or fallback.id)
-    if not _SCENARIO_ID_RE.fullmatch(sc_id):
+    if not _SCENARIO_ID_RE.fullmatch(sc_id) or has_leak_marker(sc_id):
         sc_id = fallback.id
 
     name_raw = raw.get("name")
-    name = name_raw.strip()[:120] if isinstance(name_raw, str) and name_raw.strip() and "\n" not in name_raw else fallback.name
+    name = (
+        name_raw.strip()[:120]
+        if isinstance(name_raw, str) and name_raw.strip() and "\n" not in name_raw and not has_leak_marker(name_raw)
+        else fallback.name
+    )
     desc_raw = raw.get("description")
-    desc = desc_raw.strip()[:500] if isinstance(desc_raw, str) and "\n" not in desc_raw else fallback.description
+    desc = (
+        desc_raw.strip()[:500]
+        if isinstance(desc_raw, str) and "\n" not in desc_raw and not has_leak_marker(desc_raw)
+        else fallback.description
+    )
 
     raw_cat = str(raw.get("actor_category") or "").strip()
     try:
@@ -469,9 +536,14 @@ def _sanitize_llm_scenario_payload(
             if not isinstance(raw_step, dict):
                 continue
             try:
-                valid_steps.append(CustomScenarioStep.model_validate(raw_step))
+                step = CustomScenarioStep.model_validate(raw_step)
             except ValidationError:
                 continue
+            if allowed_log_sources and step.log_source not in allowed_log_sources:
+                continue
+            if _step_has_leak_marker(step):
+                continue
+            valid_steps.append(step)
 
     if not valid_steps:
         valid_steps = list(fallback.steps)
@@ -504,7 +576,12 @@ def generate_custom_scenario_from_prompt(
 
     client = llm_client
     if client is None:
-        cfg = LLMConfig.from_env()
+        try:
+            cfg = LLMConfig.from_env()
+        except (LLMError, ValueError, TypeError) as exc:
+            if allow_fallback:
+                return fallback
+            raise LLMError(str(exc)) from exc
         if cfg is None:
             if allow_fallback:
                 return fallback
@@ -524,4 +601,8 @@ def generate_custom_scenario_from_prompt(
             return fallback
         raise
 
-    return _sanitize_llm_scenario_payload(raw, fallback)
+    return _sanitize_llm_scenario_payload(
+        raw,
+        fallback,
+        allowed_log_sources=set(spec.detected_log_sources),
+    )

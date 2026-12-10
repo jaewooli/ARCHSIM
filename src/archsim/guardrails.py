@@ -5,12 +5,20 @@ from __future__ import annotations
 import re
 
 THREAT_LEAK_MARKERS: tuple[str, ...] = (
-    "_comp",
-    "ins_",
     "-hijacked-",
     "threat_ext_",
+    "threat_actor",
+    "insider_threat",
     "malicious",
     "attacker",
+    "hijacked",
+    "compromised",
+    "-ins-",
+)
+
+_LEAK_MARKER_RE = re.compile(
+    r"(?:^|[^a-z0-9])ins_|_comp(?:[^a-z0-9]|$)|-hijacked-|threat_ext_|threat_actor|insider_threat|malicious|attacker|hijacked|compromised|-ins-",
+    re.IGNORECASE,
 )
 
 ANON_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = (
@@ -28,9 +36,14 @@ ANON_FORBIDDEN_PATH_TOKENS: tuple[str, ...] = (
 WIN_ONLY_MARKERS: tuple[str, ...] = (
     ".exe",
     "c:\\",
+    "d:\\",
     "powershell",
     "pwsh",
     "cmd.exe",
+    "net user",
+    "certutil",
+    "rundll32",
+    "schtasks",
 )
 
 UNIX_ONLY_MARKERS: tuple[str, ...] = (
@@ -39,11 +52,33 @@ UNIX_ONLY_MARKERS: tuple[str, ...] = (
     "/usr/",
     "/opt/",
     "/tmp/",
+    "/var/",
+    "/root/",
+    "/proc/",
     "/home/",
     "/users/",
     "/applications/",
     "zsh ",
     "bash ",
+    "systemctl ",
+    "dscl ",
+    "osascript",
+    "launchctl",
+)
+
+MACOS_ONLY_MARKERS: tuple[str, ...] = (
+    "/applications/",
+    "/users/",
+    "dscl ",
+    "osascript",
+    "launchctl",
+    "zsh ",
+)
+
+LINUX_ONLY_MARKERS: tuple[str, ...] = (
+    "/proc/",
+    "/root/",
+    "systemctl ",
 )
 
 RFC1035_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
@@ -51,8 +86,26 @@ RFC1035_LABEL_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 
 def has_leak_marker(value: str) -> bool:
     """Return True if value contains internal threat naming markers."""
-    low = value.lower()
-    return any(marker in low for marker in THREAT_LEAK_MARKERS)
+    return bool(_LEAK_MARKER_RE.search(value))
+
+
+def sanitize_actor_identity(actor_id: str, username: str, strip_labels: bool = True) -> tuple[str, str]:
+    """Opaque-ize ground-truth-leaking actor identifiers when strip_labels=True."""
+    if not strip_labels:
+        return actor_id, username
+    import hashlib
+
+    safe_id = (
+        f"actor_{hashlib.sha256(actor_id.encode()).hexdigest()[:8]}"
+        if has_leak_marker(actor_id)
+        else actor_id
+    )
+    safe_user = (
+        f"user_{hashlib.sha256(username.encode()).hexdigest()[:6]}"
+        if has_leak_marker(username)
+        else username
+    )
+    return safe_id, safe_user
 
 
 def is_valid_rfc1035_domain(qname: str) -> bool:
@@ -61,9 +114,14 @@ def is_valid_rfc1035_domain(qname: str) -> bool:
         qname.replace("{domain}", "example.com")
         .replace("{service}", "api")
         .replace("{user}", "user")
-        .strip(".")
+        .replace("{bucket}", "data-bucket")
+        .replace("{namespace}", "production")
+        .replace("{db_name}", "prod-db")
+        .strip()
         .lower()
     )
+    if expanded.endswith("."):
+        expanded = expanded[:-1]
     if not expanded or len(expanded) > 253 or "." not in expanded:
         return False
     return all(RFC1035_LABEL_RE.fullmatch(lbl) for lbl in expanded.split("."))

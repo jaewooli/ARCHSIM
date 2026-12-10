@@ -30,6 +30,10 @@ _MAX_AST_DEPTH = 64
 
 # Anti-cheating guard: Sigma selectors/keywords MUST NEVER see ground-truth labels
 _FORBIDDEN_FIELDS: frozenset[str] = frozenset({"labels", "archsim_ground_truth", "enrichments"})
+_FORBIDDEN_PREFIXES: tuple[str, ...] = ("labels.", "archsim_ground_truth.", "enrichments.")
+_MAX_REGEX_LEN = 256
+_MAX_MATCH_STR_LEN = 4096
+_NESTED_QUANTIFIER_RE = re.compile(r"\([^)]*[+*][^)]*\)[+*{]")
 
 _AWS_LOG_SOURCES: frozenset[LogSourceType] = frozenset(
     {LogSourceType.CLOUD_AUDIT, LogSourceType.IAM_AUDIT, LogSourceType.STORAGE_ACCESS}
@@ -465,7 +469,8 @@ def _compile_field_matcher(raw_key: str, raw_value: Any) -> _FieldMatcher:
         raise ValueError(f"Unsupported Sigma modifier(s) {unknown} in field '{raw_key}'.")
 
     mod_set = frozenset(mods)
-    if field_name.lower() in _FORBIDDEN_FIELDS or field_name.lower().startswith("labels."):
+    low_field = field_name.lower()
+    if low_field in _FORBIDDEN_FIELDS or low_field.startswith(_FORBIDDEN_PREFIXES):
         raise ValueError(f"Field '{field_name}' is restricted and cannot be targeted by Sigma rules.")
 
     require_all = "all" in mod_set
@@ -476,10 +481,14 @@ def _compile_field_matcher(raw_key: str, raw_value: Any) -> _FieldMatcher:
 
     num_mods = mod_set & _NUMERIC_MODIFIERS
     str_mods = mod_set & _STRING_MODIFIERS
-    if num_mods and (str_mods or "exists" in mod_set):
-        raise ValueError(f"Cannot combine numeric modifier {sorted(num_mods)} with string/exists modifiers in '{raw_key}'.")
+    if num_mods and (str_mods or "exists" in mod_set or cased):
+        raise ValueError(f"Cannot combine numeric modifier {sorted(num_mods)} with string/exists/cased modifiers in '{raw_key}'.")
+    if "exists" in mod_set and (str_mods or require_all or cased):
+        raise ValueError(f"Cannot combine 'exists' with string/all/cased modifiers in '{raw_key}'.")
     if "exists" in mod_set and (len(values) != 1 or not isinstance(values[0], bool)):
         raise ValueError(f"Sigma 'exists' modifier expects a single boolean value in '{raw_key}'.")
+    if str_mods and any(val is None for val in values):
+        raise ValueError(f"Sigma modifier(s) {sorted(str_mods)} in '{raw_key}' do not allow null values.")
 
     compiled_regexes: tuple[re.Pattern[str], ...] = ()
     if "re" in mod_set:
@@ -488,8 +497,13 @@ def _compile_field_matcher(raw_key: str, raw_value: Any) -> _FieldMatcher:
         flags = 0 if cased else re.IGNORECASE
         patterns: list[re.Pattern[str]] = []
         for val in values:
+            pat_str = str(val)
+            if len(pat_str) > _MAX_REGEX_LEN:
+                raise ValueError(f"Regex pattern in Sigma field '{raw_key}' exceeds max length {_MAX_REGEX_LEN}.")
+            if _NESTED_QUANTIFIER_RE.search(pat_str):
+                raise ValueError(f"Unsafe nested quantifier regex '{val}' rejected in Sigma field '{raw_key}'.")
             try:
-                patterns.append(re.compile(str(val), flags))
+                patterns.append(re.compile(pat_str, flags))
             except re.error as exc:
                 raise ValueError(f"Invalid regex '{val}' in Sigma field '{raw_key}': {exc}") from exc
         compiled_regexes = tuple(patterns)
@@ -755,7 +769,7 @@ def _extract_cloudtrail_names(event: SecurityEvent) -> tuple[str, str]:
 def _resolve_field_value(event: SecurityEvent, field_name: str) -> Any:
     """Resolve a Sigma selector field cleanly without EVER reading `event.labels`."""
     lowered = field_name.lower()
-    if lowered in _FORBIDDEN_FIELDS or lowered.startswith("labels."):
+    if lowered in _FORBIDDEN_FIELDS or lowered.startswith(_FORBIDDEN_PREFIXES):
         return None
 
     if field_name == "log_source":
@@ -846,7 +860,7 @@ def _match_scalar(actual: Any, expected: Any, matcher: _FieldMatcher, regex_idx:
             return num <= thresh
 
     if "re" in mods:
-        return bool(matcher.compiled_regexes[regex_idx].search(str(actual)))
+        return bool(matcher.compiled_regexes[regex_idx].search(str(actual)[:_MAX_MATCH_STR_LEN]))
 
     if expected is None:
         return actual is None
@@ -854,7 +868,7 @@ def _match_scalar(actual: Any, expected: Any, matcher: _FieldMatcher, regex_idx:
     if isinstance(expected, bool) and isinstance(actual, bool):
         return actual is expected
 
-    act_s = str(actual)
+    act_s = str(actual)[:_MAX_MATCH_STR_LEN]
     exp_s = str(expected)
     act_cmp = act_s if matcher.cased else act_s.lower()
     exp_cmp = exp_s if matcher.cased else exp_s.lower()
@@ -929,8 +943,8 @@ def _match_selection(event: SecurityEvent, selection: _SelectionBlock) -> bool:
         for kw in selection.keywords:
             kw_low = kw.lower()
             if "*" in kw or "?" in kw:
-                pat = _wildcard_to_regex(kw, cased=False)
-                if any(pat.match(text) for text in haystack):
+                pat = _wildcard_to_regex(kw, cased=False, anchor_start=False, anchor_end=False)
+                if any(pat.search(text[:_MAX_MATCH_STR_LEN]) for text in haystack):
                     return True
             elif any(kw_low in text for text in haystack):
                 return True
@@ -955,16 +969,18 @@ def _eval_ast(node: _ConditionNode, event: SecurityEvent, compiled: _CompiledSig
 
 
 def _matches_logsource(event: SecurityEvent, compiled: _CompiledSigmaRule) -> bool:
+    if compiled.required_category:
+        cat = compiled.required_category
+        if cat not in _CATEGORY_MAP and cat not in _ALL_LOG_SOURCES:
+            return False
     if compiled.strict_unrecognized:
         vendor_low = event.vendor.lower()
         ls_val = event.log_source.value
-        for req in (compiled.required_product, compiled.required_service, compiled.required_category):
+        for req in (compiled.required_product, compiled.required_service):
             if req and req not in (vendor_low, ls_val):
-                # Reject unknown explicit logsource dimensions cleanly
                 known = (
                     (req in _PRODUCT_MAP)
                     or (req in _SERVICE_MAP)
-                    or (req in _CATEGORY_MAP)
                     or (req in _ALL_LOG_SOURCES)
                 )
                 if not known:
@@ -1031,11 +1047,17 @@ class _RuleAccumulator:
 
 
 def _safe_div(num: float, den: float) -> float:
-    return round(num / den, 4) if den > 0 else 0.0
+    if den <= 0 or not math.isfinite(num) or not math.isfinite(den):
+        return 0.0
+    val = num / den
+    return round(val, 4) if math.isfinite(val) else 0.0
 
 
 def _f1(precision: float, recall: float) -> float:
-    return round(2.0 * precision * recall / (precision + recall), 4) if (precision + recall) > 0 else 0.0
+    if (precision + recall) <= 0 or not math.isfinite(precision) or not math.isfinite(recall):
+        return 0.0
+    val = 2.0 * precision * recall / (precision + recall)
+    return round(val, 4) if math.isfinite(val) else 0.0
 
 
 class _BenchmarkAccumulator:

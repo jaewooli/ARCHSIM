@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from archsim.exporters.ocsf import to_ocsf_record
+from archsim.guardrails import has_leak_marker, sanitize_actor_identity
 from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
 
 
@@ -45,17 +46,18 @@ def to_cloudtrail_record(event: SecurityEvent, strip_labels: bool = False) -> di
         event_source = f"{event.vendor.replace('_', '-').lower()}.amazonaws.com"
         op_name = api_op
 
+    safe_actor_id, safe_username = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
     is_service = event.actor_category in _SERVICE_ACTORS
     user_identity: dict[str, Any] = {
         "type": "AssumedRole" if is_service else "IAMUser",
-        "principalId": event.actor_id,
+        "principalId": safe_actor_id,
         "arn": (
-            f"arn:aws:sts::123456789012:assumed-role/{event.username}/archsim-session"
+            f"arn:aws:sts::123456789012:assumed-role/{safe_username}/archsim-session"
             if is_service
-            else f"arn:aws:iam::123456789012:user/{event.username}"
+            else f"arn:aws:iam::123456789012:user/{safe_username}"
         ),
         "accountId": "123456789012",
-        "userName": event.username,
+        "userName": safe_username,
     }
 
     req_params: dict[str, Any] = {}
@@ -132,11 +134,14 @@ def to_okta_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
     else:
         okta_type = f"system.{event.log_source.value}.{event.action}"
 
-    target_user = str(event.details.get("target_username") or event.username)
+    safe_actor_id, safe_username = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    target_user = str(event.details.get("target_username") or safe_username)
+    if strip_labels and has_leak_marker(target_user):
+        target_user = safe_username
     display_name = (
         target_user.split("@")[0]
-        if event.details.get("target_username") and event.username == "anonymous"
-        else event.username
+        if event.details.get("target_username") and safe_username == "anonymous"
+        else safe_username
     )
     app_name = str(event.details.get("app_name") or event.dst_component)
 
@@ -149,7 +154,7 @@ def to_okta_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
         "legacyEventType": event.event_type,
         "displayMessage": f"{event.event_type} ({event.action}) -> {app_name}",
         "actor": {
-            "id": event.actor_id,
+            "id": safe_actor_id,
             "type": "User",
             "alternateId": target_user,
             "displayName": display_name,
@@ -202,10 +207,17 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
     else:
         simple_name = "SyntheticHostEvent"
 
+    safe_actor_id, safe_username = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
     raw_os = event.details.get("os_type")
+    cmd_low = str(event.details.get("command_line", "")).lower()
+    fpath_str = str(event.details.get("file_path", ""))
     if raw_os:
         os_type = str(raw_os).lower()
-    elif event.hostname is None or str(event.details.get("file_path", "")).startswith("/"):
+    elif ".exe" in cmd_low or "c:\\" in cmd_low or "c:\\" in fpath_str.lower():
+        os_type = "windows"
+    elif fpath_str.startswith("/") or cmd_low.startswith("/"):
+        os_type = "linux"
+    elif event.hostname is None:
         os_type = "linux"
     else:
         os_type = "windows"
@@ -213,12 +225,12 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
 
     record: dict[str, Any] = {
         "cid": "0123456789abcdef0123456789abcdef",
-        "aid": event.edr_agent_id or f"aid-{event.actor_id}",
+        "aid": event.edr_agent_id or f"aid-{safe_actor_id}",
         "timestamp": str(int(_to_utc(event.timestamp).timestamp() * 1000)),
         "event_simpleName": simple_name,
         "event_platform": platform_map.get(os_type, "Lin"),
         "ComputerName": event.hostname or event.dst_component,
-        "UserName": event.username,
+        "UserName": safe_username,
         "LocalAddressIP4": event.src_ip,
         "id": event.event_id,
     }
@@ -246,6 +258,11 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
     if event.log_source == LogSourceType.EDR_NETWORK:
         record["RemoteAddressIP4"] = event.dst_ip or ""
         record["RemotePort"] = str(event.details.get("dst_port") or 443)
+        record["Protocol"] = "6"
+        if event.details.get("bytes_out") is not None:
+            record["BytesOut"] = str(event.details["bytes_out"])
+        if event.details.get("bytes_in") is not None:
+            record["BytesIn"] = str(event.details["bytes_in"])
 
     return _attach_ground_truth(record, event, strip_labels)
 
@@ -253,6 +270,8 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
 def to_native_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
     """Route a SecurityEvent to its vendor-native format (CloudTrail/Okta/CrowdStrike), else OCSF."""
     if event.log_source in (LogSourceType.CLOUD_AUDIT, LogSourceType.IAM_AUDIT, LogSourceType.STORAGE_ACCESS):
+        if event.vendor == "microsoft_ad":
+            return to_ocsf_record(event, strip_labels=strip_labels)
         return to_cloudtrail_record(event, strip_labels=strip_labels)
     if event.log_source == LogSourceType.IDP_AUTH:
         return to_okta_record(event, strip_labels=strip_labels)

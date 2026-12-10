@@ -191,12 +191,14 @@ def _extract_pod_spec_and_labels(
     tpl_meta = _as_dict(template.get("metadata"))
     tpl_labels = {str(k): str(v) for k, v in _as_dict(tpl_meta.get("labels")).items() if v is not None}
     pod_spec = _as_dict(template.get("spec"))
-    return pod_spec, (tpl_labels or meta_labels)
+    merged_labels = {**meta_labels, **tpl_labels}
+    return pod_spec, merged_labels
 
 
-def _extract_container_images(pod_spec: dict[str, Any]) -> list[str]:
+def _extract_container_images(pod_spec: dict[str, Any], include_aux: bool = True) -> list[str]:
     images: list[str] = []
-    for key in ("containers", "initContainers", "ephemeralContainers"):
+    keys = ("containers", "initContainers", "ephemeralContainers") if include_aux else ("containers",)
+    for key in keys:
         for container in _as_list(pod_spec.get(key)):
             if isinstance(container, dict) and container.get("image"):
                 images.append(str(container["image"]))
@@ -238,7 +240,7 @@ def _audit_pod_security(pod_spec: dict[str, Any]) -> list[str]:
                 _add("runAsRoot")
             caps = _as_dict(sc.get("capabilities"))
             for cap in _as_list(caps.get("add")):
-                if str(cap).upper() in _DANGEROUS_CAPS:
+                if str(cap).strip().upper().removeprefix("CAP_") in _DANGEROUS_CAPS:
                     _add("dangerous_capabilities")
                     break
 
@@ -332,7 +334,11 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
     cluster_roles: dict[str, list[str]] = {}
     namespaced_roles: dict[tuple[str, str], list[str]] = {}
     role_bindings: list[_RoleBindingRecord] = []
+    secret_namespaces: list[str] = []
+    netpol_namespaces: list[str] = []
     has_rbac = False
+
+    _CLUSTER_SCOPED_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding"}
 
     def _record_env(env_val: str | None) -> None:
         if env_val and env_val not in envs:
@@ -349,8 +355,12 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         meta = _as_dict(doc.get("metadata"))
         spec = _as_dict(doc.get("spec"))
         res_name = str(meta.get("name") or kind.lower())
-        ns = str(meta.get("namespace") or "default")
-        namespaces.add(ns)
+        raw_ns = meta.get("namespace")
+        ns = str(raw_ns or "default")
+        if kind == "Namespace" and res_name:
+            namespaces.add(res_name)
+        elif kind not in _CLUSTER_SCOPED_KINDS or raw_ns:
+            namespaces.add(ns)
         meta_labels = {str(k): str(v) for k, v in _as_dict(meta.get("labels")).items() if v is not None}
 
         if kind == "Ingress":
@@ -429,8 +439,9 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
                 exposed_services.append(rec)
         elif kind in _WORKLOAD_KINDS:
             pod_spec, pod_labels = _extract_pod_spec_and_labels(kind, meta, spec)
-            images = _extract_container_images(pod_spec)
-            asset_type, vendor = _classify_k8s_workload(res_name, images)
+            primary_images = _extract_container_images(pod_spec, include_aux=False)
+            images = _extract_container_images(pod_spec, include_aux=True)
+            asset_type, vendor = _classify_k8s_workload(res_name, primary_images or images)
             risks = _audit_pod_security(pod_spec)
             sa_name = str(pod_spec.get("serviceAccountName") or pod_spec.get("serviceAccount") or "default")
 
@@ -486,33 +497,9 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         elif kind == "ServiceAccount":
             service_accounts.append(f"{ns}/{res_name}")
         elif kind == "Secret":
-            if not any(c.type == AssetType.SECRETS_MANAGER for c in components):
-                used_ids.add("k8s_secrets")
-                components.append(
-                    InfraComponent(
-                        id="k8s_secrets",
-                        name="Kubernetes Secrets Store",
-                        type=AssetType.SECRETS_MANAGER,
-                        zone=ASSET_CATALOG[AssetType.SECRETS_MANAGER].default_zone,
-                        vendor="kubernetes_secrets",
-                        exposure="restricted",
-                        metadata={"namespace": ns},
-                    )
-                )
+            secret_namespaces.append(ns)
         elif kind == "NetworkPolicy":
-            if not any(c.type == AssetType.FIREWALL for c in components):
-                used_ids.add("k8s_netpol")
-                components.append(
-                    InfraComponent(
-                        id="k8s_netpol",
-                        name="Kubernetes NetworkPolicy Controller",
-                        type=AssetType.FIREWALL,
-                        zone=ASSET_CATALOG[AssetType.FIREWALL].default_zone,
-                        vendor="cilium_calico",
-                        exposure="internal",
-                        metadata={"namespace": ns},
-                    )
-                )
+            netpol_namespaces.append(ns)
         elif kind == "ClusterRole":
             has_rbac = True
             cluster_roles[res_name] = _audit_rbac_rules(doc.get("rules"))
@@ -556,6 +543,33 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         )
         return enrich_architecture(empty_spec)
 
+    if secret_namespaces and not any(c.type == AssetType.SECRETS_MANAGER for c in components):
+        used_ids.add("k8s_secrets")
+        components.append(
+            InfraComponent(
+                id="k8s_secrets",
+                name="Kubernetes Secrets Store",
+                type=AssetType.SECRETS_MANAGER,
+                zone=ASSET_CATALOG[AssetType.SECRETS_MANAGER].default_zone,
+                vendor="kubernetes_secrets",
+                exposure="restricted",
+                metadata={"namespace": secret_namespaces[0]},
+            )
+        )
+    if netpol_namespaces and not any(c.type == AssetType.FIREWALL for c in components):
+        used_ids.add("k8s_netpol")
+        components.append(
+            InfraComponent(
+                id="k8s_netpol",
+                name="Kubernetes NetworkPolicy Controller",
+                type=AssetType.FIREWALL,
+                zone=ASSET_CATALOG[AssetType.FIREWALL].default_zone,
+                vendor="cilium_calico",
+                exposure="internal",
+                metadata={"namespace": netpol_namespaces[0]},
+            )
+        )
+
     # Control Plane component
     components.insert(
         0,
@@ -566,7 +580,7 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             zone=ASSET_CATALOG[AssetType.KUBERNETES].default_zone,
             vendor="kubernetes",
             exposure="internal",
-            metadata={"namespaces": sorted(namespaces), "service_accounts": sorted(set(service_accounts))},
+            metadata={"namespaces": sorted(namespaces) or ["default"], "service_accounts": sorted(set(service_accounts))},
         ),
     )
 

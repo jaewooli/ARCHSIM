@@ -193,14 +193,41 @@ def _build_probe_by_kind(
             preferred_asset_types=(AssetType.DNS, AssetType.EDR, AssetType.WORKSTATION),
         )
     if kind == "generic" and topo.spec.components:
-        comp = topo.spec.components[0]
+        comp = (
+            next(
+                (c for c in topo.spec.components if str(getattr(c.exposure, "value", c.exposure)) == "public"),
+                topo.spec.components[0],
+            )
+            if actor.category == ActorCategory.EXTERNAL_ATTACKER
+            else topo.spec.components[0]
+        )
         src = comp.log_sources[0] if comp.log_sources else LogSourceType.HTTP_ACCESS
+        if src == LogSourceType.FIREWALL:
+            ev_type, action, outcome = "blind_firewall_deny", "deny", "blocked"
+            probe_details: dict[str, Any] = {
+                "dst_port": 443,
+                "protocol": "TCP",
+                "action": "deny",
+                "rule_name": "deny-untrusted-ingress",
+            }
+        elif src == LogSourceType.VPN_AUTH:
+            ev_type, action, outcome = "blind_vpn_auth_failed", "vpn_connect", "failure"
+            probe_details = {"tunnel_protocol": "IKEv2/IPSec", "error_code": "AUTH_FAILED"}
+        elif src == LogSourceType.EMAIL_SECURITY:
+            ev_type, action, outcome = "blind_smtp_rejected", "reject", "blocked"
+            probe_details = {"smtp_code": 550, "reason": "relay_denied"}
+        elif src == LogSourceType.SSH_AUTH:
+            ev_type, action, outcome = "blind_ssh_auth_failed", "ssh_login", "failure"
+            probe_details = {"auth_method": "publickey", "error_code": "PermissionDenied"}
+        else:
+            ev_type, action, outcome = "blind_generic_access_denied", "probe", "failure"
+            probe_details = {"error_code": "AccessDenied", "status_code": 403}
         return _make_event(
             topo, actor, src, ts,
             corr_id, step_fn(), "Reconnaissance", "T1595",
-            "blind_generic_access_denied", "probe", "failure", Severity.LOW,
+            ev_type, action, outcome, Severity.LOW,
             comp.ip_address or "10.30.0.10", comp.vendor, comp.id,
-            {"error_code": "AccessDenied", "status_code": 403},
+            probe_details,
             preferred_asset_types=(comp.type,),
         )
     return None
@@ -219,7 +246,7 @@ def _emit_blind_probe(
 ) -> list[SecurityEvent]:
     """Emit realistic 404/403/AccessDenied probe targeting an actually present component."""
     order = (
-        ("http", "waf", "storage", "db", "k8s", "iam", "dns", "generic")
+        ("http", "waf", "dns", "generic")
         if actor.category == ActorCategory.EXTERNAL_ATTACKER
         else ("dns", "k8s", "storage", "db", "iam", "http", "waf", "generic")
     )
@@ -281,7 +308,7 @@ def _make_event(
         dst_ip=dst_ip,
         dst_component=dst_comp,
         hostname=actor.endpoint.hostname if actor.endpoint else None,
-        edr_agent_id=actor.endpoint.edr_agent_id if actor.endpoint else None,
+        edr_agent_id=actor.endpoint.edr_agent_id if (actor.endpoint and source.value.startswith("edr_")) else None,
         details=enriched_details,
         correlation_id=correlation_id,
         labels={
@@ -333,9 +360,23 @@ def generate_threat_chain(
     if custom_def is not None:
         cur_ts = start_ts
         default_svc = domain.service_names[0] if domain.service_names else "core-service"
+        endpointless_os = next((st.os_filter for st in custom_def.steps if st.os_filter != "any"), "linux")
+        arch_db_comp = next(
+            (c for c in topo.spec.components if c.type in (AssetType.DATABASE, AssetType.DATA_WAREHOUSE)),
+            None,
+        )
+        arch_s3_comp = next((c for c in topo.spec.components if c.type == AssetType.OBJECT_STORAGE), None)
+        arch_k8s_comp = next((c for c in topo.spec.components if c.type == AssetType.KUBERNETES), None)
+        arch_db_plan = plan.components.get(arch_db_comp.id) if arch_db_comp else None
+        arch_s3_plan = plan.components.get(arch_s3_comp.id) if arch_s3_comp else None
+        arch_k8s_plan = plan.components.get(arch_k8s_comp.id) if arch_k8s_comp else None
+
         for st in custom_def.steps:
             cur_ts = cur_ts + timedelta(seconds=st.delay_seconds)
-            if st.os_filter != "any" and actor.endpoint is not None and actor.endpoint.os_type != st.os_filter:
+            if actor.endpoint is not None:
+                if st.os_filter != "any" and actor.endpoint.os_type != st.os_filter:
+                    continue
+            elif st.os_filter != "any" and st.os_filter != endpointless_os:
                 continue
             if not topo.has_any_log_source(st.log_source):
                 continue
@@ -349,17 +390,21 @@ def generate_threat_chain(
                 preferred_asset_types=pref,
             )
             comp_plan = (plan.components.get(comp.id) if comp else None) or ComponentTelemetrySpec()
+            k8s_ns = (
+                (arch_k8s_plan.k8s_namespaces[0] if (arch_k8s_plan and arch_k8s_plan.k8s_namespaces) else None)
+                or (comp_plan.k8s_namespaces[0] if comp_plan.k8s_namespaces else "production")
+            )
             replacements = {
                 "{domain}": domain.corporate_domain,
                 "{user}": actor.username,
-                "{db_name}": comp_plan.db_name,
-                "{bucket}": comp_plan.storage_bucket,
-                "{namespace}": comp_plan.k8s_namespaces[0] if comp_plan.k8s_namespaces else "production",
+                "{db_name}": arch_db_plan.db_name if arch_db_plan else comp_plan.db_name,
+                "{bucket}": arch_s3_plan.storage_bucket if arch_s3_plan else comp_plan.storage_bucket,
+                "{namespace}": k8s_ns,
                 "{service}": default_svc,
             }
             details = {k: _expand_custom_value(v, replacements) for k, v in st.details.items()}
             if st.log_source.value.startswith("edr_") and actor.endpoint is None and "os_type" not in details:
-                details["os_type"] = st.os_filter if st.os_filter != "any" else "linux"
+                details["os_type"] = endpointless_os
 
             ev = _make_event(
                 topo,
@@ -638,7 +683,7 @@ def generate_threat_chain(
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.EDR_DNS, start_ts + timedelta(seconds=245),
-                    corr_id, _next_step(), "Command and Control", "T1071.001",
+                    corr_id, _next_step(), "Command and Control", "T1071.004",
                     "suspicious_dns_lookup", "resolve", "alert", Severity.HIGH,
                     "10.10.0.53", "crowdstrike_falcon", "corp_edr",
                     {"query_name": c2_domain, "query_type": "A", "resolved_ip": c2_ip, "process_name": c2_proc},
@@ -671,18 +716,41 @@ def generate_threat_chain(
                     preferred_asset_types=(AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY),
                 )
             )
-        # Step 2: Unauthorized IAM privilege escalation (only when IAM/AD exists)
+        # Step 2: Unauthorized IAM / AD privilege escalation (only when IAM/AD exists)
         if topo.has_any_asset_type((AssetType.IAM, AssetType.ACTIVE_DIRECTORY)):
-            events.append(
-                _make_event(
-                    topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=65),
-                    corr_id, _next_step(), "Persistence", "T1098",
-                    "iam_privilege_escalation", "iam:AttachUserPolicy", "alert", Severity.HIGH,
-                    "10.10.0.10", "aws_iam", "cloud_iam",
-                    {"policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess", "target_user": actor.username},
-                    preferred_asset_types=(AssetType.IAM, AssetType.ACTIVE_DIRECTORY),
-                )
+            iam_comp, _, _, _ = topo.resolve_threat_target(
+                LogSourceType.IAM_AUDIT,
+                "aws_iam",
+                "cloud_iam",
+                "10.10.0.10",
+                preferred_asset_types=(AssetType.IAM, AssetType.ACTIVE_DIRECTORY),
             )
+            if iam_comp is not None and iam_comp.type == AssetType.ACTIVE_DIRECTORY:
+                events.append(
+                    _make_event(
+                        topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=65),
+                        corr_id, _next_step(), "Persistence", "T1098",
+                        "ad_group_privilege_escalation", "AddMemberToSecurityEnabledGlobalGroup", "alert", Severity.HIGH,
+                        "10.10.0.10", "microsoft_ad", "corp_ad",
+                        {
+                            "group_name": "Domain Admins",
+                            "domain_controller": f"dc01.{domain.corporate_domain}",
+                            "target_user": actor.username,
+                        },
+                        preferred_asset_types=(AssetType.ACTIVE_DIRECTORY,),
+                    )
+                )
+            else:
+                events.append(
+                    _make_event(
+                        topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=65),
+                        corr_id, _next_step(), "Persistence", "T1098",
+                        "iam_privilege_escalation", "iam:AttachUserPolicy", "alert", Severity.HIGH,
+                        "10.10.0.10", "aws_iam", "cloud_iam",
+                        {"policy_arn": "arn:aws:iam::aws:policy/AdministratorAccess", "target_user": actor.username},
+                        preferred_asset_types=(AssetType.IAM, AssetType.ACTIVE_DIRECTORY),
+                    )
+                )
         if events and rng.random() < 0.4:
             events.extend(
                 _emit_blind_probe(
@@ -839,7 +907,7 @@ def generate_threat_chain(
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=40),
-                    corr_id, _next_step(), "Credential Access", "T1552.007",
+                    corr_id, _next_step(), "Discovery", "T1087.004",
                     "iam_credential_enumeration", "iam:ListAccessKeys", "alert", Severity.HIGH,
                     "10.60.0.10", "aws_iam", "cloud_iam",
                     {"target_scope": "all_users", "region": "ap-northeast-2"},
@@ -986,7 +1054,7 @@ def generate_threat_chain(
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.STORAGE_ACCESS, start_ts + timedelta(seconds=95),
-                    corr_id, _next_step(), "Impact", "T1486",
+                    corr_id, _next_step(), "Impact", "T1490",
                     "s3_backup_object_wipe", "DeleteObject", "alert", Severity.CRITICAL,
                     "10.30.2.10", "aws_s3", "object_storage",
                     {"bucket": s3_plan.storage_bucket, "objects_deleted": 64},
@@ -1030,7 +1098,7 @@ def generate_threat_chain(
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=35),
-                    corr_id, _next_step(), "Persistence", "T1098",
+                    corr_id, _next_step(), "Initial Access", "T1078.004",
                     "ci_oidc_role_abuse", "sts:AssumeRoleWithWebIdentity", "alert", Severity.HIGH,
                     "10.60.0.10", "aws_iam", "cloud_iam",
                     {"role_arn": f"arn:aws:iam::123456789012:role/{svc_name}-prod-deploy", "region": "ap-northeast-2"},
@@ -1272,35 +1340,52 @@ def generate_threat_chain(
             remote_ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"
 
             # Legitimate-looking baseline origin authentication followed 120s later by impossible travel
-            events.append(
-                _make_event(
-                    topo, actor, auth_src, start_ts,
-                    corr_id, _next_step(), "Initial Access", "T1078",
-                    "origin_session_auth", "user_login" if has_idp else "vpn_connect", "success", Severity.INFO,
-                    "10.60.0.20", "okta", "idp_sso",
-                    {"app_name": sso_app, "target_username": compromised_user, "geo_country": origin_country, "user_agent": origin_ua},
-                    src_ip_override=origin_ip,
-                    username_override=short_target,
-                    preferred_asset_types=auth_pref,
-                )
+            origin_details = (
+                {"app_name": sso_app, "target_username": compromised_user, "geo_country": origin_country, "user_agent": origin_ua}
+                if has_idp
+                else {"tunnel_protocol": "IKEv2/IPSec", "target_username": compromised_user, "geo_country": origin_country}
+            )
+            origin_ev = _make_event(
+                topo, actor, auth_src, start_ts,
+                corr_id, 0, "Initial Access", "T1078",
+                "origin_session_auth", "user_login" if has_idp else "vpn_connect", "success", Severity.INFO,
+                "10.60.0.20" if has_idp else "10.10.0.30",
+                "okta" if has_idp else "cisco_anyconnect",
+                "idp_sso" if has_idp else "corp_vpn",
+                origin_details,
+                src_ip_override=origin_ip,
+                username_override=short_target,
+                preferred_asset_types=auth_pref,
+            )
+            origin_ev.labels["is_malicious"] = False
+            origin_ev.labels.pop("kill_chain_step", None)
+            events.append(origin_ev)
+
+            anomaly_details: dict[str, Any] = (
+                {"app_name": sso_app, "user_agent": remote_ua}
+                if has_idp
+                else {"tunnel_protocol": "IKEv2/IPSec"}
+            )
+            anomaly_details.update(
+                {
+                    "target_username": compromised_user,
+                    "geo_country": anomaly_country,
+                    "previous_geo_country": origin_country,
+                    "time_delta_sec": time_delta_sec,
+                    "distance_km": distance_km,
+                    "implied_speed_kmh": implied_speed_kmh,
+                    "impossible_travel_alert": True,
+                }
             )
             events.append(
                 _make_event(
                     topo, actor, auth_src, start_ts + timedelta(seconds=time_delta_sec),
                     corr_id, _next_step(), "Defense Evasion", "T1078.004",
                     "impossible_travel_login", "user_login" if has_idp else "vpn_connect", "alert", Severity.HIGH,
-                    "10.60.0.20", "okta", "idp_sso",
-                    {
-                        "app_name": sso_app,
-                        "target_username": compromised_user,
-                        "geo_country": anomaly_country,
-                        "previous_geo_country": origin_country,
-                        "time_delta_sec": time_delta_sec,
-                        "distance_km": distance_km,
-                        "implied_speed_kmh": implied_speed_kmh,
-                        "impossible_travel_alert": True,
-                        "user_agent": remote_ua,
-                    },
+                    "10.60.0.20" if has_idp else "10.10.0.30",
+                    "okta" if has_idp else "cisco_anyconnect",
+                    "idp_sso" if has_idp else "corp_vpn",
+                    anomaly_details,
                     src_ip_override=anomaly_ip,
                     username_override=short_target,
                     preferred_asset_types=auth_pref,
@@ -1325,21 +1410,46 @@ def generate_threat_chain(
                     )
                 )
             if topo.has_any_asset_type((AssetType.IAM, AssetType.ACTIVE_DIRECTORY)):
-                events.append(
-                    _make_event(
-                        topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=195),
-                        corr_id, _next_step(), "Persistence", "T1098",
-                        "rogue_mfa_device_register", "iam:CreateVirtualMFADevice", "alert", Severity.CRITICAL,
-                        "10.60.0.10", "aws_iam", "cloud_iam",
-                        {"target_user": short_target, "geo_country": anomaly_country, "region": "ap-northeast-2"},
-                        src_ip_override=anomaly_ip,
-                        username_override=short_target,
-                        preferred_asset_types=(AssetType.IAM, AssetType.ACTIVE_DIRECTORY),
-                    )
+                mfa_comp, _, _, _ = topo.resolve_threat_target(
+                    LogSourceType.IAM_AUDIT,
+                    "aws_iam",
+                    "cloud_iam",
+                    "10.60.0.10",
+                    preferred_asset_types=(AssetType.IAM, AssetType.ACTIVE_DIRECTORY),
                 )
+                if mfa_comp is not None and mfa_comp.type == AssetType.ACTIVE_DIRECTORY:
+                    events.append(
+                        _make_event(
+                            topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=195),
+                            corr_id, _next_step(), "Persistence", "T1098",
+                            "rogue_mfa_device_register", "RegisterSecurityInfo", "alert", Severity.CRITICAL,
+                            "10.60.0.10", "microsoft_ad", "corp_ad",
+                            {
+                                "target_user": short_target,
+                                "geo_country": anomaly_country,
+                                "domain_controller": f"dc01.{domain.corporate_domain}",
+                            },
+                            src_ip_override=anomaly_ip,
+                            username_override=short_target,
+                            preferred_asset_types=(AssetType.ACTIVE_DIRECTORY,),
+                        )
+                    )
+                else:
+                    events.append(
+                        _make_event(
+                            topo, actor, LogSourceType.IAM_AUDIT, start_ts + timedelta(seconds=195),
+                            corr_id, _next_step(), "Persistence", "T1098",
+                            "rogue_mfa_device_register", "iam:CreateVirtualMFADevice", "alert", Severity.CRITICAL,
+                            "10.60.0.10", "aws_iam", "cloud_iam",
+                            {"target_user": short_target, "geo_country": anomaly_country, "region": "ap-northeast-2"},
+                            src_ip_override=anomaly_ip,
+                            username_override=short_target,
+                            preferred_asset_types=(AssetType.IAM, AssetType.ACTIVE_DIRECTORY),
+                        )
+                    )
 
     elif scenario == "container_escape_host_takeover" and topo.has_any_asset_type(
-        (AssetType.KUBERNETES, AssetType.MICROSERVICE)
+        (AssetType.KUBERNETES, AssetType.VM_SERVER)
     ):
         svc_name = domain.service_names[0] if domain.service_names else "app-worker"
         k8s_comp, _, _, _ = topo.resolve_threat_target(
@@ -1352,12 +1462,13 @@ def generate_threat_chain(
         k8s_plan = (plan.components.get(k8s_comp.id) if k8s_comp else None) or ComponentTelemetrySpec()
         target_ns = k8s_plan.k8s_namespaces[0] if k8s_plan.k8s_namespaces else "production"
         pod_name = f"{svc_name}-priv-debug"
+        fallback_node_host = f"{svc_name}-node-01.{domain.corporate_domain}"
 
         if topo.has_any_asset_type((AssetType.KUBERNETES,)):
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.K8S_AUDIT, start_ts,
-                    corr_id, _next_step(), "Execution", "T1609",
+                    corr_id, _next_step(), "Execution", "T1610",
                     "privileged_hostpath_pod_create", "create:pods", "alert", Severity.HIGH,
                     "10.30.0.10", "aws_eks", "k8s_cluster",
                     {
@@ -1371,45 +1482,45 @@ def generate_threat_chain(
                     preferred_asset_types=(AssetType.KUBERNETES,),
                 )
             )
-        if topo.has_any_asset_type((AssetType.EDR, AssetType.WORKSTATION, AssetType.VM_SERVER)):
-            events.append(
-                _make_event(
-                    topo, actor, LogSourceType.EDR_PROCESS, start_ts + timedelta(seconds=35),
-                    corr_id, _next_step(), "Privilege Escalation", "T1611",
-                    "container_nsenter_escape", "process_start", "alert", Severity.CRITICAL,
-                    actor.source_ip, "crowdstrike_falcon", "corp_edr",
-                    {
-                        "os_type": "linux",
-                        "os_version": "Ubuntu 24.04 LTS",
-                        "parent_process": "containerd-shim",
-                        "process_name": "nsenter",
-                        "command_line": "nsenter --target 1 --mount --uts --ipc --net --pid -- /bin/sh",
-                        "pid": rng.randint(18000, 36000),
-                        "ppid": rng.randint(1500, 3500),
-                        "edr_detection_name": "ContainerBreakoutViaNsenter",
-                    },
-                    dst_ip_override=actor.source_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.VM_SERVER, AssetType.WORKSTATION),
-                )
+        if topo.has_any_asset_type((AssetType.EDR, AssetType.VM_SERVER)):
+            esc_ev = _make_event(
+                topo, actor, LogSourceType.EDR_PROCESS, start_ts + timedelta(seconds=35),
+                corr_id, _next_step(), "Privilege Escalation", "T1611",
+                "container_nsenter_escape", "process_start", "alert", Severity.CRITICAL,
+                actor.source_ip, "crowdstrike_falcon", "corp_edr",
+                {
+                    "os_type": "linux",
+                    "os_version": "Ubuntu 24.04 LTS",
+                    "parent_process": "containerd-shim",
+                    "process_name": "nsenter",
+                    "command_line": "nsenter --target 1 --mount --uts --ipc --net --pid -- /bin/sh",
+                    "pid": rng.randint(18000, 36000),
+                    "ppid": rng.randint(1500, 3500),
+                    "edr_detection_name": "ContainerBreakoutViaNsenter",
+                },
+                dst_ip_override=actor.source_ip,
+                preferred_asset_types=(AssetType.EDR, AssetType.VM_SERVER),
             )
-        if topo.has_any_asset_type((AssetType.EDR, AssetType.WORKSTATION)):
-            events.append(
-                _make_event(
-                    topo, actor, LogSourceType.EDR_FILE, start_ts + timedelta(seconds=65),
-                    corr_id, _next_step(), "Credential Access", "T1003.008",
-                    "host_shadow_file_read", "file_read", "alert", Severity.CRITICAL,
-                    actor.source_ip, "crowdstrike_falcon", "corp_edr",
-                    {
-                        "os_type": "linux",
-                        "os_version": "Ubuntu 24.04 LTS",
-                        "file_path": "/host/etc/shadow",
-                        "process_name": "cat",
-                        "file_size_bytes": 4096,
-                    },
-                    dst_ip_override=actor.source_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
-                )
+            esc_ev.hostname = esc_ev.hostname or fallback_node_host
+            events.append(esc_ev)
+        if topo.has_any_asset_type((AssetType.EDR, AssetType.VM_SERVER)):
+            shadow_ev = _make_event(
+                topo, actor, LogSourceType.EDR_FILE, start_ts + timedelta(seconds=65),
+                corr_id, _next_step(), "Credential Access", "T1003.008",
+                "host_shadow_file_read", "file_read", "alert", Severity.CRITICAL,
+                actor.source_ip, "crowdstrike_falcon", "corp_edr",
+                {
+                    "os_type": "linux",
+                    "os_version": "Ubuntu 24.04 LTS",
+                    "file_path": "/host/etc/shadow",
+                    "process_name": "cat",
+                    "file_size_bytes": 4096,
+                },
+                dst_ip_override=actor.source_ip,
+                preferred_asset_types=(AssetType.EDR, AssetType.VM_SERVER),
             )
+            shadow_ev.hostname = shadow_ev.hostname or fallback_node_host
+            events.append(shadow_ev)
         if topo.has_any_asset_type((AssetType.KUBERNETES,)):
             events.append(
                 _make_event(

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from typing import Any, Literal
 
@@ -144,6 +145,16 @@ def _classify_compose_service(
     return AssetType.MICROSERVICE, "docker"
 
 
+def _is_loopback_host(host_ip: str) -> bool:
+    cleaned = host_ip.strip().lower().strip("[]")
+    if cleaned == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(cleaned).is_loopback
+    except ValueError:
+        return False
+
+
 def _analyze_compose_ports(ports_raw: Any) -> tuple[bool, list[str]]:
     """Inspect Compose `ports` entries and detect non-loopback public exposure."""
     if not isinstance(ports_raw, list):
@@ -158,7 +169,7 @@ def _analyze_compose_ports(ports_raw: Any) -> tuple[bool, list[str]]:
         if isinstance(entry, dict):
             host_ip = str(entry.get("host_ip") or "").strip().lower().strip("[]")
             published = entry.get("published") or entry.get("target")
-            if published is not None and host_ip not in _LOOPBACK_HOSTS:
+            if published is not None and (not host_ip or not _is_loopback_host(host_ip)):
                 public_bindings.append(f"{host_ip or '0.0.0.0'}:{published}")
             continue
 
@@ -170,14 +181,16 @@ def _analyze_compose_ports(ports_raw: Any) -> tuple[bool, list[str]]:
                 close_idx = raw.find("]")
                 if close_idx != -1:
                     host_ip = raw[1:close_idx].strip().lower()
-                    if host_ip not in _LOOPBACK_HOSTS:
+                    if not _is_loopback_host(host_ip):
                         public_bindings.append(entry.strip())
                     continue
+            if raw.startswith("::1:"):
+                continue
 
             parts = raw.split(":")
             if len(parts) >= 3:
                 host_ip = parts[0].strip().lower()
-                if host_ip not in _LOOPBACK_HOSTS:
+                if not _is_loopback_host(host_ip):
                     public_bindings.append(entry.strip())
             else:
                 public_bindings.append(entry.strip())
@@ -198,13 +211,17 @@ def _audit_compose_security(cfg: dict[str, Any]) -> list[str]:
         _add("host_network")
     if str(cfg.get("pid") or "").strip().lower() == "host":
         _add("host_pid")
-    if str(cfg.get("user") or "").strip().lower() in ("root", "0", "0:0"):
-        _add("run_as_root")
+    raw_user = cfg.get("user")
+    if raw_user is not None and not isinstance(raw_user, bool):
+        uid = str(raw_user).strip().lower().split(":", 1)[0].strip()
+        if uid in ("root", "0"):
+            _add("run_as_root")
 
     cap_add = cfg.get("cap_add")
     if isinstance(cap_add, list):
         for cap in cap_add:
-            if str(cap).strip().upper() in _DANGEROUS_CAPS:
+            norm_cap = str(cap).strip().upper().removeprefix("CAP_")
+            if norm_cap in _DANGEROUS_CAPS:
                 _add("dangerous_capabilities")
                 break
 

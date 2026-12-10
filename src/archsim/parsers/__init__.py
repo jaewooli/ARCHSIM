@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import yaml
 
@@ -20,9 +20,26 @@ from archsim.parsers.topology import parse_topology_text
 InputFormat = Literal["auto", "topology", "terraform", "kubernetes", "docker_compose", "natural_language"]
 
 
+def _is_valid_topology_mapping(obj: dict[str, Any]) -> bool:
+    return isinstance(obj.get("components"), list)
+
+
+def _is_valid_k8s_mapping(obj: dict[str, Any]) -> bool:
+    return isinstance(obj.get("apiVersion"), str) and isinstance(obj.get("kind"), str)
+
+
+def _is_valid_tf_json_config_mapping(obj: dict[str, Any]) -> bool:
+    if not is_terraform_json_config(obj):
+        return False
+    return any(
+        isinstance(obj.get(k), (dict, list))
+        for k in ("resource", "module", "data", "variable", "locals", "output")
+    )
+
+
 def detect_format(text: str, filename: str | None = None) -> InputFormat:
     if filename:
-        lower = filename.lower()
+        lower = Path(filename).name.lower()
         if lower.endswith(".tf") or lower.endswith(".hcl") or lower.endswith(".tf.json"):
             return "terraform"
         if re.fullmatch(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", lower):
@@ -38,13 +55,13 @@ def detect_format(text: str, filename: str | None = None) -> InputFormat:
         try:
             obj = json.loads(stripped)
             if isinstance(obj, dict):
-                if is_terraform_json(obj) or is_terraform_json_config(obj):
+                if is_terraform_json(obj) or _is_valid_tf_json_config_mapping(obj):
                     return "terraform"
-                if "apiVersion" in obj and "kind" in obj:
+                if _is_valid_k8s_mapping(obj):
                     return "kubernetes"
                 if is_docker_compose_dict(obj):
                     return "docker_compose"
-                if "components" in obj:
+                if _is_valid_topology_mapping(obj):
                     return "topology"
         except json.JSONDecodeError:
             pass
@@ -54,13 +71,11 @@ def detect_format(text: str, filename: str | None = None) -> InputFormat:
             docs = list(yaml.safe_load_all(stripped))
             dict_docs = [d for d in docs if isinstance(d, dict)]
             if dict_docs:
-                if any(is_terraform_json(d) or is_terraform_json_config(d) for d in dict_docs):
-                    return "terraform"
-                if any("apiVersion" in d and "kind" in d for d in dict_docs):
+                if any(_is_valid_k8s_mapping(d) for d in dict_docs):
                     return "kubernetes"
                 if any(is_docker_compose_dict(d) for d in dict_docs):
                     return "docker_compose"
-                if any("components" in d for d in dict_docs):
+                if any(_is_valid_topology_mapping(d) for d in dict_docs):
                     return "topology"
         except yaml.YAMLError:
             pass
@@ -112,6 +127,10 @@ def parse_architecture_text(
     return spec
 
 
+def _is_compose_filename(name: str) -> bool:
+    return bool(re.fullmatch(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", name.lower()))
+
+
 def parse_architecture_path(
     path: str | Path,
     fmt: InputFormat = "auto",
@@ -121,11 +140,18 @@ def parse_architecture_path(
 ) -> ArchitectureSpec:
     p = Path(path)
     if p.is_dir():
-        # Merge all .tf files in a directory if Terraform directory is provided
-        tf_files = sorted(p.glob("*.tf"))
-        if tf_files:
-            combined = "\n\n".join(f.read_text(encoding="utf-8") for f in tf_files)
-            return parse_terraform_text(combined, name=p.name, base_dir=p)
+        if fmt in ("auto", "terraform"):
+            tf_files = sorted(p.glob("*.tf"))
+            if tf_files:
+                combined = "\n\n".join(f.read_text(encoding="utf-8") for f in tf_files)
+                return parse_terraform_text(combined, name=p.name, base_dir=p)
+            tf_json_files = sorted(p.glob("*.tf.json"))
+            if tf_json_files:
+                return parse_terraform_text(
+                    tf_json_files[0].read_text(encoding="utf-8"),
+                    name=p.name,
+                    base_dir=p,
+                )
         if fmt in ("auto", "docker_compose"):
             for compose_name in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml"):
                 compose_path = p / compose_name
@@ -141,7 +167,31 @@ def parse_architecture_path(
                         base_dir=p,
                     )
         yaml_files = sorted(list(p.glob("*.yaml")) + list(p.glob("*.yml")))
+        if fmt == "kubernetes":
+            yaml_files = [f for f in yaml_files if not _is_compose_filename(f.name)]
         if yaml_files:
+            if fmt == "topology" and len(yaml_files) > 1:
+                merged_docs = [yaml.safe_load(f.read_text(encoding="utf-8")) for f in yaml_files]
+                combined_comps: list[object] = []
+                combined_edges: list[object] = []
+                for doc in merged_docs:
+                    if isinstance(doc, dict):
+                        if isinstance(doc.get("components"), list):
+                            combined_comps.extend(doc["components"])
+                        if isinstance(doc.get("edges"), list):
+                            combined_edges.extend(doc["edges"])
+                        if isinstance(doc.get("connections"), list):
+                            combined_edges.extend(doc["connections"])
+                merged_yaml = yaml.safe_dump({"name": p.name, "components": combined_comps, "edges": combined_edges})
+                return parse_architecture_text(
+                    merged_yaml,
+                    fmt="topology",
+                    name=p.name,
+                    llm_client=llm_client,
+                    use_llm=use_llm,
+                    allow_fallback=allow_fallback,
+                    base_dir=p,
+                )
             combined = "\n---\n".join(f.read_text(encoding="utf-8") for f in yaml_files)
             return parse_architecture_text(
                 combined,
@@ -152,7 +202,7 @@ def parse_architecture_path(
                 allow_fallback=allow_fallback,
                 base_dir=p,
             )
-        raise FileNotFoundError(f"No .tf or .yaml/.yml files found in directory: {p}")
+        raise FileNotFoundError(f"No .tf, .tf.json, or .yaml/.yml files found in directory: {p}")
 
     text = p.read_text(encoding="utf-8")
     return parse_architecture_text(

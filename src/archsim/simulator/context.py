@@ -93,11 +93,15 @@ class TopologyContext:
             comp = rng.choice(candidates)
             return comp, comp.vendor, comp.id, comp.ip_address or "10.30.0.10"
 
-        if actor.endpoint and source.value.startswith("edr_"):
-            return None, actor.endpoint.edr_vendor, "corp_edr", actor.endpoint.local_ip
+        # Fall back to any real component in the architecture before synthesizing
+        if self.spec.components:
+            comp = next((self.by_id[cid] for cid in target_ids if cid in self.by_id), self.spec.components[0])
+            return comp, comp.vendor, comp.id, comp.ip_address or "10.30.0.10"
 
-        fallback_comp = target_ids[0] if target_ids else "core_infra"
-        return None, "generic_sensor", fallback_comp, "10.30.0.10"
+        if actor.endpoint and source.value.startswith("edr_"):
+            return None, actor.endpoint.edr_vendor, "core_infra", actor.endpoint.local_ip
+
+        return None, "generic_sensor", "core_infra", "10.30.0.10"
 
     def resolve_threat_target(
         self,

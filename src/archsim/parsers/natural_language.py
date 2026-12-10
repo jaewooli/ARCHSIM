@@ -36,7 +36,7 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "edge_waf",
         "Web Application Firewall",
         "aws_waf",
-        (r"\bwaf\b", r"방화벽.*웹", r"웹\s*방화벽", r"cloudflare\s*waf", r"aws\s*waf"),
+        (r"\bwaf\b", r"웹\s*방화벽|방화벽\s*웹", r"cloudflare\s*waf", r"aws\s*waf"),
         {"cloudflare": "cloudflare_waf", "aws": "aws_waf", "imperva": "imperva_waf"},
     ),
     NLPatternRule(
@@ -148,7 +148,7 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "cloud_iam",
         "Cloud IAM Control Plane",
         "aws_iam",
-        (r"\biam\b", r"aws", r"gcp", r"azure", r"클라우드\s*권한"),
+        (r"\biam\b", r"\baws\b", r"\bgcp\b", r"\bazure\b", r"클라우드\s*권한"),
         {"aws": "aws_iam", "gcp": "gcp_iam", "azure": "azure_rbac"},
     ),
     NLPatternRule(
@@ -193,7 +193,7 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "secops_siem",
         "SIEM / Security Operations Platform",
         "splunk",
-        (r"\bsiem\b", r"splunk", r"elastic\s*siem", r"sentinel", r"qradar", r"wazuh", r"로그\s*수집"),
+        (r"\bsiem\b", r"\bsplunk\b", r"elastic\s*siem", r"(?<!one)\bsentinel\b(?!one)", r"\bqradar\b", r"\bwazuh\b", r"로그\s*수집"),
         {"splunk": "splunk", "elastic": "elastic_siem", "wazuh": "wazuh", "qradar": "ibm_qradar"},
     ),
     NLPatternRule(
@@ -209,7 +209,7 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "email_gateway",
         "Corporate Email Security Gateway",
         "proofpoint",
-        (r"메일", r"이메일", r"\bemail\b", r"proofpoint", r"mimecast", r"exchange", r"m365"),
+        (r"메일", r"이메일", r"\bemail\b", r"\bproofpoint\b", r"\bmimecast\b", r"microsoft\s*exchange", r"\bm365\b"),
         {"proofpoint": "proofpoint", "mimecast": "mimecast", "m365": "microsoft_defender_o365"},
     ),
     NLPatternRule(
@@ -365,8 +365,25 @@ def parse_natural_language_with_llm(
     if not valid_components:
         raise LLMError("LLM response contained no valid infrastructure components.")
 
-    sanitized = dict(raw)
-    sanitized["components"] = valid_components
+    sanitized: dict[str, Any] = {
+        "name": str(raw.get("name") or name or "Natural Language Architecture"),
+        "description": str(raw.get("description") or ""),
+        "components": valid_components,
+    }
+    raw_envs = raw.get("environments")
+    if isinstance(raw_envs, str) and raw_envs.strip():
+        sanitized["environments"] = [raw_envs.strip()]
+    elif isinstance(raw_envs, list):
+        sanitized["environments"] = [str(e).strip() for e in raw_envs if str(e).strip()]
+    raw_edges = raw.get("edges")
+    if isinstance(raw_edges, list):
+        sanitized["edges"] = raw_edges
+    for comp_item in valid_components:
+        if not isinstance(comp_item.get("tags"), dict):
+            comp_item["tags"] = {}
+        if not isinstance(comp_item.get("metadata"), dict):
+            comp_item["metadata"] = {}
+
     spec = parse_topology_dict(sanitized, source_format="natural_language_llm")
     spec.warnings.extend(sanitize_warnings)
     if name and not raw.get("name"):
@@ -380,12 +397,32 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
     components: list[InfraComponent] = []
 
     for rule in NL_RULES:
-        if any(re.search(pat, lowered, re.ASCII) for pat in rule.patterns):
+        matched_spans: list[tuple[int, int]] = []
+        for pat in rule.patterns:
+            m = re.search(pat, lowered, re.ASCII)
+            if m is not None:
+                matched_spans.append(m.span())
+        if matched_spans:
             vendor = rule.default_vendor
-            for hint_key, hint_vendor in rule.vendor_hints.items():
-                if hint_key in lowered:
-                    vendor = hint_vendor
+            local_windows = [
+                lowered[max(0, s - 48) : min(len(lowered), e + 48)]
+                for s, e in matched_spans
+            ]
+            # Prefer hints near matched component spans first; fall back to whole text with word boundaries
+            hint_matched = False
+            for window in local_windows:
+                for hint_key, hint_vendor in rule.vendor_hints.items():
+                    if re.search(rf"(?<![a-z0-9]){re.escape(hint_key)}(?![a-z0-9])", window, re.ASCII):
+                        vendor = hint_vendor
+                        hint_matched = True
+                        break
+                if hint_matched:
                     break
+            if not hint_matched:
+                for hint_key, hint_vendor in rule.vendor_hints.items():
+                    if re.search(rf"(?<![a-z0-9]){re.escape(hint_key)}(?![a-z0-9])", lowered, re.ASCII):
+                        vendor = hint_vendor
+                        break
             meta = ASSET_CATALOG[rule.asset_type]
             components.append(
                 InfraComponent(
@@ -452,7 +489,14 @@ def parse_natural_language(
 
     client = llm_client
     if client is None:
-        cfg = LLMConfig.from_env()
+        try:
+            cfg = LLMConfig.from_env()
+        except LLMError as exc:
+            if not allow_fallback:
+                raise
+            spec = _parse_natural_language_rules(text, name=name)
+            spec.warnings.append(f"LLM configuration invalid ({exc}); fell back to rule-based NL parser.")
+            return spec
         if cfg is not None:
             client = OpenAICompatibleLLMClient(cfg)
 
@@ -463,7 +507,7 @@ def parse_natural_language(
 
     try:
         return parse_natural_language_with_llm(text, client, name=name)
-    except (LLMError, ValueError) as exc:
+    except (LLMError, ValueError, TypeError) as exc:
         if not allow_fallback:
             raise
         spec = _parse_natural_language_rules(text, name=name)

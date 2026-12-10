@@ -274,6 +274,8 @@ detection:
         "title: A\ndetection:\n  sel:\n    a|badmod: 1\n  condition: sel",
         "title: B\ndetection:\n  sel:\n    a|re: '[unclosed'\n  condition: sel",
         "title: C\ndetection:\n  sel:\n    a: 1\n  condition: missing_sel",
+        "title: C2\ndetection:\n  sel:\n    action|contains: null\n  condition: sel",
+        "title: C3\ndetection:\n  sel:\n    action|re: null\n  condition: sel",
         "title: D\ndetection:\n  sel:\n    a: 1\n  condition: (sel",
         "title: E\ndetection:\n  sel:\n    a: 1\n  condition: 1 of nomatch_*",
         "title: F\nid: dup\ndetection:\n  sel:\n    a: 1\n  condition: sel\n---\ntitle: G\nid: dup\ndetection:\n  sel:\n    a: 2\n  condition: sel",

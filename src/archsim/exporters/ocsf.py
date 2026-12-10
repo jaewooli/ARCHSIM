@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
+from archsim.guardrails import sanitize_actor_identity
 from archsim.models import LogSourceType, SecurityEvent, Severity
 
 SEVERITY_TO_OCSF: dict[Severity, tuple[int, str]] = {
@@ -67,7 +69,16 @@ def _resolve_activity(class_uid: int, event: SecurityEvent) -> tuple[int, str]:
         return 1, "Open"
     if class_uid == 4002:  # HTTP Activity
         method = str(event.details.get("http_method") or action_lower).upper()
-        http_map = {"GET": (3, "Get"), "POST": (5, "Post"), "PUT": (6, "Put"), "DELETE": (7, "Delete")}
+        http_map = {
+            "CONNECT": (1, "Connect"),
+            "GET": (3, "Get"),
+            "HEAD": (4, "Head"),
+            "POST": (5, "Post"),
+            "PUT": (6, "Put"),
+            "DELETE": (7, "Delete"),
+            "OPTIONS": (99, "Other"),
+            "PATCH": (99, "Other"),
+        }
         return http_map.get(method, (99, "Other"))
     if class_uid == 4003:  # DNS Activity
         return 1, "Query"
@@ -110,6 +121,7 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
     sev_id, sev_label = SEVERITY_TO_OCSF[event.severity]
     activity_id, activity_label = _resolve_activity(class_uid, event)
     type_uid = class_uid * 100 + activity_id
+    safe_actor_id, safe_username = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
 
     record: dict[str, Any] = {
         "class_uid": class_uid,
@@ -126,7 +138,7 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
         "time_dt": event.timestamp.isoformat(),
         "status_id": STATUS_TO_OCSF.get(event.outcome, 0),
         "status": event.outcome,
-        "metadata": {
+        "metadata": _compact({
             "version": "1.1.0",
             "uid": event.event_id,
             "product": {
@@ -135,11 +147,11 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
                 "feature": {"name": event.log_source.value},
             },
             "correlation_uid": event.correlation_id,
-        },
+        }),
         "actor": {
             "user": {
-                "uid": event.actor_id,
-                "name": event.username,
+                "uid": safe_actor_id,
+                "name": safe_username,
                 "type": event.actor_category.value,
             }
         },
@@ -152,7 +164,7 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
             "hostname": event.details.get("dst_fqdn"),
             "svc_name": event.dst_component,
         }),
-        "unmapped": event.details,
+        "unmapped": copy.deepcopy(event.details),
     }
 
     os_type = event.details.get("os_type")
@@ -170,15 +182,18 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
         record["device"] = device_obj
 
     if event.log_source == LogSourceType.EDR_PROCESS:
-        record["process"] = {
+        parent_proc = _compact({
+            "name": event.details.get("parent_process"),
+            "pid": event.details.get("ppid"),
+        })
+        proc_obj = _compact({
             "name": event.details.get("process_name"),
             "cmd_line": event.details.get("command_line"),
             "pid": event.details.get("pid"),
-            "parent_process": {
-                "name": event.details.get("parent_process"),
-                "pid": event.details.get("ppid"),
-            },
-        }
+            "parent_process": parent_proc or None,
+        })
+        if proc_obj:
+            record["process"] = proc_obj
     elif event.log_source == LogSourceType.EDR_FILE:
         record["file"] = _compact({
             "path": event.details.get("file_path"),
@@ -197,14 +212,19 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
             "subject": event.details.get("subject"),
         })
     elif event.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
-        record["http_request"] = {
+        url_obj = _compact({"path": event.details.get("uri_path")})
+        http_req = _compact({
             "http_method": event.details.get("http_method"),
-            "url": {"path": event.details.get("uri_path")},
+            "url": url_obj or None,
             "user_agent": event.details.get("user_agent"),
-        }
-        record["http_response"] = {"code": event.details.get("status_code")}
+        })
+        if http_req:
+            record["http_request"] = http_req
+        http_resp = _compact({"code": event.details.get("status_code")})
+        if http_resp:
+            record["http_response"] = http_resp
 
     if not strip_labels and event.labels:
-        record["enrichments"] = [{"name": "archsim_ground_truth", "data": event.labels}]
+        record["enrichments"] = [{"name": "archsim_ground_truth", "data": copy.deepcopy(event.labels)}]
 
     return record

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Iterator
+import os
+from collections.abc import Awaitable, Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse, urlunparse
 
 import yaml
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
@@ -44,9 +46,33 @@ app = FastAPI(
     ),
 )
 
+def _find_default_examples_dir() -> Path:
+    env_dir = os.environ.get("ARCHSIM_EXAMPLES_DIR", "").strip()
+    if env_dir:
+        cand = Path(env_dir)
+        if cand.is_dir():
+            return cand
+    cwd_examples = Path.cwd() / "examples"
+    if (cwd_examples / "enterprise_saas.yaml").is_file():
+        return cwd_examples
+    return Path(__file__).resolve().parents[3] / "examples"
+
+
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-EXAMPLES_DIR = Path(__file__).resolve().parents[3] / "examples"
+EXAMPLES_DIR = _find_default_examples_dir()
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+
+
+@app.middleware("http")
+async def _no_cache_static_middleware(
+    request: Request,
+    call_next: Callable[[Request], Awaitable[Response]],
+) -> Response:
+    response = await call_next(request)
+    if request.url.path.startswith("/static/"):
+        response.headers.setdefault("Cache-Control", "no-cache")
+    return response
+
 
 _DASHBOARD_EXAMPLES: tuple[tuple[str, str, str, InputFormat, str], ...] = (
     (
@@ -54,7 +80,7 @@ _DASHBOARD_EXAMPLES: tuple[tuple[str, str, str, InputFormat, str], ...] = (
         "Enterprise SaaS (YAML)",
         "enterprise_saas.yaml",
         "topology",
-        "name: EnterpriseSaaS\ncomponents:\n  - id: edge-waf\n    type: waf\n  - id: eks\n    type: kubernetes\n  - id: s3\n    type: s3_storage\n  - id: okta\n    type: identity_provider\n",
+        "name: EnterpriseSaaS\ncomponents:\n  - id: edge-waf\n    type: waf\n  - id: eks\n    type: kubernetes\n  - id: s3\n    type: object_storage\n  - id: okta\n    type: idp_sso\n",
     ),
     (
         "aws_infra",
@@ -98,20 +124,20 @@ detection:
 
 
 class ParseRequest(BaseModel):
-    content: str = Field(..., description="YAML topology, Terraform HCL, Kubernetes YAML, or natural language text.")
+    content: str = Field(..., max_length=512_000, description="YAML topology, Terraform HCL, Kubernetes YAML, or natural language text.")
     format: InputFormat = "auto"
-    name: str | None = None
+    name: str | None = Field(default=None, max_length=200)
     use_llm: bool = True
     strict_llm: bool = False
 
 
 class PredictRequest(BaseModel):
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=512_000)
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: str | None = None
-    custom_scenario_prompt: str | None = None
+    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
     include_actors: bool = True
     actor_limit: int = Field(default=500, ge=1, le=10000)
     use_llm: bool = True
@@ -119,12 +145,12 @@ class PredictRequest(BaseModel):
 
 
 class _BaseSimulateRequest(BaseModel):
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=512_000)
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: str | None = None
-    custom_scenario_prompt: str | None = None
+    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
     export_format: ExportFormat = "json"
     strip_labels: bool = False
     use_llm: bool = True
@@ -143,9 +169,9 @@ class StreamSimulateRequest(_BaseSimulateRequest):
 
 
 class ScenarioCompileRequest(BaseModel):
-    yaml_content: str | None = None
-    prompt: str | None = None
-    content: str | None = None
+    yaml_content: str | None = Field(default=None, max_length=256_000)
+    prompt: str | None = Field(default=None, max_length=4_000)
+    content: str | None = Field(default=None, max_length=512_000)
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     use_llm: bool = True
@@ -153,13 +179,13 @@ class ScenarioCompileRequest(BaseModel):
 
 
 class BenchmarkRequest(BaseModel):
-    content: str | None = None
+    content: str | None = Field(default=None, max_length=512_000)
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: str | None = None
-    custom_scenario_prompt: str | None = None
-    sigma_rules_yaml: str | None = None
+    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
+    sigma_rules_yaml: str | None = Field(default=None, max_length=256_000)
     alerts: list[DetectionAlert] | None = None
     use_llm: bool = True
     strict_llm: bool = False
@@ -210,23 +236,34 @@ def _resolve_spec(req: PredictRequest | _BaseSimulateRequest | BenchmarkRequest)
     raise HTTPException(status_code=400, detail="Provide either 'content' or 'architecture'.")
 
 
+def _redact_url_for_health(url: str | None) -> str | None:
+    if not url:
+        return None
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.hostname:
+        return None
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname and not parsed.hostname.startswith("[") else parsed.hostname
+    netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
+
+
 @app.get("/", include_in_schema=False)
 def dashboard_index() -> FileResponse:
-    return FileResponse(STATIC_DIR / "index.html")
+    return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
 
 
 @app.get("/health")
 def health() -> dict[str, Any]:
     try:
         cfg = LLMConfig.from_env()
-    except LLMError:
+    except (LLMError, ValueError, TypeError):
         cfg = None
     return {
         "status": "ok",
         "version": __version__,
         "llm_enabled": cfg is not None,
         "llm_model": cfg.model if cfg else None,
-        "llm_base_url": cfg.base_url if cfg else None,
+        "llm_base_url": _redact_url_for_health(cfg.base_url) if cfg else None,
     }
 
 
@@ -308,7 +345,12 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
         except (ValueError, yaml.YAMLError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
-        spec = ArchitectureSpec(name="CustomDSLTarget", components=[])
+        spec = parse_architecture_text(
+            _DASHBOARD_EXAMPLES[0][4],
+            fmt="topology",
+            name="CustomDSLTarget",
+            use_llm=False,
+        )
 
     compiled = _resolve_custom_scenarios(
         spec,
@@ -345,11 +387,10 @@ def api_predict(req: PredictRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    payload = result.model_dump(mode="json")
-    if not req.include_actors:
-        payload["actors"] = []
-    elif len(payload["actors"]) > req.actor_limit:
-        payload["actors"] = payload["actors"][: req.actor_limit]
+    truncated = req.include_actors and len(result.actors) > req.actor_limit
+    sliced_actors = [] if not req.include_actors else result.actors[: req.actor_limit]
+    payload = result.model_copy(update={"actors": sliced_actors}).model_dump(mode="json")
+    if truncated:
         payload["actors_truncated"] = True
     return payload
 
@@ -403,15 +444,22 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
 def _iter_limited(events: Iterable[SecurityEvent], limit: int | None) -> Iterator[SecurityEvent]:
     """Yield up to `limit` events (or all if None) while closing the underlying iterator cleanly."""
     it = iter(events)
+    close_source = getattr(events, "close", None)
     try:
-        for idx, ev in enumerate(it):
-            if limit is not None and idx >= limit:
+        yielded = 0
+        for ev in it:
+            if limit is not None and yielded >= limit:
                 break
             yield ev
+            yielded += 1
+            if limit is not None and yielded >= limit:
+                break
     finally:
         close_fn = getattr(it, "close", None)
         if callable(close_fn):
             close_fn()
+        if callable(close_source) and close_source is not close_fn:
+            close_source()
 
 
 @app.post("/api/v1/simulate/stream")
@@ -450,12 +498,19 @@ def api_simulate_stream(req: StreamSimulateRequest) -> StreamingResponse:
         "syslog": "text/plain; charset=utf-8",
         "cef": "text/plain; charset=utf-8",
     }
+
+    def _stream_lines() -> Iterator[str]:
+        try:
+            yield from iter_export_lines(
+                _iter_limited(stream, req.max_events_returned),
+                fmt=req.export_format,
+                strip_labels=req.strip_labels,
+            )
+        finally:
+            stream.close()
+
     return StreamingResponse(
-        iter_export_lines(
-            _iter_limited(stream, req.max_events_returned),
-            fmt=req.export_format,
-            strip_labels=req.strip_labels,
-        ),
+        _stream_lines(),
         media_type=media_types[req.export_format],
     )
 
@@ -481,17 +536,18 @@ def api_benchmark(req: BenchmarkRequest) -> BenchmarkReport:
         if has_rules:
             assert req.sigma_rules_yaml is not None
             compiled_rules = load_sigma_rules_yaml(req.sigma_rules_yaml)
-        stream = stream_telemetry(
+        with stream_telemetry(
             spec,
             req.scale,
             use_llm=req.use_llm,
             allow_fallback=not req.strict_llm,
             custom_scenarios=custom_map or None,
-        )
-        if has_rules:
-            return evaluate_sigma_rules(stream, compiled_rules)
-        assert req.alerts is not None
-        return evaluate_detections(stream, req.alerts)
+            sort_events=False,
+        ) as stream:
+            if has_rules:
+                return evaluate_sigma_rules(stream, compiled_rules)
+            assert req.alerts is not None
+            return evaluate_detections(stream, req.alerts)
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except (ValueError, yaml.YAMLError) as exc:
