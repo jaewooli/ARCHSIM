@@ -504,7 +504,8 @@ def _sanitize_telemetry_plan(
     spec: ArchitectureSpec,
     fallback: TelemetryPlan,
 ) -> TelemetryPlan:
-    raw_dom = raw.get("domain") if isinstance(raw.get("domain"), dict) else {}
+    raw_dom_val = raw.get("domain")
+    raw_dom: dict[str, Any] = raw_dom_val if isinstance(raw_dom_val, dict) else {}
     fb_dom = fallback.domain
 
     industry_raw = raw_dom.get("industry")
@@ -535,7 +536,8 @@ def _sanitize_telemetry_plan(
         benign_domains=_sanitize_str_list(raw_dom.get("benign_domains"), fb_dom.benign_domains, domain_only=True),
     )
 
-    raw_comps = raw.get("components") if isinstance(raw.get("components"), dict) else {}
+    raw_comps_val = raw.get("components")
+    raw_comps: dict[str, Any] = raw_comps_val if isinstance(raw_comps_val, dict) else {}
     comp_plans: dict[str, ComponentTelemetrySpec] = {}
     for comp in spec.components:
         fb_c = fallback.components[comp.id]

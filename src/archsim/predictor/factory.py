@@ -64,6 +64,32 @@ def _random_ip(rng: random.Random, prefix: str) -> str:
     return ".".join(parts[:4])
 
 
+def _unique_ip(rng: random.Random, prefix: str, used_ips: set[str]) -> str:
+    """Allocate a deterministic collision-free IP within the given /16 or /24 prefix."""
+    for _ in range(32):
+        cand = _random_ip(rng, prefix)
+        if cand not in used_ips:
+            used_ips.add(cand)
+            return cand
+    base_parts = prefix.split(".")
+    if len(base_parts) <= 2:
+        p0, p1 = base_parts[0], base_parts[1] if len(base_parts) == 2 else "10"
+        for a in range(2, 251):
+            for b in range(2, 251):
+                cand = f"{p0}.{p1}.{a}.{b}"
+                if cand not in used_ips:
+                    used_ips.add(cand)
+                    return cand
+    else:
+        net = ".".join(base_parts[:3])
+        for host in range(2, 254):
+            cand = f"{net}.{host}"
+            if cand not in used_ips:
+                used_ips.add(cand)
+                return cand
+    return _random_ip(rng, prefix)
+
+
 def _random_mac(rng: random.Random) -> str:
     return ":".join(f"{rng.randint(0, 255):02x}" for _ in range(6))
 
@@ -82,12 +108,29 @@ def _make_endpoint(
     edr_vendor: str,
     os_choices: tuple[tuple[Literal["windows", "macos", "linux"], str], ...],
     ip_prefix: str = "10.20",
+    *,
+    used_hostnames: set[str] | None = None,
+    used_ips: set[str] | None = None,
+    used_macs: set[str] | None = None,
 ) -> EndpointProfile:
     os_type, os_ver = rng.choice(os_choices)
     host_tag = "WKSTN" if os_type == "windows" else ("MBP" if os_type == "macos" else "LNX")
-    hostname = f"{host_tag}-{prefix}-{idx:03d}"
-    local_ip = _random_ip(rng, ip_prefix)
-    agent_hash = hashlib.sha256(f"{hostname}:{edr_vendor}:{idx}".encode()).hexdigest()[:16]
+    seq = idx
+    hostname = f"{host_tag}-{prefix}-{seq:03d}"
+    while used_hostnames is not None and hostname in used_hostnames:
+        seq += 1
+        hostname = f"{host_tag}-{prefix}-{seq:03d}"
+    if used_hostnames is not None:
+        used_hostnames.add(hostname)
+
+    local_ip = _unique_ip(rng, ip_prefix, used_ips) if used_ips is not None else _random_ip(rng, ip_prefix)
+    mac = _random_mac(rng)
+    while used_macs is not None and mac in used_macs:
+        mac = _random_mac(rng)
+    if used_macs is not None:
+        used_macs.add(mac)
+
+    agent_hash = hashlib.sha256(f"{hostname}:{edr_vendor}:{seq}".encode()).hexdigest()[:16]
     return EndpointProfile(
         hostname=hostname,
         os_type=os_type,
@@ -95,7 +138,7 @@ def _make_endpoint(
         edr_vendor=edr_vendor,
         edr_agent_id=f"aid-{agent_hash}",
         local_ip=local_ip,
-        mac_address=_random_mac(rng),
+        mac_address=mac,
     )
 
 
@@ -124,6 +167,9 @@ def materialize_actors(
     admin_departments = tuple(ctx.admin_departments)
     service_names = tuple(ctx.service_names)
     insider_departments = (corp_departments[0], eng_departments[0], admin_departments[-1])
+    used_hostnames: set[str] = set()
+    used_ips: set[str] = set()
+    used_macs: set[str] = set()
 
     for cohort in cohorts:
         cat = cohort.category
@@ -205,6 +251,9 @@ def materialize_actors(
                     edr_vendor,
                     (("windows", "Windows 11 23H2"), ("macos", "macOS 14.6")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    used_hostnames=used_hostnames,
+                    used_ips=used_ips,
+                    used_macs=used_macs,
                 )
                 actors.append(
                     MockActor(
@@ -240,6 +289,9 @@ def materialize_actors(
                     edr_vendor,
                     (("macos", "macOS 14.6"), ("linux", "Ubuntu 24.04 LTS"), ("windows", "Windows 11 23H2")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    used_hostnames=used_hostnames,
+                    used_ips=used_ips,
+                    used_macs=used_macs,
                 )
                 actors.append(
                     MockActor(
@@ -275,6 +327,9 @@ def materialize_actors(
                     edr_vendor,
                     (("macos", "macOS 14.6"), ("linux", "Ubuntu 24.04 LTS")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.MANAGEMENT],
+                    used_hostnames=used_hostnames,
+                    used_ips=used_ips,
+                    used_macs=used_macs,
                 )
                 actors.append(
                     MockActor(
@@ -314,7 +369,7 @@ def materialize_actors(
                         display_name=f"Service Account ({svc_user})",
                         department="Workloads",
                         role="Workload Machine Identity",
-                        source_ip=_random_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.PRIVATE_APP]),
+                        source_ip=_unique_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.PRIVATE_APP], used_ips),
                         geo_country="KR",
                         user_agent="archsim-service-mesh/1.4",
                         behavior=BehaviorProfile(
@@ -339,7 +394,7 @@ def materialize_actors(
                         display_name=f"CI/CD Pipeline Runner #{i}",
                         department="DevOps",
                         role="Deployment Automation",
-                        source_ip=_random_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.MANAGEMENT]),
+                        source_ip=_unique_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.MANAGEMENT], used_ips),
                         geo_country="US",
                         user_agent="GitHub-Actions-Runner/2.317.0",
                         behavior=BehaviorProfile(
@@ -364,7 +419,7 @@ def materialize_actors(
                         display_name=f"Security Telemetry Agent ({agent_kind})",
                         department="SecOps",
                         role="Security Sensor / Scanner",
-                        source_ip=_random_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.MANAGEMENT]),
+                        source_ip=_unique_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.MANAGEMENT], used_ips),
                         geo_country="KR",
                         user_agent="SecOps-Scanner/4.2",
                         behavior=BehaviorProfile(
@@ -430,7 +485,7 @@ def materialize_actors(
 
             elif cat == ActorCategory.COMPROMISED_ENDPOINT:
                 dept = rng.choice(corp_departments)
-                os_labels = {
+                os_labels: dict[str, tuple[Literal["windows", "macos", "linux"], str]] = {
                     "windows": ("windows", "Windows 11 23H2"),
                     "macos": ("macos", "macOS 14.6"),
                     "linux": ("linux", "Ubuntu 24.04 LTS"),
@@ -457,6 +512,9 @@ def materialize_actors(
                     edr_vendor,
                     ep_os_choices,
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    used_hostnames=used_hostnames,
+                    used_ips=used_ips,
+                    used_macs=used_macs,
                 )
                 actors.append(
                     MockActor(
@@ -495,6 +553,9 @@ def materialize_actors(
                     edr_vendor,
                     (("macos", "macOS 14.6"), ("windows", "Windows 11 23H2")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    used_hostnames=used_hostnames,
+                    used_ips=used_ips,
+                    used_macs=used_macs,
                 )
                 actors.append(
                     MockActor(
@@ -536,7 +597,7 @@ def materialize_actors(
                         display_name=f"Hijacked Workload Identity ({svc})",
                         department="Workloads",
                         role="Compromised Service Account",
-                        source_ip=_random_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.PRIVATE_APP]),
+                        source_ip=_unique_ip(rng, ZONE_SUBNET_PREFIX[NetworkZone.PRIVATE_APP], used_ips),
                         geo_country="KR",
                         user_agent="kubectl/v1.30.1 (linux/amd64)",
                         behavior=BehaviorProfile(

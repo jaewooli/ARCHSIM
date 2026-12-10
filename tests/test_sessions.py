@@ -47,7 +47,7 @@ def test_stateful_sessions_generated_and_ordered_for_enterprise_saas():
     }.issubset(seen_categories)
 
     idp_retries_seen = 0
-    for corr_id, evs in sessions.items():
+    for _corr_id, evs in sessions.items():
         evs.sort(key=lambda e: e.details["session_step"])
         steps = [e.details["session_step"] for e in evs]
         assert steps == list(range(1, len(evs) + 1))

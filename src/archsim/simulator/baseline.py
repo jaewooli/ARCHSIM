@@ -21,7 +21,7 @@ from archsim.models import (
 from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm_content import ComponentTelemetrySpec, DomainContext, TelemetryPlan
 
 BENIGN_WIN_OFFICE_PROCS = (
     ("explorer.exe", "chrome.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe --profile-directory=Default"),

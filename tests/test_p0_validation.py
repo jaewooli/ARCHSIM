@@ -193,6 +193,7 @@ def test_syslog_rfc5424_header_and_sd_param_escaping():
 
 def test_cli_unknown_scenario_whitespace_input_and_override_sum_exceeded():
     from typer.testing import CliRunner
+
     from archsim.cli import app as cli_app
 
     runner = CliRunner()

@@ -129,13 +129,13 @@ flowchart LR
 | `4.3` | 12/16 | **탐지 룰 벤치마크 평가기**                          | Ground-Truth 라벨 기반 Precision/Recall/F1, FPR, MTTD/Median TTD, Kill-Chain Step Coverage, MITRE ATT&CK 기법/전술 커버리지 리포트 생성기(`BenchmarkReport`), 무-`eval()` 안전 Sigma 룰 컴파일러·평가 엔진(`evaluator.py`), 샘플 Sigma 룰셋 7종(`examples/sigma_rules.yaml`), CLI `archsim benchmark` & API `POST /api/v1/benchmark` 연동. **검증**: `tests/test_evaluator.py`(수치 정확성·연산자/AST·안티치팅·이종 아키텍처 프로브) + `pytest -v` (115/115) | **P2** | ✅ 완료 (`2026-12-10`) |
 | `4.4` | 12/17 | **인터랙티브 웹 대시보드**                           | 아키텍처 토폴로지 그래프(존별 SVG·줌·노드 인스펙터), 액터 분포/로그소스 차트, 이벤트 타임라인 버킷 필터/로그 탐색기, MITRE ATT&CK 히트맵 & Sigma 벤치마크 UI(`api/static/index.html`, `styles.css`, `app.js`), FastAPI 정적 서빙(`/`, `/static/*`, `/api/v1/examples`, `/api/v1/simulate?include_architecture`), `pyproject.toml` package-data 번들링. **검증**: `tests/test_dashboard.py`(DOM ID·라우트·InputFormat/ExportFormat 계약·이종 예제 E2E) + `node --check` + `pytest -v` (118/118) | **P2** | ✅ 완료 (`2026-12-10`) |
 
-### Phase 5. QA, 패키징 & 운영 자동화 (`5.1`~`5.3`) — 📋 예정 (`2026-12-18` ~ `2026-12-19`)
+### Phase 5. QA, 패키징 & 운영 자동화 (`5.1`~`5.3`) — ✅ 완료 (`2026-12-10`)
 
 | WBS ID  | 일정  | 작업 항목                                          | 주요 내용 및 필수 검증 기준                                                                                                            | 우선순위     | 상태    |
 | :------ | :---- | :------------------------------------------------- | :------------------------------------------------------------------------------------------------------------------------------------- | :----------- | :------ |
-| `5.1` | 12/18 | **전체 회귀/경계값/성능 벤치마크 테스트**    | 파서/예측기/시뮬레이터/익스포터 전수 테스트 및 5,000 액터 규모 벤치마크. **검증**: 전체 `pytest` 100% 통과                     | **P1** | ⬜ 대기 |
-| `5.2` | 12/18 | **CI/CD 파이프라인 구축**                    | GitHub Actions 워크플로(`pytest`, `ruff`, `mypy`, 커버리지 게이트). **검증**: 로컬 `ruff` & `mypy` 0 에러              | **P1** | ⬜ 대기 |
-| `5.3` | 12/19 | **Docker 패키징 & `v1.0.0` 릴리즈 문서화** | `Dockerfile`, `docker-compose.yml` 데모 환경, 상세 API/CLI 레퍼런스 및 릴리즈 노트. **검증**: 컨테이너 빌드 및 헬스체크 통과 | **P2** | ⬜ 대기 |
+| `5.1` | 12/18 | **전체 회귀/경계값/성능 벤치마크 테스트**    | 5,000 액터 규모 엔드포인트(호스트/IP/MAC/Agent ID) 및 내부 IP 전역 충돌 제거(`predictor/factory.py`), 6종 파서×9종 포맷 전수·경계값·시드 재현성·5,000 액터(35,000+ 이벤트/약 9.1 MiB RAM 피크) 벤치마크 추가(`tests/test_scale_and_boundaries.py`). **검증**: `pytest -v` 121/121 100% 통과 | **P1** | ✅ 완료 (`2026-12-10`) |
+| `5.2` | 12/18 | **CI/CD 파이프라인 구축**                    | GitHub Actions 워크플로(`.github/workflows/ci.yml`: `quality`+Python 3.10/3.11/3.12 매트릭스, `pytest`, `ruff`, `mypy`, `node --check`, branch+line 80% 커버리지 게이트), `pyproject.toml` lint/mypy/coverage 설정, 전 모듈 정적 타입·린트 결함 수정. **검증**: 로컬 `ruff` 0·`mypy` 0(32파일)·`node --check`·`pytest --cov --cov-fail-under=80` (121/121, 84%) 통과 | **P1** | ✅ 완료 (`2026-12-10`) |
+| `5.3` | 12/19 | **Docker 패키징 & `v1.0.0` 릴리즈 문서화** | 멀티스테이지 비루트 `Dockerfile`·`.dockerignore`·`docker-compose.yml`(데모 `demo-siem` Syslog 수신기 포함), `v1.0.0` 버전 일치(`archsim.__version__`, `pyproject.toml`), `.gitignore` 정리, `README.md` 전체 CLI/API 레퍼런스 및 `docs/RELEASE_NOTES.md` 작성(`tests/test_release_packaging.py`). **검증**: `ruff`·`mypy`·`node --check`·`pytest -v` (123/123) 0 에러 (※ WSL 환경 내 `docker` CLI 미설치로 실제 `docker build`는 Docker 호스트에서 실행 필요; 매니페스트/헬스체크 계약 정적+API 검증 완료) | **P2** | ✅ 완료 (`2026-12-10`) |
 
 ---
 

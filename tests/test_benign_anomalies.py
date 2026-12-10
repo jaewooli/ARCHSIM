@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import random
+from datetime import datetime, timezone
 
 from archsim.exporters import export_events
 from archsim.models import (

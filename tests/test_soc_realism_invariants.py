@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
-import re
 
 from archsim.models import (
     ActorCategory,
@@ -294,7 +294,7 @@ def test_impossible_travel_dns_tunnel_correlation_endpoint_bg_and_short_window()
         srv_q = [e for e in cevs if e.log_source == LogSourceType.DNS_QUERY]
         assert len(edr_q) == 3 and len(srv_q) == 3
         assert [e.details["query_name"] for e in edr_q] == [e.details["query_name"] for e in srv_q]
-        assert all(s.timestamp >= e.timestamp for e, s in zip(edr_q, srv_q))
+        assert all(s.timestamp >= e.timestamp for e, s in zip(edr_q, srv_q, strict=True))
 
     # 3. Compromised endpoints never emit storage_access as background normal noise & 2m window spreads starts
     sim_ep = simulate_telemetry(

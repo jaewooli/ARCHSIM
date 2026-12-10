@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import random
 import re
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -47,8 +47,8 @@ class EpisodeStep(BaseModel):
 
     log_source: LogSourceType
     note: str = ""
-    command_override: Optional[str] = None
-    uri_override: Optional[str] = None
+    command_override: str | None = None
+    uri_override: str | None = None
 
 
 class EpisodeTemplate(BaseModel):

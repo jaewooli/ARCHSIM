@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, Literal, Optional
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -90,8 +90,8 @@ class InfraComponent(BaseModel):
     zone: NetworkZone = NetworkZone.PRIVATE_APP
     vendor: str = "generic"
     exposure: Literal["public", "internal", "restricted"] = "internal"
-    ip_address: Optional[str] = None
-    fqdn: Optional[str] = None
+    ip_address: str | None = None
+    fqdn: str | None = None
     log_sources: list[LogSourceType] = Field(default_factory=list)
     tags: dict[str, str] = Field(default_factory=dict)
     metadata: dict[str, Any] = Field(default_factory=dict)
@@ -149,19 +149,19 @@ class ScalePreset(str, Enum):
 
 class ScaleConfig(BaseModel):
     preset: ScalePreset = ScalePreset.SMALL
-    total_actors: Optional[int] = Field(default=None, ge=1, le=50000)
+    total_actors: int | None = Field(default=None, ge=1, le=50000)
     scale_multiplier: float = Field(default=1.0, gt=0.0, le=100.0)
     category_overrides: dict[ActorCategory, int] = Field(default_factory=dict)
     threat_ratio: float = Field(default=0.05, ge=0.0, le=0.5)
     attack_scenarios: list[str] = Field(default_factory=list)
     duration_minutes: int = Field(default=60, ge=1, le=10080)
     events_per_actor: float = Field(default=6.0, gt=0.0, le=500.0)
-    start_time: Optional[datetime] = None
+    start_time: datetime | None = None
     seed: int = 42
 
     @field_validator("start_time", mode="after")
     @classmethod
-    def _normalize_start_time_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+    def _normalize_start_time_utc(cls, v: datetime | None) -> datetime | None:
         if v is not None and v.tzinfo is None:
             return v.replace(tzinfo=timezone.utc)
         return v
@@ -205,17 +205,17 @@ class MockActor(BaseModel):
     nature: ActorNature
     username: str
     display_name: str
-    email: Optional[str] = None
-    department: Optional[str] = None
+    email: str | None = None
+    department: str | None = None
     role: str
     source_ip: str
     geo_country: str
-    user_agent: Optional[str] = None
-    endpoint: Optional[EndpointProfile] = None
+    user_agent: str | None = None
+    endpoint: EndpointProfile | None = None
     behavior: BehaviorProfile
     log_sources: list[LogSourceType] = Field(default_factory=list)
     is_threat: bool = False
-    assigned_scenario: Optional[str] = None
+    assigned_scenario: str | None = None
     mitre_techniques: list[str] = Field(default_factory=list)
 
 
@@ -251,12 +251,12 @@ class SecurityEvent(BaseModel):
     actor_category: ActorCategory
     username: str
     src_ip: str
-    dst_ip: Optional[str] = None
+    dst_ip: str | None = None
     dst_component: str
-    hostname: Optional[str] = None
-    edr_agent_id: Optional[str] = None
+    hostname: str | None = None
+    edr_agent_id: str | None = None
     details: dict[str, Any] = Field(default_factory=dict)
-    correlation_id: Optional[str] = None
+    correlation_id: str | None = None
     labels: dict[str, Any] = Field(default_factory=dict)
 
     @field_validator("timestamp", mode="after")
@@ -278,8 +278,8 @@ class SimulationSummary(BaseModel):
     events_by_actor_category: dict[str, int] = Field(default_factory=dict)
     events_by_severity: dict[str, int] = Field(default_factory=dict)
     mitre_technique_counts: dict[str, int] = Field(default_factory=dict)
-    time_range_start: Optional[datetime] = None
-    time_range_end: Optional[datetime] = None
+    time_range_start: datetime | None = None
+    time_range_end: datetime | None = None
 
 
 class SimulationResult(BaseModel):

@@ -1,54 +1,110 @@
-# archsim
+# archsim (`v1.0.0`)
 
-Infrastructure-driven **Mock Security Actor Predictor & Multi-Format Security Telemetry Simulator**.
+**Infrastructure-Driven Mock Security Actor Predictor, Multi-Format Security Telemetry Simulator & Detection Benchmark Engine**
 
-Given an infrastructure architecture (YAML/JSON topology, Terraform `.tf`, Kubernetes YAML, or Korean/English natural language), `archsim`:
+Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.tf.json`/Plan JSON, Kubernetes manifests (Service/Ingress/RBAC/PodSecurity), Docker Compose, or Korean/English natural language — `archsim` deterministically predicts every security-log-producing actor (human, machine, and threat) and generates high-fidelity, Ground-Truth-labeled security telemetry ready for SIEM ingestion, streaming replay, Sigma rule benchmarking, and SOC analytics.
 
-1. **Parses & Normalizes** the architecture into canonical security assets and log collection points.
-2. **Predicts All Security-Log-Producing Actors** — not just external web users, but corporate employees on EDR-monitored workstations, internal developers, privileged SRE/IAM/DB admins, service accounts, CI/CD runners, security scanners, B2B partners, and MITRE ATT&CK threat actors.
-3. **Controls Scale & Threat Ratio** via presets (`tiny` to `enterprise`), exact actor counts, multipliers, per-category overrides, and threat ratios.
-4. **Simulates Correlated Security Telemetry** (normal baseline + multi-step MITRE ATT&CK attack chains) and exports to **JSON, NDJSON, OCSF v1.1, Syslog (RFC 5424), and ArcSight CEF**.
+---
+
+## Core Capabilities
+
+| Layer | Implemented Capabilities |
+| :--- | :--- |
+| **Input Parsers (6)** | YAML/JSON Topology, Terraform (HCL + `.tf.json` + Plan/State JSON + variables/locals/modules), Kubernetes (2-pass Service/Ingress/RBAC/PodSecurity), Docker Compose (`ports`, privileges, `depends_on`), Natural Language (Korean & English + optional OpenAI-compatible LLM with strict guardrails & deterministic offline fallback) |
+| **Actor Prediction (13 Categories)** | External Customers, Anonymous Crawlers/Visitors, Internal Employees (EDR workstations), Developers, Privileged Admins, Service Accounts, CI/CD Runners, Security Agents, B2B Partners + 4 Threat Categories (`external_attacker`, `compromised_endpoint`, `insider_threat`, `compromised_service`) with collision-free hostnames, zone-aligned IPs, MACs, and EDR Agent IDs |
+| **Threat Chains & Custom DSL** | 10 built-in MITRE ATT&CK scenarios (Phishing+C2, Web Exploit/Bruteforce, K8s Secrets/IMDS, Insider Exfil, Ransomware, CI/CD Supply Chain, Cloud IMDS/SSRF, DNS Tunneling, Impossible Travel, Container Escape) + YAML/NL Custom Attack Scenario DSL (`examples/custom_scenario.yaml`) + blind-probing resilience |
+| **Streaming & 9 Export Formats** | Bounded-memory 64-way external merge sort (`O(chunk_size)` RAM, ~9.1 MiB at 5,000 actors / 35k+ events) or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), and `native` auto-router (`--strip-labels` supported across all 9) |
+| **SIEM Sinks & Timed Replay** | Direct streaming into Syslog UDP/TCP (IPv4/IPv6), Splunk HEC (`SecretStr` scrubbing, retry/code validation), and OpenSearch `_bulk` with configurable burst (`--speed 0`) or accelerated (`--speed 10.0`) pacing |
+| **Detection Benchmark Engine** | Anti-cheating, zero-`eval()` Sigma YAML compiler & streaming evaluator (`Precision`, `Recall`, `F1`, `FPR`, `MTTD`, `Median TTD`, `Kill-Chain Step Coverage`, MITRE ATT&CK technique/tactic coverage) + curated 7-rule pack (`examples/sigma_rules.yaml`) |
+| **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` (`GET /` + `/static/*`) with zone-layered SVG topology graph, actor cohort & log source charts, interactive event timeline & payload inspector, MITRE heatmap, and live Sigma benchmark runner |
+
+---
 
 ## Quick Start
 
-### Linux / macOS
+### 1. Local Python Virtual Environment
 
 ```bash
-# 1. Inspect parsed infrastructure and detected log sources
-.venv/bin/archsim parse examples/enterprise_saas.yaml
-.venv/bin/archsim parse examples/aws_infra.tf
-.venv/bin/archsim parse examples/korean_nl.txt
+python -m venv .venv
+.venv/bin/pip install -e ".[dev]"
 
-# 2. Predict mock security actors at desired scale
-.venv/bin/archsim predict examples/enterprise_saas.yaml --scale medium --threat-ratio 0.05 --override internal_employee=300
-
-# 3. Generate full synthetic security telemetry dataset (OCSF / NDJSON / Syslog / CEF)
-.venv/bin/archsim generate examples/enterprise_saas.yaml --scale small --duration 60 --format ocsf --out ./output_ocsf
-
-# 4. Run REST API server (OpenAPI docs at http://127.0.0.1:8000/docs)
+# Launch Interactive Web Dashboard + REST API at http://127.0.0.1:8000/
 .venv/bin/archsim serve --port 8000
 ```
 
-> **Windows (PowerShell)**: Replace `.venv/bin/archsim` with `.\.venv\Scripts\archsim.exe` and `/` with `\`.
+> **Windows (PowerShell)**: Replace `.venv/bin/archsim` with `.\.venv\Scripts\archsim.exe`.
+
+### 2. Docker & Docker Compose
+
+```bash
+# Build & launch ArchSim Dashboard + API on http://127.0.0.1:8000/
+docker compose up --build -d
+
+# Optional: include the demo UDP Syslog receiver on port 5514
+docker compose --profile demo-siem up --build -d
+
+# Stream telemetry from container into the demo syslog receiver
+docker compose exec archsim archsim replay /app/examples/enterprise_saas.yaml \
+  --no-llm --sink syslog-udp --target syslog-receiver:5514 --scale small
+```
+
+---
+
+## CLI Reference (All 7 Commands)
+
+| Command | Purpose | Example |
+| :--- | :--- | :--- |
+| `archsim parse` | Parse & normalize YAML/JSON/Terraform/K8s/Compose/NL topology | `.venv/bin/archsim parse examples/aws_infra.tf --no-llm` |
+| `archsim predict` | Predict 13 actor cohorts & scale distribution | `.venv/bin/archsim predict examples/enterprise_saas.yaml --scale medium --threat-ratio 0.05 --override internal_employee=300` |
+| `archsim generate` | Stream & export telemetry dataset (`architecture.json`, `actors.json`, `summary.json`, `events.*`) | `.venv/bin/archsim generate examples/enterprise_saas.yaml --scale small --format ocsf --chunk-size 5000 --out ./archsim_output` |
+| `archsim replay` | Stream/replay simulated logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
+| `archsim benchmark` | Benchmark Sigma YAML rules or external SIEM alerts against Ground-Truth labels | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --rules examples/sigma_rules.yaml --scale small --threat-ratio 0.25` |
+| `archsim catalog` | List scale presets (`tiny`–`enterprise`) and 10 built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
+| `archsim serve` | Launch FastAPI server + SOC Web Dashboard (`/`) + OpenAPI Docs (`/docs`) | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |
+
+Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multiplier`, `--threat-ratio`, `--scenario`, `--custom-scenario`, `--scenario-prompt`, `--duration`, `--events-per-actor`, `--format` (`json|ndjson|ocsf|syslog|cef|cloudtrail|okta|crowdstrike|native`), `--strip-labels`, `--unsorted`, `--seed`, `--llm/--no-llm`, `--strict-llm`.
+
+---
+
+## REST API Reference (`archsim serve`)
+
+| Method & Path | Description |
+| :--- | :--- |
+| `GET /` | Interactive ArchSim SOC Studio Web Dashboard |
+| `GET /health` | Health, release version (`1.0.0`), and LLM configuration status |
+| `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
+| `GET /api/v1/examples` | Built-in example topologies and sample Sigma detection rule YAML |
+| `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |
+| `POST /api/v1/scenarios/compile` | Validate YAML custom attack DSL or compile NL attack prompt |
+| `POST /api/v1/predict` | Predict actor cohorts and sampled `MockActor` profiles |
+| `POST /api/v1/simulate` | Run simulation and return summary, cohorts, formatted events (and optional `architecture`) |
+| `POST /api/v1/simulate/stream` | Bounded-memory streaming NDJSON/OCSF/Native/Syslog/CEF/JSON response |
+| `POST /api/v1/benchmark` | Evaluate Sigma YAML rules or external `DetectionAlert` list against Ground-Truth |
+
+Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
+
+---
 
 ## LLM Configuration (OpenAI-Compatible)
 
-Natural language architecture inputs automatically use an OpenAI-compatible LLM when configured, and cleanly fall back to the deterministic offline rule parser when no API key is set (or when `ARCHSIM_LLM_DISABLED=1`).
+Natural language parsing, domain telemetry planning, behavioral episodes, and NL attack scenario compilation automatically invoke an OpenAI-compatible LLM when configured, and fall back cleanly to deterministic offline rule engines when unconfigured or when `ARCHSIM_LLM_DISABLED=1`:
 
 ```bash
-# Generic OpenAI-compatible provider (OpenAI, Gemini OpenAI-compat, Ollama, vLLM, LiteLLM)
 export ARCHSIM_LLM_API_KEY="your-api-key"
 export ARCHSIM_LLM_BASE_URL="https://generativelanguage.googleapis.com/v1beta/openai"
 export ARCHSIM_LLM_MODEL="gemini-2.5-flash"
 
-# Or standard provider keys (auto-detected)
-export OPENAI_API_KEY="sk-..."      # defaults to gpt-4o-mini
-export GEMINI_API_KEY="AIza..."     # defaults to gemini-2.5-flash
+# Or standard provider keys
+export OPENAI_API_KEY="sk-..."
+export GEMINI_API_KEY="AIza..."
 
-# Force offline deterministic rule fallback
+# Force deterministic offline execution
 export ARCHSIM_LLM_DISABLED=1
 ```
 
-## Project Roadmap & WBS
+---
 
-See [docs/WBS.md](docs/WBS.md) for the current milestone schedule and engineering backlog.
+## Verification & Quality Gates
+
+- **CI Pipeline**: `.github/workflows/ci.yml` enforces `ruff check src tests`, `mypy src`, `node --check src/archsim/api/static/app.js`, and Python `3.10`/`3.11`/`3.12` matrix `pytest --cov=archsim --cov-fail-under=80`.
+- **Release Notes & Roadmap**: See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) and [docs/WBS.md](docs/WBS.md).

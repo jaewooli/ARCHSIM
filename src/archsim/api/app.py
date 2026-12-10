@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import yaml
 from fastapi import FastAPI, HTTPException
@@ -100,72 +100,75 @@ detection:
 class ParseRequest(BaseModel):
     content: str = Field(..., description="YAML topology, Terraform HCL, Kubernetes YAML, or natural language text.")
     format: InputFormat = "auto"
-    name: Optional[str] = None
+    name: str | None = None
     use_llm: bool = True
     strict_llm: bool = False
 
 
 class PredictRequest(BaseModel):
-    content: Optional[str] = None
+    content: str | None = None
     format: InputFormat = "auto"
-    architecture: Optional[ArchitectureSpec] = None
+    architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: Optional[str] = None
-    custom_scenario_prompt: Optional[str] = None
+    custom_scenarios_yaml: str | None = None
+    custom_scenario_prompt: str | None = None
     include_actors: bool = True
     actor_limit: int = Field(default=500, ge=1, le=10000)
     use_llm: bool = True
     strict_llm: bool = False
 
 
-class SimulateRequest(BaseModel):
-    content: Optional[str] = None
+class _BaseSimulateRequest(BaseModel):
+    content: str | None = None
     format: InputFormat = "auto"
-    architecture: Optional[ArchitectureSpec] = None
+    architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: Optional[str] = None
-    custom_scenario_prompt: Optional[str] = None
+    custom_scenarios_yaml: str | None = None
+    custom_scenario_prompt: str | None = None
     export_format: ExportFormat = "json"
     strip_labels: bool = False
-    max_events_returned: int = Field(default=1000, ge=1, le=20000)
-    include_architecture: bool = False
     use_llm: bool = True
     strict_llm: bool = False
 
 
-class StreamSimulateRequest(SimulateRequest):
-    max_events_returned: Optional[int] = Field(default=None, ge=1, le=1_000_000)
+class SimulateRequest(_BaseSimulateRequest):
+    max_events_returned: int = Field(default=1000, ge=1, le=20000)
+    include_architecture: bool = False
+
+
+class StreamSimulateRequest(_BaseSimulateRequest):
+    max_events_returned: int | None = Field(default=None, ge=1, le=1_000_000)
     sort_events: bool = True
     chunk_size: int = Field(default=10000, ge=100, le=200000)
 
 
 class ScenarioCompileRequest(BaseModel):
-    yaml_content: Optional[str] = None
-    prompt: Optional[str] = None
-    content: Optional[str] = None
+    yaml_content: str | None = None
+    prompt: str | None = None
+    content: str | None = None
     format: InputFormat = "auto"
-    architecture: Optional[ArchitectureSpec] = None
+    architecture: ArchitectureSpec | None = None
     use_llm: bool = True
     strict_llm: bool = False
 
 
 class BenchmarkRequest(BaseModel):
-    content: Optional[str] = None
+    content: str | None = None
     format: InputFormat = "auto"
-    architecture: Optional[ArchitectureSpec] = None
+    architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: Optional[str] = None
-    custom_scenario_prompt: Optional[str] = None
-    sigma_rules_yaml: Optional[str] = None
-    alerts: Optional[list[DetectionAlert]] = None
+    custom_scenarios_yaml: str | None = None
+    custom_scenario_prompt: str | None = None
+    sigma_rules_yaml: str | None = None
+    alerts: list[DetectionAlert] | None = None
     use_llm: bool = True
     strict_llm: bool = False
 
 
 def _resolve_custom_scenarios(
     spec: ArchitectureSpec,
-    yaml_text: Optional[str],
-    prompt: Optional[str],
+    yaml_text: str | None,
+    prompt: str | None,
     *,
     use_llm: bool,
     strict_llm: bool,
@@ -189,7 +192,7 @@ def _resolve_custom_scenarios(
     return merged
 
 
-def _resolve_spec(req: PredictRequest | SimulateRequest | BenchmarkRequest) -> ArchitectureSpec:
+def _resolve_spec(req: PredictRequest | _BaseSimulateRequest | BenchmarkRequest) -> ArchitectureSpec:
     if req.architecture is not None:
         return enrich_architecture(req.architecture.model_copy(deep=True))
     if req.content:

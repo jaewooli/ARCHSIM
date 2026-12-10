@@ -43,6 +43,7 @@ def test_offline_episode_diversity_os_isolation_and_prelogin_guard():
             threat_ratio=0.05,
             duration_minutes=60,
             events_per_actor=6.0,
+            start_time=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
             seed=77,
         ),
     )

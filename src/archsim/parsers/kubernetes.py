@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -461,7 +461,9 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
                 comp_meta["privileged"] = "privileged" in risks
                 comp_meta["security_risks"] = risks
 
-            wl_exposure = "restricted" if asset_meta.default_exposure == "restricted" else "internal"
+            wl_exposure: Literal["public", "internal", "restricted"] = (
+                "restricted" if asset_meta.default_exposure == "restricted" else "internal"
+            )
             comp = InfraComponent(
                 id=comp_id,
                 name=f"{kind} {ns}/{res_name}",
@@ -543,7 +545,7 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
 
     if not docs:
         warnings.append("No Kubernetes manifest documents with a 'kind' field were found.")
-        spec = ArchitectureSpec(
+        empty_spec = ArchitectureSpec(
             name=name,
             description="Parsed from Kubernetes YAML manifests.",
             source_format="kubernetes",
@@ -552,7 +554,7 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             environments=envs or ["production"],
             warnings=warnings,
         )
-        return enrich_architecture(spec)
+        return enrich_architecture(empty_spec)
 
     # Control Plane component
     components.insert(
@@ -612,33 +614,33 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         overprivileged_findings: list[dict[str, Any]] = []
         overprivileged_sas: set[tuple[str, str]] = set()
 
+        def _append_reason(target: list[str], reason: str) -> None:
+            if reason not in target:
+                target.append(reason)
+
         for rb in role_bindings:
             reasons: list[str] = []
 
-            def _add_reason(r: str) -> None:
-                if r not in reasons:
-                    reasons.append(r)
-
             if rb.role_name == "cluster-admin":
-                _add_reason("cluster_admin")
+                _append_reason(reasons, "cluster_admin")
 
             if rb.role_kind == "ClusterRole":
                 for r in cluster_roles.get(rb.role_name, []):
-                    _add_reason(r)
+                    _append_reason(reasons, r)
             else:
                 for r in namespaced_roles.get((rb.namespace, rb.role_name), []):
-                    _add_reason(r)
+                    _append_reason(reasons, r)
 
             for subj in rb.subjects:
                 sname = subj.get("name", "")
                 skind = subj.get("kind", "")
                 if sname in ("system:anonymous", "system:unauthenticated"):
-                    _add_reason("anonymous_subject")
+                    _append_reason(reasons, "anonymous_subject")
                 if rb.kind == "ClusterRoleBinding" and (
                     rb.role_name == "cluster-admin" or "wildcard_permissions" in reasons
                 ):
                     if skind == "ServiceAccount" or sname == "system:authenticated":
-                        _add_reason("overprivileged_subject")
+                        _append_reason(reasons, "overprivileged_subject")
 
             if reasons:
                 subj_labels = [f"{s['kind']}:{s['namespace']}/{s['name']}" for s in rb.subjects]
@@ -683,7 +685,7 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
                 wl.comp.tags["rbac_overprivileged"] = "true"
                 _add_edge(wl.comp.id, rbac_comp.id, protocol="k8s_rbac_binding")
 
-    spec = ArchitectureSpec(
+    arch_spec = ArchitectureSpec(
         name=name,
         description="Parsed from Kubernetes YAML manifests.",
         source_format="kubernetes",
@@ -692,4 +694,4 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         environments=envs or ["production"],
         warnings=warnings,
     )
-    return enrich_architecture(spec)
+    return enrich_architecture(arch_spec)

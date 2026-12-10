@@ -11,7 +11,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Literal, Optional, Union
+from typing import Any, Literal
 
 import yaml
 from pydantic import BaseModel, Field, field_validator
@@ -185,12 +185,12 @@ class DetectionAlert(BaseModel):
     rule_id: str
     rule_title: str = ""
     event_id: str
-    detected_at: Optional[datetime] = None
-    severity: Optional[str] = None
+    detected_at: datetime | None = None
+    severity: str | None = None
 
     @field_validator("detected_at", mode="after")
     @classmethod
-    def _normalize_detected_at_utc(cls, v: Optional[datetime]) -> Optional[datetime]:
+    def _normalize_detected_at_utc(cls, v: datetime | None) -> datetime | None:
         if v is not None and v.tzinfo is None:
             return v.replace(tzinfo=timezone.utc)
         return v
@@ -240,8 +240,8 @@ class KillChainCoverage(BaseModel):
     scenario_id: str
     actor_id: str
     first_malicious_ts: datetime
-    first_detected_ts: Optional[datetime] = None
-    ttd_seconds: Optional[float] = None
+    first_detected_ts: datetime | None = None
+    ttd_seconds: float | None = None
     total_steps: int
     detected_steps: int
     step_coverage_ratio: float
@@ -271,8 +271,8 @@ class BenchmarkReport(BaseModel):
     total_campaigns: int = 0
     detected_campaigns: int = 0
     campaign_detection_rate: float = 0.0
-    mttd_seconds: Optional[float] = None
-    median_ttd_seconds: Optional[float] = None
+    mttd_seconds: float | None = None
+    median_ttd_seconds: float | None = None
     mean_kill_chain_coverage: float = 0.0
     kill_chains: list[KillChainCoverage] = Field(default_factory=list)
 
@@ -340,7 +340,7 @@ class _QuantifierNode:
     target_keys: tuple[str, ...]
 
 
-_ConditionNode = Union[_IdentNode, _NotNode, _AndNode, _OrNode, _QuantifierNode]
+_ConditionNode = _IdentNode | _NotNode | _AndNode | _OrNode | _QuantifierNode
 
 _TOKEN_RE = re.compile(r"\(|\)|[A-Za-z0-9_*.-]+|\S")
 

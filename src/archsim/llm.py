@@ -6,8 +6,9 @@ import json
 import os
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Protocol
 
 import httpx
 from pydantic import BaseModel, Field, SecretStr
@@ -50,12 +51,12 @@ def _read_dotenv_file(dotenv_path: Path | None = None) -> dict[str, str]:
 class LLMConfig(BaseModel):
     """Configuration for any OpenAI-compatible chat completions endpoint."""
 
-    api_key: Optional[SecretStr] = None
+    api_key: SecretStr | None = None
     base_url: str = "https://api.openai.com/v1"
     model: str = "gpt-4o-mini"
     timeout_seconds: float = Field(default=30.0, gt=0.0)
     temperature: float = Field(default=0.0, ge=0.0, le=2.0)
-    max_tokens: Optional[int] = Field(default=None, gt=0)
+    max_tokens: int | None = Field(default=None, gt=0)
     max_retries: int = Field(default=2, ge=0, le=5)
 
     @classmethod
@@ -63,7 +64,7 @@ class LLMConfig(BaseModel):
         cls,
         load_dotenv: bool = True,
         dotenv_path: Path | None = None,
-    ) -> Optional["LLMConfig"]:
+    ) -> LLMConfig | None:
         """Resolve LLM configuration from environment/.env, or return None if unconfigured/disabled."""
         if _is_truthy(os.getenv("ARCHSIM_LLM_DISABLED")):
             return None
@@ -87,7 +88,7 @@ class LLMConfig(BaseModel):
                 raise LLMError(f"Invalid ARCHSIM_LLM_TIMEOUT '{timeout_raw}': must be a number.") from exc
 
         max_tokens_raw = env.get("ARCHSIM_LLM_MAX_TOKENS")
-        max_tokens: Optional[int] = None
+        max_tokens: int | None = None
         if max_tokens_raw:
             try:
                 max_tokens = int(max_tokens_raw)

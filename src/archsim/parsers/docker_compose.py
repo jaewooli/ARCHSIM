@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 
@@ -314,7 +314,9 @@ def parse_docker_compose_text(text: str, name: str = "Docker Compose Stack") -> 
         meta = ASSET_CATALOG[asset_type]
 
         is_public, public_ports = _analyze_compose_ports(cfg.get("ports"))
-        exposure = "public" if is_public else ("restricted" if meta.default_exposure == "restricted" else "internal")
+        exposure: Literal["public", "internal", "restricted"] = (
+            "public" if is_public else ("restricted" if meta.default_exposure == "restricted" else "internal")
+        )
 
         risks = _audit_compose_security(cfg)
         tags: dict[str, str] = {}

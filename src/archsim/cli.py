@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from pathlib import Path
-from typing import Optional
+from typing import Any, Literal
 
 import typer
 import uvicorn
@@ -53,8 +53,8 @@ console = Console()
 
 
 def _load_spec(
-    source: Optional[str],
-    text: Optional[str],
+    source: str | None,
+    text: str | None,
     fmt: InputFormat,
     use_llm: bool = True,
     allow_fallback: bool = True,
@@ -96,7 +96,7 @@ def _parse_overrides(overrides: list[str]) -> dict[ActorCategory, int]:
 
 def _load_custom_scenarios(
     paths: list[Path],
-    prompt: Optional[str],
+    prompt: str | None,
     spec: ArchitectureSpec,
     *,
     use_llm: bool,
@@ -129,8 +129,8 @@ def _load_custom_scenarios(
 
 @app.command("parse")
 def cmd_parse(
-    source: Optional[str] = typer.Argument(None, help="Path to topology YAML/JSON, .tf file/dir, K8s YAML, or inline text."),
-    text: Optional[str] = typer.Option(None, "--text", "-t", help="Inline architecture description."),
+    source: str | None = typer.Argument(None, help="Path to topology YAML/JSON, .tf file/dir, K8s YAML, or inline text."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
     fmt: InputFormat = typer.Option("auto", "--format", "-f", help="auto|topology|terraform|kubernetes|docker_compose|natural_language"),
     use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM for natural language parsing."),
     strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail instead of falling back to rule-based parser if LLM fails or is unconfigured."),
@@ -170,21 +170,21 @@ def cmd_parse(
 
 @app.command("predict")
 def cmd_predict(
-    source: Optional[str] = typer.Argument(None, help="Architecture file/dir path or inline text."),
-    text: Optional[str] = typer.Option(None, "--text", "-t", help="Inline architecture description."),
+    source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
     fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
     scale: ScalePreset = typer.Option(ScalePreset.SMALL, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
-    total_actors: Optional[int] = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
     multiplier: float = typer.Option(1.0, "--multiplier", "-m", help="Scale multiplier."),
     threat_ratio: float = typer.Option(0.05, "--threat-ratio", help="Fraction of threat/compromised actors (0.0-0.5)."),
     scenario: list[str] = typer.Option([], "--scenario", help="Specific MITRE attack scenario IDs (repeatable)."),
     custom_scenario: list[Path] = typer.Option([], "--custom-scenario", help="Path to custom YAML attack scenario DSL file (repeatable)."),
-    scenario_prompt: Optional[str] = typer.Option(None, "--scenario-prompt", help="Natural-language prompt to compile into a custom attack scenario DSL."),
+    scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt to compile into a custom attack scenario DSL."),
     override: list[str] = typer.Option([], "--override", help="Override category count, e.g. internal_employee=200."),
     use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM for natural language parsing."),
     strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail instead of falling back to rule-based parser if LLM fails or is unconfigured."),
     seed: int = typer.Option(42, "--seed", help="Random seed for reproducibility."),
-    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Write full PredictionResult JSON to file."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Write full PredictionResult JSON to file."),
 ) -> None:
     """Predict security actor cohorts and materialize mock user/endpoint/workload personas."""
     spec = _load_spec(source, text, fmt, use_llm=use_llm, allow_fallback=not strict_llm)
@@ -245,16 +245,16 @@ def cmd_predict(
 
 @app.command("generate")
 def cmd_generate(
-    source: Optional[str] = typer.Argument(None, help="Architecture file/dir path or inline text."),
-    text: Optional[str] = typer.Option(None, "--text", "-t", help="Inline architecture description."),
+    source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
     input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
     scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
-    total_actors: Optional[int] = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
     multiplier: float = typer.Option(1.0, "--multiplier", "-m", help="Scale multiplier."),
     threat_ratio: float = typer.Option(0.08, "--threat-ratio", help="Fraction of threat/compromised actors."),
     scenario: list[str] = typer.Option([], "--scenario", help="Specific MITRE attack scenario IDs."),
     custom_scenario: list[Path] = typer.Option([], "--custom-scenario", help="Path to custom YAML attack scenario DSL file (repeatable)."),
-    scenario_prompt: Optional[str] = typer.Option(None, "--scenario-prompt", help="Natural-language prompt to compile into a custom attack scenario DSL."),
+    scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt to compile into a custom attack scenario DSL."),
     override: list[str] = typer.Option([], "--override", help="Override category count, e.g. internal_employee=50."),
     duration: int = typer.Option(60, "--duration", "-d", help="Simulation time window in minutes."),
     events_per_actor: float = typer.Option(6.0, "--events-per-actor", help="Average baseline events per actor."),
@@ -369,11 +369,11 @@ def _build_sink(
     sink_kind: SinkKind,
     target: str,
     *,
-    export_fmt: Optional[ExportFormat],
+    export_fmt: ExportFormat | None,
     strip_labels: bool,
-    token: Optional[str],
-    username: Optional[str],
-    password: Optional[str],
+    token: str | None,
+    username: str | None,
+    password: str | None,
     index: str,
     verify_tls: bool,
 ) -> TelemetrySink:
@@ -384,8 +384,8 @@ def _build_sink(
                 f"Syslog sink only supports 'syslog' or 'cef' formats, got '{resolved_fmt}'."
             )
         host, port = _parse_host_port(target)
-        proto = "udp" if sink_kind == "syslog-udp" else "tcp"
-        line_fmt = "cef" if resolved_fmt == "cef" else "syslog"
+        proto: Literal["udp", "tcp"] = "udp" if sink_kind == "syslog-udp" else "tcp"
+        line_fmt: Literal["syslog", "cef"] = "cef" if resolved_fmt == "cef" else "syslog"
         return SyslogSink(host=host, port=port, protocol=proto, line_format=line_fmt, strip_labels=strip_labels)
     if sink_kind == "splunk-hec":
         hec_token = token or os.environ.get("SPLUNK_HEC_TOKEN") or ""
@@ -425,29 +425,29 @@ def _build_sink(
 
 @app.command("replay")
 def cmd_replay(
-    source: Optional[str] = typer.Argument(None, help="Architecture file/dir path or inline text."),
+    source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
     sink: SinkKind = typer.Option(..., "--sink", help="syslog-udp|syslog-tcp|splunk-hec|opensearch"),
     target: str = typer.Option(..., "--target", help="Destination host:port (syslog) or HTTP(S) URL (Splunk/OpenSearch)."),
-    text: Optional[str] = typer.Option(None, "--text", "-t", help="Inline architecture description."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
     input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
     scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
-    total_actors: Optional[int] = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
     threat_ratio: float = typer.Option(0.08, "--threat-ratio", help="Fraction of threat/compromised actors."),
     scenario: list[str] = typer.Option([], "--scenario", help="Specific MITRE attack scenario IDs."),
     custom_scenario: list[Path] = typer.Option([], "--custom-scenario", help="Path to custom YAML attack scenario DSL file."),
-    scenario_prompt: Optional[str] = typer.Option(None, "--scenario-prompt", help="Natural-language prompt for custom attack scenario."),
+    scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt for custom attack scenario."),
     duration: int = typer.Option(60, "--duration", "-d", help="Simulation window in minutes."),
     events_per_actor: float = typer.Option(4.0, "--events-per-actor", help="Average baseline events per actor."),
-    export_fmt: Optional[ExportFormat] = typer.Option(
+    export_fmt: ExportFormat | None = typer.Option(
         None,
         "--format",
         "-f",
         help="Event payload format (defaults to 'syslog' for syslog sinks, 'ocsf' for HTTP sinks).",
     ),
     strip_labels: bool = typer.Option(False, "--strip-labels", help="Omit ground-truth labels before sending to SIEM."),
-    token: Optional[str] = typer.Option(None, "--token", help="Splunk HEC token or OpenSearch API key."),
-    username: Optional[str] = typer.Option(None, "--username", help="OpenSearch Basic auth username."),
-    password: Optional[str] = typer.Option(None, "--password", help="OpenSearch Basic auth password."),
+    token: str | None = typer.Option(None, "--token", help="Splunk HEC token or OpenSearch API key."),
+    username: str | None = typer.Option(None, "--username", help="OpenSearch Basic auth username."),
+    password: str | None = typer.Option(None, "--password", help="OpenSearch Basic auth password."),
     index: str = typer.Option("archsim-telemetry", "--index", help="Target index name for Splunk/OpenSearch."),
     speed: float = typer.Option(0.0, "--speed", help="Replay speed multiplier (0=burst, 1.0=real-time, 10.0=10x)."),
     batch_size: int = typer.Option(100, "--batch-size", min=1, help="Batch size per sink transmission."),
@@ -570,22 +570,22 @@ def _load_alerts_file(path: Path) -> list[DetectionAlert]:
 
 @app.command("benchmark")
 def cmd_benchmark(
-    source: Optional[str] = typer.Argument(None, help="Architecture file/dir path or inline text."),
-    text: Optional[str] = typer.Option(None, "--text", "-t", help="Inline architecture description."),
-    events_file: Optional[Path] = typer.Option(None, "--events-file", help="Evaluate pre-generated SecurityEvent JSON/NDJSON file."),
+    source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
+    events_file: Path | None = typer.Option(None, "--events-file", help="Evaluate pre-generated SecurityEvent JSON/NDJSON file."),
     rules: list[Path] = typer.Option([], "--rules", help="Sigma YAML rule file or directory (repeatable)."),
-    alerts_file: Optional[Path] = typer.Option(None, "--alerts-file", help="External alerts JSON/NDJSON file."),
+    alerts_file: Path | None = typer.Option(None, "--alerts-file", help="External alerts JSON/NDJSON file."),
     input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
     scale: ScalePreset = typer.Option(ScalePreset.SMALL, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
-    total_actors: Optional[int] = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
     threat_ratio: float = typer.Option(0.1, "--threat-ratio", help="Fraction of threat/compromised actors."),
     scenario: list[str] = typer.Option([], "--scenario", help="Specific MITRE attack scenario IDs."),
     custom_scenario: list[Path] = typer.Option([], "--custom-scenario", help="Path to custom YAML attack scenario DSL file."),
-    scenario_prompt: Optional[str] = typer.Option(None, "--scenario-prompt", help="Natural-language prompt for custom scenario."),
+    scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt for custom scenario."),
     duration: int = typer.Option(60, "--duration", "-d", help="Simulation window in minutes."),
     events_per_actor: float = typer.Option(4.0, "--events-per-actor", help="Average baseline events per actor."),
     seed: int = typer.Option(42, "--seed", help="Random seed."),
-    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Optional path to write BenchmarkReport JSON."),
+    out: Path | None = typer.Option(None, "--out", "-o", help="Optional path to write BenchmarkReport JSON."),
     use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM."),
     strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail if LLM fails or is unconfigured."),
 ) -> None:
@@ -604,6 +604,7 @@ def cmd_benchmark(
         raise typer.Exit(code=1)
 
     try:
+        events_iter: Iterable[SecurityEvent]
         if events_file is not None:
             events_iter = _load_events_file(events_file)
         else:

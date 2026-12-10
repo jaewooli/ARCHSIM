@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from archsim.api.app import app
 from archsim.exporters import export_events
 from archsim.models import ActorCategory, AssetType, LogSourceType, ScaleConfig, ScalePreset
-from archsim.parsers import parse_architecture_path, parse_architecture_text
+from archsim.parsers import parse_architecture_path
 from archsim.predictor import predict_actors
 from archsim.simulator import simulate_telemetry
 
