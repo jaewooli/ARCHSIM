@@ -20,18 +20,18 @@
         </div>
         <div class="brand-meta">
           <div class="brand-title">ARCHSIM <span class="ver-pill">v1.0.0</span></div>
-          <div class="brand-sub">Telemetry &amp; Actor Ops</div>
+          <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
 
       <nav class="sidebar-nav" aria-label="Main navigation">
-        <div class="nav-group-label">OPERATIONS</div>
+        <div class="nav-group-label" data-i18n="nav.group.ops">OPERATIONS</div>
         <button class="nav-item active" data-view="dashboard" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/>
             <rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
           </svg>
-          <span>Dashboard</span>
+          <span data-i18n="nav.dashboard">Dashboard</span>
         </button>
 
         <button class="nav-item" data-view="graph" type="button">
@@ -39,7 +39,7 @@
             <circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
             <line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/>
           </svg>
-          <span>Asset Graph</span>
+          <span data-i18n="nav.graph">Asset Graph</span>
           <span id="nav-badge-assets" class="nav-badge">0</span>
         </button>
 
@@ -47,7 +47,7 @@
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/>
           </svg>
-          <span>Events &amp; Traffic</span>
+          <span data-i18n="nav.events">Events &amp; Traffic</span>
           <span id="nav-badge-events" class="nav-badge">0</span>
         </button>
 
@@ -56,7 +56,7 @@
             <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/>
             <line x1="9" y1="21" x2="9" y2="9"/><line x1="15" y1="21" x2="15" y2="9"/>
           </svg>
-          <span>MITRE Matrix</span>
+          <span data-i18n="nav.mitre">MITRE Matrix</span>
           <span id="nav-badge-mitre" class="nav-badge">0</span>
         </button>
 
@@ -65,21 +65,26 @@
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
             <polyline points="9 12 11 14 15 10"/>
           </svg>
-          <span>Sigma Benchmark</span>
+          <span data-i18n="nav.benchmark">Sigma Benchmark</span>
           <span id="nav-badge-bench" class="nav-badge">—</span>
         </button>
 
-        <div class="nav-group-label">WORKSPACE</div>
+        <div class="nav-group-label" data-i18n="nav.group.workspace">WORKSPACE</div>
         <button class="nav-item" data-view="scope" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="3"/>
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
           </svg>
-          <span>Topology &amp; Scope</span>
+          <span data-i18n="nav.scope">Topology &amp; Scope</span>
         </button>
       </nav>
 
       <div class="sidebar-footer">
+        <div class="lang-switch" role="group" aria-label="Language switcher">
+          <button type="button" class="lang-btn" data-lang="ko">한국어</button>
+          <button type="button" class="lang-btn" data-lang="en">EN</button>
+          <button type="button" class="lang-btn" data-lang="ja">日本語</button>
+        </div>
         <button id="btn-theme-toggle" class="btn-theme" type="button">
           <span class="theme-dot"></span>
           <span id="theme-label">Theme: Light</span>
@@ -101,16 +106,19 @@
           <span id="active-context-pill" class="context-pill mono">Initializing…</span>
         </div>
 
-        <button id="btn-cmd-palette" class="cmd-trigger" type="button" title="Open Quick Command Palette">
-          <span class="muted">Search views, assets, presets…</span>
+        <button id="btn-cmd-palette" class="cmd-trigger" type="button" data-i18n-title="cmd.trigger_title" title="Open Quick Command Palette">
+          <span class="muted" data-i18n="cmd.trigger">Search views, assets, presets…</span>
           <kbd>⌘K</kbd>
         </button>
 
         <div class="cmdbar-actions">
-          <button id="btn-predict" class="btn btn-secondary" type="button">Predict</button>
-          <button id="btn-simulate" class="btn btn-primary" type="button">Run Simulation</button>
-          <button id="btn-benchmark" class="btn btn-accent" type="button">Benchmark</button>
-          <button id="btn-download" class="btn btn-secondary" type="button">Export</button>
+          <button id="btn-predict" class="btn btn-secondary" type="button" data-i18n="action.predict">Predict</button>
+          <button id="btn-simulate" class="btn btn-primary" type="button">
+            <span id="btn-simulate-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
+            <span id="btn-simulate-label" data-i18n="action.simulate">Run Simulation</span>
+          </button>
+          <button id="btn-benchmark" class="btn btn-accent" type="button" data-i18n="action.benchmark">Benchmark</button>
+          <button id="btn-download" class="btn btn-secondary" type="button" data-i18n="action.export">Export</button>
         </div>
       </header>
 
@@ -119,32 +127,53 @@
         <button id="btn-dismiss-error" type="button" class="btn-icon" aria-label="Dismiss error">&times;</button>
       </div>
 
+      <!-- Live Simulation Pipeline HUD -->
+      <div id="sim-hud" class="sim-hud hidden" role="status" aria-live="polite">
+        <div class="sim-hud-top">
+          <div class="sim-hud-title-wrap">
+            <span class="sim-live-dot" aria-hidden="true"></span>
+            <strong id="sim-hud-phase" class="sim-hud-phase">Initializing simulation…</strong>
+          </div>
+          <span id="sim-hud-meta" class="sim-hud-meta mono">0%</span>
+        </div>
+        <div class="sim-hud-track">
+          <div id="sim-hud-bar" class="sim-hud-bar"></div>
+        </div>
+        <div id="sim-hud-steps" class="sim-hud-steps">
+          <span class="sim-step" data-sim-step="1" data-i18n="sim.step1">1. Parse Topology</span>
+          <span class="sim-step" data-sim-step="2" data-i18n="sim.step2">2. Predict Actors</span>
+          <span class="sim-step" data-sim-step="3" data-i18n="sim.step3">3. Execute Attack Chains</span>
+          <span class="sim-step" data-sim-step="4" data-i18n="sim.step4">4. Stream Telemetry</span>
+        </div>
+        <div id="sim-hud-ticker" class="sim-hud-ticker mono"></div>
+      </div>
+
       <main class="content-area">
         <!-- VIEW 1: Dashboard Overview -->
         <section id="view-dashboard" class="view-pane active">
           <section class="kpi-strip">
             <div class="kpi-card">
-              <span class="kpi-label">Predicted Actors</span>
+              <span class="kpi-label" data-i18n="kpi.actors">Predicted Actors</span>
               <strong id="kpi-actors" class="kpi-value">—</strong>
               <span id="kpi-actors-sub" class="kpi-sub">Threat: —</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Simulated Events</span>
+              <span class="kpi-label" data-i18n="kpi.events">Simulated Events</span>
               <strong id="kpi-events" class="kpi-value">—</strong>
               <span id="kpi-events-sub" class="kpi-sub">Malicious: — | Benign: —</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Asset Surface &amp; Sources</span>
+              <span class="kpi-label" data-i18n="kpi.sources">Asset Surface &amp; Sources</span>
               <strong id="kpi-sources" class="kpi-value">—</strong>
               <span id="kpi-sources-sub" class="kpi-sub">Components: — | Zones: —</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">MITRE ATT&amp;CK</span>
+              <span class="kpi-label" data-i18n="kpi.mitre">MITRE ATT&amp;CK</span>
               <strong id="kpi-mitre" class="kpi-value">—</strong>
               <span id="kpi-mitre-sub" class="kpi-sub">Observed in run</span>
             </div>
             <div class="kpi-card">
-              <span class="kpi-label">Sigma Efficacy</span>
+              <span class="kpi-label" data-i18n="kpi.sigma">Sigma Efficacy</span>
               <strong id="kpi-f1" class="kpi-value">—</strong>
               <span id="kpi-f1-sub" class="kpi-sub">Run Sigma Benchmark</span>
             </div>
@@ -152,7 +181,7 @@
 
           <section class="card">
             <div class="card-header">
-              <h2>Telemetry Severity Distribution</h2>
+              <h2 data-i18n="dash.severity">Telemetry Severity Distribution</h2>
               <span class="muted mono" id="severity-total-label">0 events</span>
             </div>
             <div id="severity-strip" class="severity-strip"></div>
@@ -161,8 +190,8 @@
           <div class="dashboard-split">
             <section class="card feed-card">
               <div class="card-header">
-                <h2>Live Telemetry &amp; Attack Feed</h2>
-                <button class="btn-link" id="btn-view-all-events" type="button">Inspect All &rarr;</button>
+                <h2 data-i18n="dash.feed">Live Telemetry &amp; Attack Feed</h2>
+                <button class="btn-link" id="btn-view-all-events" type="button" data-i18n="dash.inspect_all">Inspect All &rarr;</button>
               </div>
               <div id="activity-feed" class="activity-feed"></div>
             </section>
@@ -170,14 +199,14 @@
             <div class="dashboard-side-charts">
               <section class="card">
                 <div class="card-header">
-                  <h2>Actor Cohorts</h2>
+                  <h2 data-i18n="dash.cohorts">Actor Cohorts</h2>
                 </div>
                 <div id="actor-cohorts" class="bar-list"></div>
               </section>
 
               <section class="card">
                 <div class="card-header">
-                  <h2>Log Source Breakdown</h2>
+                  <h2 data-i18n="dash.logsources">Log Source Breakdown</h2>
                 </div>
                 <div id="logsource-bars" class="bar-list"></div>
               </section>
@@ -191,11 +220,12 @@
             <div class="card topology-card">
               <div class="card-header">
                 <div>
-                  <h2>Exploration &amp; Asset Topology Graph</h2>
+                  <h2 data-i18n="graph.title">Exploration &amp; Asset Topology Graph</h2>
                   <div id="zone-filter-pills" class="zone-pills"></div>
                 </div>
                 <div class="btn-group">
-                  <span class="topo-hint muted">Drag nodes · Drag canvas to pan · Scroll to zoom</span>
+                  <span class="topo-hint muted" data-i18n="graph.hint">Drag nodes · Drag canvas to pan · Scroll to zoom</span>
+                  <button id="btn-replay-flow" class="btn btn-mini btn-replay" type="button" data-i18n="graph.replay">&#9654; Replay Flow</button>
                   <span id="topo-zoom-label" class="zoom-label mono">100%</span>
                 </div>
               </div>
@@ -235,10 +265,10 @@
 
             <div class="card inspector-card">
               <div class="card-header">
-                <h2>Asset Inspector</h2>
+                <h2 data-i18n="graph.inspector">Asset Inspector</h2>
               </div>
               <div id="node-inspector" class="inspector-body">
-                <p class="muted">Click any node on the dot-grid canvas to inspect zone, IP, FQDN, exposure, log sources, and attack hits.</p>
+                <p class="muted" data-i18n="graph.inspector_empty">Click any node on the dot-grid canvas to inspect zone, IP, FQDN, exposure, log sources, and attack hits.</p>
               </div>
             </div>
           </div>
@@ -248,12 +278,12 @@
         <section id="view-events" class="view-pane">
           <div class="card">
             <div class="card-header">
-              <h2>Event Timeline (Benign vs Malicious)</h2>
+              <h2 data-i18n="events.timeline_title">Event Timeline (Benign vs Malicious)</h2>
               <div class="legend-inline">
-                <span class="legend-dot dot-benign"></span> Benign
-                <span class="legend-dot dot-stripped"></span> Stripped
-                <span class="legend-dot dot-malicious"></span> Malicious
-                <button id="btn-clear-bucket" class="btn-link hidden" type="button">Clear Time Bucket</button>
+                <span class="legend-dot dot-benign"></span> <span data-i18n="events.benign">Benign</span>
+                <span class="legend-dot dot-stripped"></span> <span data-i18n="events.stripped">Stripped</span>
+                <span class="legend-dot dot-malicious"></span> <span data-i18n="events.malicious">Malicious</span>
+                <button id="btn-clear-bucket" class="btn-link hidden" type="button" data-i18n="events.clear_bucket">Clear Time Bucket</button>
               </div>
             </div>
             <div class="timeline-stage">
@@ -264,22 +294,22 @@
           <div class="card">
             <div class="filter-bar">
               <select id="filter-nature" class="input input-sm" aria-label="Filter benign or malicious">
-                <option value="all">All Events</option>
-                <option value="malicious">Malicious Only</option>
-                <option value="benign">Benign Only</option>
+                <option value="all" data-i18n="events.filter_all">All Events</option>
+                <option value="malicious" data-i18n="events.filter_malicious">Malicious Only</option>
+                <option value="benign" data-i18n="events.filter_benign">Benign Only</option>
               </select>
               <select id="filter-source" class="input input-sm" aria-label="Filter by log source">
-                <option value="all">All Log Sources</option>
+                <option value="all" data-i18n="events.filter_all_sources">All Log Sources</option>
               </select>
               <select id="filter-severity" class="input input-sm" aria-label="Filter by severity">
-                <option value="all">All Severities</option>
-                <option value="critical">Critical</option>
-                <option value="high">High</option>
-                <option value="medium">Medium</option>
-                <option value="low">Low</option>
-                <option value="info">Info</option>
+                <option value="all" data-i18n="events.filter_all_sev">All Severities</option>
+                <option value="critical" data-i18n="sev.critical">Critical</option>
+                <option value="high" data-i18n="sev.high">High</option>
+                <option value="medium" data-i18n="sev.medium">Medium</option>
+                <option value="low" data-i18n="sev.low">Low</option>
+                <option value="info" data-i18n="sev.info">Info</option>
               </select>
-              <input id="filter-search" class="input input-sm flex-grow" type="search" placeholder="Filter by IP, actor, action, command line, MITRE…">
+              <input id="filter-search" class="input input-sm flex-grow" type="search" data-i18n-placeholder="events.search_ph" placeholder="Filter by IP, actor, action, command line, MITRE…">
               <span id="event-count-badge" class="badge mono">0 rows</span>
             </div>
             <div id="events-status-note" class="status-note hidden"></div>
@@ -289,13 +319,13 @@
                 <table class="data-table">
                   <thead>
                     <tr>
-                      <th>Time (UTC)</th>
-                      <th>Source</th>
-                      <th>Severity</th>
-                      <th>Actor</th>
-                      <th>Action</th>
-                      <th>Target</th>
-                      <th>GT</th>
+                      <th data-i18n="events.col_time">Time (UTC)</th>
+                      <th data-i18n="events.col_source">Source</th>
+                      <th data-i18n="events.col_severity">Severity</th>
+                      <th data-i18n="events.col_actor">Actor</th>
+                      <th data-i18n="events.col_action">Action</th>
+                      <th data-i18n="events.col_target">Target</th>
+                      <th data-i18n="events.col_gt">GT</th>
                     </tr>
                   </thead>
                   <tbody id="events-tbody"></tbody>
@@ -304,8 +334,8 @@
 
               <div class="event-detail-pane">
                 <div class="card-header">
-                  <h3>Event Record</h3>
-                  <button id="btn-copy-event" class="btn btn-mini" type="button">Copy</button>
+                  <h3 data-i18n="events.record_title">Event Record</h3>
+                  <button id="btn-copy-event" class="btn btn-mini" type="button" data-i18n="events.copy">Copy</button>
                 </div>
                 <pre id="event-detail-pre" class="code-pre">Select an event row to inspect the serialized payload.</pre>
               </div>
@@ -317,11 +347,11 @@
         <section id="view-mitre" class="view-pane">
           <div class="card">
             <div class="card-header">
-              <h2>MITRE ATT&amp;CK Tactic &amp; Technique Coverage</h2>
+              <h2 data-i18n="mitre.title">MITRE ATT&amp;CK Tactic &amp; Technique Coverage</h2>
               <div class="legend-inline">
-                <span class="heat-swatch heat-low"></span> 1–2 events
-                <span class="heat-swatch heat-med"></span> 3–6 events
-                <span class="heat-swatch heat-high"></span> 7+ events
+                <span class="heat-swatch heat-low"></span> <span data-i18n="mitre.low">1–2 events</span>
+                <span class="heat-swatch heat-med"></span> <span data-i18n="mitre.med">3–6 events</span>
+                <span class="heat-swatch heat-high"></span> <span data-i18n="mitre.high">7+ events</span>
               </div>
             </div>
             <div id="mitre-heatmap" class="mitre-grid"></div>
@@ -333,36 +363,36 @@
           <div id="benchmark-panel" class="benchmark-layout">
             <div class="card">
               <div class="card-header">
-                <h2>Sigma Detection Rules (YAML)</h2>
-                <button id="btn-run-bench-tab" class="btn btn-accent" type="button">Evaluate Rules</button>
+                <h2 data-i18n="bench.rules_title">Sigma Detection Rules (YAML)</h2>
+                <button id="btn-run-bench-tab" class="btn btn-accent" type="button" data-i18n="bench.evaluate">Evaluate Rules</button>
               </div>
               <textarea id="sigma-yaml-input" class="code-textarea" rows="19" spellcheck="false"></textarea>
             </div>
 
             <div class="benchmark-results">
               <div id="benchmark-kpis" class="bench-kpi-grid">
-                <div class="kpi-card"><span class="kpi-label">Precision</span><strong class="kpi-value" id="bm-precision">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label">Recall</span><strong class="kpi-value" id="bm-recall">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label">F1 Score</span><strong class="kpi-value" id="bm-f1">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label">MTTD</span><strong class="kpi-value" id="bm-mttd">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label">Campaigns</span><strong class="kpi-value" id="bm-campaigns">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label">Kill-Chain Cov</span><strong class="kpi-value" id="bm-kc">—</strong></div>
+                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.precision">Precision</span><strong class="kpi-value" id="bm-precision">—</strong></div>
+                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.recall">Recall</span><strong class="kpi-value" id="bm-recall">—</strong></div>
+                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.f1">F1 Score</span><strong class="kpi-value" id="bm-f1">—</strong></div>
+                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.mttd">MTTD</span><strong class="kpi-value" id="bm-mttd">—</strong></div>
+                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.campaigns">Campaigns</span><strong class="kpi-value" id="bm-campaigns">—</strong></div>
+                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.kc">Kill-Chain Cov</span><strong class="kpi-value" id="bm-kc">—</strong></div>
               </div>
 
               <div class="card">
                 <div class="card-header">
-                  <h3>Per-Rule Metrics</h3>
+                  <h3 data-i18n="bench.per_rule">Per-Rule Metrics</h3>
                 </div>
                 <div class="table-wrap compact-table">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th>Rule ID</th>
-                        <th>Level</th>
+                        <th data-i18n="bench.col_rule">Rule ID</th>
+                        <th data-i18n="bench.col_level">Level</th>
                         <th>TP</th>
                         <th>FP</th>
-                        <th>Precision</th>
-                        <th>Recall</th>
+                        <th data-i18n="bench.precision">Precision</th>
+                        <th data-i18n="bench.recall">Recall</th>
                         <th>F1</th>
                       </tr>
                     </thead>
@@ -373,17 +403,17 @@
 
               <div class="card">
                 <div class="card-header">
-                  <h3>Kill-Chain Campaigns</h3>
+                  <h3 data-i18n="bench.kc_campaigns">Kill-Chain Campaigns</h3>
                 </div>
                 <div class="table-wrap compact-table">
                   <table class="data-table">
                     <thead>
                       <tr>
-                        <th>Scenario</th>
-                        <th>Actor</th>
-                        <th>Steps</th>
+                        <th data-i18n="bench.col_scenario">Scenario</th>
+                        <th data-i18n="bench.col_actor">Actor</th>
+                        <th data-i18n="bench.col_steps">Steps</th>
                         <th>TTD (s)</th>
-                        <th>Status</th>
+                        <th data-i18n="bench.col_status">Status</th>
                       </tr>
                     </thead>
                     <tbody id="benchmark-campaigns-tbody"></tbody>
@@ -399,64 +429,64 @@
           <div class="scope-grid">
             <section class="card">
               <div class="card-header">
-                <h2>Target Architecture Specification</h2>
+                <h2 data-i18n="scope.arch_title">Target Architecture Specification</h2>
                 <select id="example-select" class="input input-sm" aria-label="Load example architecture"></select>
               </div>
-              <label class="field-label" for="input-format">Input Format</label>
+              <label class="field-label" for="input-format" data-i18n="scope.input_format">Input Format</label>
               <select id="input-format" class="input">
-                <option value="auto" selected>Auto-detect</option>
-                <option value="topology">Topology (YAML / JSON)</option>
-                <option value="terraform">Terraform HCL / Plan</option>
-                <option value="kubernetes">Kubernetes YAML</option>
-                <option value="docker_compose">Docker Compose</option>
-                <option value="natural_language">Natural Language (KR/EN)</option>
+                <option value="auto" selected data-i18n="fmt.auto">Auto-detect</option>
+                <option value="topology" data-i18n="fmt.topology">Topology (YAML / JSON)</option>
+                <option value="terraform" data-i18n="fmt.terraform">Terraform HCL / Plan</option>
+                <option value="kubernetes" data-i18n="fmt.kubernetes">Kubernetes YAML</option>
+                <option value="docker_compose" data-i18n="fmt.docker_compose">Docker Compose</option>
+                <option value="natural_language" data-i18n="fmt.natural_language">Natural Language (KR/EN)</option>
               </select>
 
-              <label class="field-label" for="arch-input">Topology / IaC / Prompt Editor</label>
-              <textarea id="arch-input" class="code-textarea" rows="18" spellcheck="false" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
+              <label class="field-label" for="arch-input" data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</label>
+              <textarea id="arch-input" class="code-textarea" rows="18" spellcheck="false" data-i18n-placeholder="scope.editor_ph" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
             </section>
 
             <div class="scope-right">
               <section class="card">
                 <div class="card-header">
-                  <h2>Scale &amp; Simulation Parameters</h2>
+                  <h2 data-i18n="scope.params_title">Scale &amp; Simulation Parameters</h2>
                 </div>
                 <div class="grid-2">
                   <div>
-                    <label class="field-label" for="scale-preset">Scale Preset</label>
+                    <label class="field-label" for="scale-preset" data-i18n="scope.scale_preset">Scale Preset</label>
                     <select id="scale-preset" class="input"></select>
                   </div>
                   <div>
-                    <label class="field-label" for="total-actors">Total Actors Override</label>
-                    <input id="total-actors" class="input" type="number" min="1" max="5000" placeholder="Auto (Preset)">
+                    <label class="field-label" for="total-actors" data-i18n="scope.total_actors">Total Actors Override</label>
+                    <input id="total-actors" class="input" type="number" min="1" max="5000" data-i18n-placeholder="scope.total_actors_ph" placeholder="Auto (Preset)">
                   </div>
                 </div>
 
                 <div class="range-row">
                   <label class="field-label" for="threat-ratio">
-                    Threat Actor Ratio <span id="threat-ratio-val" class="mono">15%</span>
+                    <span data-i18n="scope.threat_ratio">Threat Actor Ratio</span> <span id="threat-ratio-val" class="mono">15%</span>
                   </label>
                   <input id="threat-ratio" type="range" min="0" max="50" step="1" value="15">
                 </div>
 
                 <div class="grid-3">
                   <div>
-                    <label class="field-label" for="duration-min">Window (min)</label>
+                    <label class="field-label" for="duration-min" data-i18n="scope.window">Window (min)</label>
                     <input id="duration-min" class="input" type="number" min="1" max="10080" value="60">
                   </div>
                   <div>
-                    <label class="field-label" for="events-per-actor">Events / Actor</label>
+                    <label class="field-label" for="events-per-actor" data-i18n="scope.events_per_actor">Events / Actor</label>
                     <input id="events-per-actor" class="input" type="number" min="1" max="100" step="0.5" value="4">
                   </div>
                   <div>
-                    <label class="field-label" for="seed-input">Seed</label>
+                    <label class="field-label" for="seed-input" data-i18n="scope.seed">Seed</label>
                     <input id="seed-input" class="input" type="number" value="42">
                   </div>
                 </div>
 
                 <div class="grid-2">
                   <div>
-                    <label class="field-label" for="export-format">Export Format</label>
+                    <label class="field-label" for="export-format" data-i18n="scope.export_format">Export Format</label>
                     <select id="export-format" class="input">
                       <option value="json" selected>JSON (Canonical)</option>
                       <option value="ocsf">OCSF v1.1</option>
@@ -470,7 +500,7 @@
                     </select>
                   </div>
                   <div>
-                    <label class="field-label" for="max-events">UI Event Cap</label>
+                    <label class="field-label" for="max-events" data-i18n="scope.ui_cap">UI Event Cap</label>
                     <input id="max-events" class="input" type="number" min="50" max="5000" step="50" value="500">
                   </div>
                 </div>
@@ -478,21 +508,21 @@
                 <div class="toggle-row">
                   <label class="checkbox-label">
                     <input id="strip-labels" type="checkbox">
-                    <span>Strip Ground-Truth Labels</span>
+                    <span data-i18n="scope.strip_labels">Strip Ground-Truth Labels</span>
                   </label>
                   <label class="checkbox-label">
                     <input id="use-llm" type="checkbox">
-                    <span>Use LLM if Configured</span>
+                    <span data-i18n="scope.use_llm">Use LLM if Configured</span>
                   </label>
                 </div>
               </section>
 
               <section class="card">
                 <div class="card-header">
-                  <h2>MITRE ATT&amp;CK Scenario Matrix</h2>
-                  <button id="btn-clear-scenarios" class="btn-link" type="button">Auto Select</button>
+                  <h2 data-i18n="scope.scenario_title">MITRE ATT&amp;CK Scenario Matrix</h2>
+                  <button id="btn-clear-scenarios" class="btn-link" type="button" data-i18n="scope.auto_select">Auto Select</button>
                 </div>
-                <p class="hint">Leave all unselected for automatic topology-aware scenario assignment, or pin specific attack chains.</p>
+                <p class="hint" data-i18n="scope.scenario_hint">Leave all unselected for automatic topology-aware scenario assignment, or pin specific attack chains.</p>
                 <div id="scenario-chips" class="chip-grid"></div>
               </section>
             </div>
@@ -506,7 +536,7 @@
   <div id="cmd-palette-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
     <div class="cmd-modal">
       <div class="cmd-modal-head">
-        <input id="cmd-palette-input" class="cmd-modal-input" type="text" placeholder="Type a view, component ID, preset, or command…">
+        <input id="cmd-palette-input" class="cmd-modal-input" type="text" data-i18n-placeholder="cmd.modal_ph" placeholder="Type a view, component ID, preset, or command…">
         <kbd>ESC</kbd>
       </div>
       <div id="cmd-palette-list" class="cmd-modal-list"></div>

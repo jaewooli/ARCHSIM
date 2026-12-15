@@ -46,6 +46,510 @@
     scope: 'Workspace / <strong>Topology &amp; Scope</strong>',
   };
 
+  const I18N = {
+    en: {
+      'brand.sub': 'Telemetry & Actor Ops',
+      'nav.group.ops': 'OPERATIONS',
+      'nav.group.workspace': 'WORKSPACE',
+      'nav.dashboard': 'Dashboard',
+      'nav.graph': 'Asset Graph',
+      'nav.events': 'Events & Traffic',
+      'nav.mitre': 'MITRE Matrix',
+      'nav.benchmark': 'Sigma Benchmark',
+      'nav.scope': 'Topology & Scope',
+      'theme.light': 'Theme: Light',
+      'theme.dark': 'Theme: Dark',
+      'health.connecting': 'Connecting...',
+      'health.offline': 'API Offline',
+      'health.rule_mode': 'API v{ver} · Rule Mode',
+      'health.llm_mode': 'API v{ver} · {model}',
+      'cmd.trigger': 'Search views, assets, presets…',
+      'cmd.trigger_title': 'Open Quick Command Palette',
+      'cmd.modal_ph': 'Type a view, component ID, preset, or command…',
+      'cmd.no_matches': 'No matching commands or assets.',
+      'action.predict': 'Predict',
+      'action.simulate': 'Run Simulation',
+      'action.simulating': 'Simulating…',
+      'action.benchmark': 'Benchmark',
+      'action.export': 'Export',
+      'sim.step1': '1. Parse Topology',
+      'sim.step2': '2. Predict Actors',
+      'sim.step3': '3. Execute Attack Chains',
+      'sim.step4': '4. Stream Telemetry',
+      'sim.phase1': 'Parsing infrastructure topology & security boundaries…',
+      'sim.phase2': 'Predicting human, machine & threat actor cohorts…',
+      'sim.phase3': 'Executing MITRE ATT&CK kill-chains & streaming telemetry…',
+      'sim.phase4': 'Simulation complete — telemetry & topology updated',
+      'sim.ticker_init': 'Connecting to ArchSim deterministic simulation engine…',
+      'sim.ticker_parsed': 'Topology loaded: {comps} components across {zones} zones',
+      'sim.ticker_actors': 'Actors predicted: {actors} total ({threats} threat actors)',
+      'sim.ticker_done': 'Generated {events} events ({mal} malicious, {ben} benign) · {techs} MITRE techniques',
+      'kpi.actors': 'Predicted Actors',
+      'kpi.actors_sub': 'Threat: {threat} | Baseline: {base}',
+      'kpi.events': 'Simulated Events',
+      'kpi.events_sub': 'Malicious: {mal} | Benign: {ben}',
+      'kpi.sources': 'Asset Surface & Sources',
+      'kpi.sources_sub': 'Components: {comps} | Zones: {zones}',
+      'kpi.mitre': 'MITRE ATT&CK',
+      'kpi.mitre_observed': 'Observed in simulation',
+      'kpi.mitre_covered': 'Covered: {cov}/{tot}',
+      'kpi.sigma': 'Sigma Efficacy',
+      'kpi.sigma_sub': 'Run Sigma Benchmark',
+      'context.pill': '{name} · {scale} · {ratio}% Threat',
+      'dash.severity': 'Telemetry Severity Distribution',
+      'dash.total_events': '{n} total events',
+      'dash.severity_empty': 'Run a simulation to inspect telemetry severity distribution.',
+      'dash.feed': 'Live Telemetry & Attack Feed',
+      'dash.feed_empty': 'No telemetry events yet. Click Run Simulation to stream operations.',
+      'dash.inspect_all': 'Inspect All →',
+      'dash.cohorts': 'Actor Cohorts',
+      'dash.cohorts_empty': 'No actor cohort predictions yet.',
+      'dash.logsources': 'Log Source Breakdown',
+      'dash.logsources_empty': 'Run a simulation to inspect telemetry breakdown.',
+      'graph.title': 'Exploration & Asset Topology Graph',
+      'graph.hint': 'Drag nodes · Drag canvas to pan · Scroll to zoom',
+      'graph.replay': '▶ Replay Flow',
+      'graph.replaying': '● Playing…',
+      'graph.all_zones': 'All Zones',
+      'graph.lane.external': 'External / Outbound',
+      'graph.lane.dmz': 'DMZ / Boundary',
+      'graph.lane.internal_app': 'Internal · App & Ops',
+      'graph.lane.internal_data': 'Internal · Data & Control',
+      'graph.inspector': 'Asset Inspector',
+      'graph.inspector_empty': 'Click any node on the dot-grid canvas to inspect zone, IP, FQDN, exposure, log sources, and attack hits.',
+      'insp.comp_id': 'Component ID',
+      'insp.type': 'Asset Type',
+      'insp.zone': 'Network Zone',
+      'insp.ip': 'IP Address',
+      'insp.fqdn': 'FQDN',
+      'insp.vendor': 'Vendor',
+      'insp.exposure': 'Exposure',
+      'insp.public': 'Public (Internet)',
+      'insp.hits': 'Malicious Hits',
+      'insp.sources': 'Log Sources',
+      'insp.inbound': 'Inbound',
+      'insp.outbound': 'Outbound',
+      'insp.none': 'None',
+      'events.timeline_title': 'Event Timeline (Benign vs Malicious)',
+      'events.benign': 'Benign',
+      'events.stripped': 'Stripped',
+      'events.malicious': 'Malicious',
+      'events.clear_bucket': 'Clear Time Bucket',
+      'events.filter_all': 'All Events',
+      'events.filter_malicious': 'Malicious Only',
+      'events.filter_benign': 'Benign Only',
+      'events.filter_all_sources': 'All Log Sources',
+      'events.filter_all_sev': 'All Severities',
+      'sev.critical': 'Critical',
+      'sev.high': 'High',
+      'sev.medium': 'Medium',
+      'sev.low': 'Low',
+      'sev.info': 'Info',
+      'events.search_ph': 'Filter by IP, actor, action, command line, MITRE…',
+      'events.col_time': 'Time (UTC)',
+      'events.col_source': 'Source',
+      'events.col_severity': 'Severity',
+      'events.col_actor': 'Actor',
+      'events.col_action': 'Action',
+      'events.col_target': 'Target',
+      'events.col_gt': 'GT',
+      'events.record_title': 'Event Record',
+      'events.copy': 'Copy',
+      'events.copied': 'Copied',
+      'events.select_row': 'Select an event row to inspect the serialized payload.',
+      'events.no_match': 'No events match the active filters.',
+      'events.matching': '{n} matching',
+      'events.matching_top': '{n} matching (top 250)',
+      'events.capped': 'Preview capped at {shown} of {total} generated events (use Export for full output).',
+      'events.stripped_note': 'Ground-truth labels stripped (strip_labels=true); per-event badges show STRIPPED.',
+      'mitre.title': 'MITRE ATT&CK Tactic & Technique Coverage',
+      'mitre.low': '1–2 events',
+      'mitre.med': '3–6 events',
+      'mitre.high': '7+ events',
+      'mitre.empty': 'No MITRE ATT&CK techniques observed in current simulation.',
+      'bench.rules_title': 'Sigma Detection Rules (YAML)',
+      'bench.evaluate': 'Evaluate Rules',
+      'bench.precision': 'Precision',
+      'bench.recall': 'Recall',
+      'bench.f1': 'F1 Score',
+      'bench.mttd': 'MTTD',
+      'bench.campaigns': 'Campaigns',
+      'bench.kc': 'Kill-Chain Cov',
+      'bench.per_rule': 'Per-Rule Metrics',
+      'bench.col_rule': 'Rule ID',
+      'bench.col_level': 'Level',
+      'bench.kc_campaigns': 'Kill-Chain Campaigns',
+      'bench.col_scenario': 'Scenario',
+      'bench.col_actor': 'Actor',
+      'bench.col_steps': 'Steps',
+      'bench.col_status': 'Status',
+      'bench.no_rules': 'No rule metrics available.',
+      'bench.no_campaigns': 'No attack campaigns in simulated window.',
+      'scope.arch_title': 'Target Architecture Specification',
+      'scope.input_format': 'Input Format',
+      'fmt.auto': 'Auto-detect',
+      'fmt.topology': 'Topology (YAML / JSON)',
+      'fmt.terraform': 'Terraform HCL / Plan',
+      'fmt.kubernetes': 'Kubernetes YAML',
+      'fmt.docker_compose': 'Docker Compose',
+      'fmt.natural_language': 'Natural Language (KR/EN)',
+      'scope.editor_label': 'Topology / IaC / Prompt Editor',
+      'scope.editor_ph': 'Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…',
+      'scope.params_title': 'Scale & Simulation Parameters',
+      'scope.scale_preset': 'Scale Preset',
+      'scope.total_actors': 'Total Actors Override',
+      'scope.total_actors_ph': 'Auto (Preset)',
+      'scope.threat_ratio': 'Threat Actor Ratio',
+      'scope.window': 'Window (min)',
+      'scope.events_per_actor': 'Events / Actor',
+      'scope.seed': 'Seed',
+      'scope.export_format': 'Export Format',
+      'scope.ui_cap': 'UI Event Cap',
+      'scope.strip_labels': 'Strip Ground-Truth Labels',
+      'scope.use_llm': 'Use LLM if Configured',
+      'scope.scenario_title': 'MITRE ATT&CK Scenario Matrix',
+      'scope.auto_select': 'Auto Select',
+      'scope.scenario_hint': 'Leave all unselected for automatic topology-aware scenario assignment, or pin specific attack chains.',
+      'err.no_arch': 'Please provide an architecture specification or natural language prompt.',
+      'err.no_bench': 'Provide both architecture input and Sigma rules YAML to run benchmark.',
+      'err.no_export': 'Provide an architecture specification before exporting.',
+    },
+    ko: {
+      'brand.sub': '보안 텔레메트리 · 액터 운영',
+      'nav.group.ops': '운영 현황',
+      'nav.group.workspace': '워크스페이스',
+      'nav.dashboard': '대시보드',
+      'nav.graph': '자산 그래프',
+      'nav.events': '이벤트 · 트래픽',
+      'nav.mitre': 'MITRE 매트릭스',
+      'nav.benchmark': 'Sigma 벤치마크',
+      'nav.scope': '토폴로지 · 설정',
+      'theme.light': '테마: 라이트',
+      'theme.dark': '테마: 다크',
+      'health.connecting': '연결 중...',
+      'health.offline': 'API 오프라인',
+      'health.rule_mode': 'API v{ver} · 규칙 모드',
+      'health.llm_mode': 'API v{ver} · {model}',
+      'cmd.trigger': '뷰, 자산, 프리셋 검색…',
+      'cmd.trigger_title': '빠른 명령 팔레트 열기',
+      'cmd.modal_ph': '화면, 컴포넌트 ID, 프리셋 또는 명령을 입력하세요…',
+      'cmd.no_matches': '일치하는 명령이나 자산이 없습니다.',
+      'action.predict': '액터 예측',
+      'action.simulate': '시뮬레이션 실행',
+      'action.simulating': '시뮬레이션 중…',
+      'action.benchmark': '벤치마크',
+      'action.export': '내보내기',
+      'sim.step1': '1. 토폴로지 파싱',
+      'sim.step2': '2. 액터 예측',
+      'sim.step3': '3. 공격 체인 실행',
+      'sim.step4': '4. 텔레메트리 스트리밍',
+      'sim.phase1': '인프라 토폴로지 및 보안 경계 분석 중…',
+      'sim.phase2': '사용자 · 시스템 · 위협 액터 코호트 예측 중…',
+      'sim.phase3': 'MITRE ATT&CK 공격 체인 실행 및 로그 생성 중…',
+      'sim.phase4': '시뮬레이션 완료 — 텔레메트리와 그래프가 갱신되었습니다',
+      'sim.ticker_init': 'ArchSim 결정론적 시뮬레이션 엔진 초기화 중…',
+      'sim.ticker_parsed': '토폴로지 로드 완료: {zones}개 존 · {comps}개 컴포넌트',
+      'sim.ticker_actors': '액터 예측 완료: 총 {actors}명 (위협 액터 {threats}명)',
+      'sim.ticker_done': '총 {events}건 생성 (악성 {mal}건, 정상 {ben}건) · MITRE 기법 {techs}개',
+      'kpi.actors': '예측된 액터',
+      'kpi.actors_sub': '위협: {threat} | 정상: {base}',
+      'kpi.events': '시뮬레이션 이벤트',
+      'kpi.events_sub': '악성: {mal} | 정상: {ben}',
+      'kpi.sources': '자산 · 로그 소스',
+      'kpi.sources_sub': '컴포넌트: {comps} | 존: {zones}',
+      'kpi.mitre': 'MITRE ATT&CK',
+      'kpi.mitre_observed': '시뮬레이션에서 관측됨',
+      'kpi.mitre_covered': '탐지 커버리지: {cov}/{tot}',
+      'kpi.sigma': 'Sigma 탐지 성능',
+      'kpi.sigma_sub': 'Sigma 벤치마크 실행',
+      'context.pill': '{name} · {scale} · 위협 {ratio}%',
+      'dash.severity': '텔레메트리 심각도 분포',
+      'dash.total_events': '총 {n}건',
+      'dash.severity_empty': '시뮬레이션을 실행하면 심각도 분포가 표시됩니다.',
+      'dash.feed': '실시간 텔레메트리 · 공격 피드',
+      'dash.feed_empty': '아직 생성된 이벤트가 없습니다. 시뮬레이션 실행을 눌러주세요.',
+      'dash.inspect_all': '전체 보기 →',
+      'dash.cohorts': '액터 코호트 분포',
+      'dash.cohorts_empty': '예측된 액터 코호트가 없습니다.',
+      'dash.logsources': '로그 소스별 분포',
+      'dash.logsources_empty': '시뮬레이션을 실행하면 로그 소스별 분포가 표시됩니다.',
+      'graph.title': '인프라 자산 토폴로지 그래프',
+      'graph.hint': '노드 드래그 이동 · 배경 드래그 패닝 · 휠 확대/축소',
+      'graph.replay': '▶ 트래픽 재생',
+      'graph.replaying': '● 재생 중…',
+      'graph.all_zones': '전체 존',
+      'graph.lane.external': '외부 공개 · Outbound',
+      'graph.lane.dmz': 'DMZ · 경계 계층',
+      'graph.lane.internal_app': '내부 자산 · 앱/운영',
+      'graph.lane.internal_data': '내부 자산 · 데이터/제어',
+      'graph.inspector': '자산 상세 정보',
+      'graph.inspector_empty': '그래프의 노드를 클릭하면 존, IP, FQDN, 노출 여부, 로그 소스 및 공격 탐지 횟수를 볼 수 있습니다.',
+      'insp.comp_id': '컴포넌트 ID',
+      'insp.type': '자산 유형',
+      'insp.zone': '네트워크 존',
+      'insp.ip': 'IP 주소',
+      'insp.fqdn': 'FQDN',
+      'insp.vendor': '벤더',
+      'insp.exposure': '노출 범위',
+      'insp.public': '외부 공개 (인터넷)',
+      'insp.hits': '악성 이벤트 수',
+      'insp.sources': '로그 소스',
+      'insp.inbound': '인바운드 연결',
+      'insp.outbound': '아웃바운드 연결',
+      'insp.none': '없음',
+      'events.timeline_title': '이벤트 타임라인 (정상 vs 악성)',
+      'events.benign': '정상',
+      'events.stripped': '라벨 제거됨',
+      'events.malicious': '악성',
+      'events.clear_bucket': '시간 구간 해제',
+      'events.filter_all': '전체 이벤트',
+      'events.filter_malicious': '악성만 보기',
+      'events.filter_benign': '정상만 보기',
+      'events.filter_all_sources': '전체 로그 소스',
+      'events.filter_all_sev': '전체 심각도',
+      'sev.critical': '치명적 (Critical)',
+      'sev.high': '높음 (High)',
+      'sev.medium': '중간 (Medium)',
+      'sev.low': '낮음 (Low)',
+      'sev.info': '정보 (Info)',
+      'events.search_ph': 'IP, 액터, 액션, 명령어, MITRE 기법 검색…',
+      'events.col_time': '시간 (UTC)',
+      'events.col_source': '소스',
+      'events.col_severity': '심각도',
+      'events.col_actor': '액터',
+      'events.col_action': '액션',
+      'events.col_target': '대상',
+      'events.col_gt': '라벨',
+      'events.record_title': '이벤트 원본 페이로드',
+      'events.copy': '복사',
+      'events.copied': '복사됨',
+      'events.select_row': '이벤트 행을 선택하면 직렬화된 원본 로그가 표시됩니다.',
+      'events.no_match': '필터 조건에 일치하는 이벤트가 없습니다.',
+      'events.matching': '{n}건 일치',
+      'events.matching_top': '{n}건 일치 (상위 250건 표시)',
+      'events.capped': '생성된 {total}건 중 미리보기 {shown}건만 표시됩니다 (전체 로그는 내보내기 사용).',
+      'events.stripped_note': '정답 라벨이 제거되었습니다(strip_labels=true). 이벤트 배지가 STRIPPED로 표시됩니다.',
+      'mitre.title': 'MITRE ATT&CK 전술 · 기법 커버리지',
+      'mitre.low': '1–2건',
+      'mitre.med': '3–6건',
+      'mitre.high': '7건 이상',
+      'mitre.empty': '현재 시뮬레이션에서 관측된 MITRE ATT&CK 기법이 없습니다.',
+      'bench.rules_title': 'Sigma 탐지 규칙 (YAML)',
+      'bench.evaluate': '규칙 평가 실행',
+      'bench.precision': '정밀도 (Precision)',
+      'bench.recall': '재현율 (Recall)',
+      'bench.f1': 'F1 점수',
+      'bench.mttd': '평균 탐지시간',
+      'bench.campaigns': '탐지 캠페인',
+      'bench.kc': '킬체인 커버리지',
+      'bench.per_rule': '규칙별 성능 지표',
+      'bench.col_rule': '규칙 ID',
+      'bench.col_level': '등급',
+      'bench.kc_campaigns': '킬체인 공격 캠페인',
+      'bench.col_scenario': '시나리오',
+      'bench.col_actor': '공격자',
+      'bench.col_steps': '단계',
+      'bench.col_status': '상태',
+      'bench.no_rules': '평가된 규칙 지표가 없습니다.',
+      'bench.no_campaigns': '시뮬레이션 구간 내 공격 캠페인이 없습니다.',
+      'scope.arch_title': '대상 아키텍처 명세',
+      'scope.input_format': '입력 형식',
+      'fmt.auto': '자동 감지',
+      'fmt.topology': '토폴로지 (YAML / JSON)',
+      'fmt.terraform': 'Terraform HCL / Plan',
+      'fmt.kubernetes': 'Kubernetes YAML',
+      'fmt.docker_compose': 'Docker Compose',
+      'fmt.natural_language': '자연어 설명 (한국어/영어)',
+      'scope.editor_label': '토폴로지 / IaC / 자연어 편집기',
+      'scope.editor_ph': 'YAML, Terraform HCL, Kubernetes 매니페스트, Docker Compose 또는 한국어 인프라 설명을 입력하세요…',
+      'scope.params_title': '규모 · 시뮬레이션 파라미터',
+      'scope.scale_preset': '규모 프리셋',
+      'scope.total_actors': '총 액터 수 직접 지정',
+      'scope.total_actors_ph': '자동 (프리셋)',
+      'scope.threat_ratio': '위협 액터 비율',
+      'scope.window': '시뮬레이션 시간 (분)',
+      'scope.events_per_actor': '액터당 이벤트 수',
+      'scope.seed': '난수 시드',
+      'scope.export_format': '로그 출력 포맷',
+      'scope.ui_cap': '화면 표시 최대 건수',
+      'scope.strip_labels': '정답(Ground-Truth) 라벨 제거',
+      'scope.use_llm': 'LLM 설정 시 사용',
+      'scope.scenario_title': 'MITRE ATT&CK 시나리오 매트릭스',
+      'scope.auto_select': '자동 선택',
+      'scope.scenario_hint': '선택하지 않으면 토폴로지에 맞는 공격 시나리오가 자동 배정되며, 특정 공격 체인을 고정할 수도 있습니다.',
+      'err.no_arch': '아키텍처 명세 또는 자연어 설명을 먼저 입력해 주세요.',
+      'err.no_bench': '벤치마크를 실행하려면 아키텍처 입력과 Sigma 규칙 YAML이 모두 필요합니다.',
+      'err.no_export': '내보내기 전에 아키텍처 명세를 입력해 주세요.',
+    },
+    ja: {
+      'brand.sub': 'テレメトリ・アクター運用',
+      'nav.group.ops': 'オペレーション',
+      'nav.group.workspace': 'ワークスペース',
+      'nav.dashboard': 'ダッシュボード',
+      'nav.graph': '資産グラフ',
+      'nav.events': 'イベント・通信',
+      'nav.mitre': 'MITRE マトリクス',
+      'nav.benchmark': 'Sigma ベンチマーク',
+      'nav.scope': 'トポロジ・設定',
+      'theme.light': 'テーマ: ライト',
+      'theme.dark': 'テーマ: ダーク',
+      'health.connecting': '接続中...',
+      'health.offline': 'API オフライン',
+      'health.rule_mode': 'API v{ver} · ルールモード',
+      'health.llm_mode': 'API v{ver} · {model}',
+      'cmd.trigger': 'ビュー・資産・プリセットを検索…',
+      'cmd.trigger_title': 'コマンドパレットを開く',
+      'cmd.modal_ph': 'ビュー、コンポーネントID、プリセット、コマンドを入力…',
+      'cmd.no_matches': '一致するコマンドまたは資産がありません。',
+      'action.predict': 'アクター予測',
+      'action.simulate': 'シミュレーション実行',
+      'action.simulating': '実行中…',
+      'action.benchmark': 'ベンチマーク',
+      'action.export': 'エクスポート',
+      'sim.step1': '1. トポロジ解析',
+      'sim.step2': '2. アクター予測',
+      'sim.step3': '3. 攻撃チェーン実行',
+      'sim.step4': '4. テレメトリ生成',
+      'sim.phase1': 'インフラ構成とセキュリティ境界を解析中…',
+      'sim.phase2': 'ユーザー・システム・脅威アクターを予測中…',
+      'sim.phase3': 'MITRE ATT&CK 攻撃チェーン実行とログ生成中…',
+      'sim.phase4': 'シミュレーション完了 — テレメトリを更新しました',
+      'sim.ticker_init': 'ArchSim シミュレーションエンジンを初期化中…',
+      'sim.ticker_parsed': 'トポロジ読込完了: {zones} ゾーン · {comps} コンポーネント',
+      'sim.ticker_actors': 'アクター予測完了: 合計 {actors} ({threats} 脅威アクター)',
+      'sim.ticker_done': '{events} 件生成 (悪性 {mal} 件, 正常 {ben} 件) · MITRE {techs} 手法',
+      'kpi.actors': '予測アクター数',
+      'kpi.actors_sub': '脅威: {threat} | 正常: {base}',
+      'kpi.events': '生成イベント数',
+      'kpi.events_sub': '悪性: {mal} | 正常: {ben}',
+      'kpi.sources': '資産・ログソース',
+      'kpi.sources_sub': 'コンポーネント: {comps} | ゾーン: {zones}',
+      'kpi.mitre': 'MITRE ATT&CK',
+      'kpi.mitre_observed': 'シミュレーションで観測',
+      'kpi.mitre_covered': '検知カバー: {cov}/{tot}',
+      'kpi.sigma': 'Sigma 検知性能',
+      'kpi.sigma_sub': 'Sigma ベンチマークを実行',
+      'context.pill': '{name} · {scale} · 脅威 {ratio}%',
+      'dash.severity': 'テレメトリ深刻度分布',
+      'dash.total_events': '合計 {n} 件',
+      'dash.severity_empty': 'シミュレーションを実行すると深刻度分布が表示されます。',
+      'dash.feed': 'ライブテレメトリ・攻撃フィード',
+      'dash.feed_empty': 'イベントがありません。シミュレーション実行をクリックしてください。',
+      'dash.inspect_all': 'すべて表示 →',
+      'dash.cohorts': 'アクター構成',
+      'dash.cohorts_empty': '予測されたアクターがありません。',
+      'dash.logsources': 'ログソース別内訳',
+      'dash.logsources_empty': 'シミュレーションを実行するとログソース別内訳が表示されます。',
+      'graph.title': 'インフラ資産トポロジグラフ',
+      'graph.hint': 'ノードをドラッグ · 背景ドラッグで移動 · スクロールで拡大縮小',
+      'graph.replay': '▶ フロー再生',
+      'graph.replaying': '● 再生中…',
+      'graph.all_zones': '全ゾーン',
+      'graph.lane.external': '外部公開 · Outbound',
+      'graph.lane.dmz': 'DMZ · 境界層',
+      'graph.lane.internal_app': '内部資産 · アプリ/運用',
+      'graph.lane.internal_data': '内部資産 · データ/制御',
+      'graph.inspector': '資産インスペクタ',
+      'graph.inspector_empty': 'ノードをクリックするとゾーン、IP、FQDN、公開状態、ログソース、攻撃ヒット数を確認できます。',
+      'insp.comp_id': 'コンポーネントID',
+      'insp.type': '資産タイプ',
+      'insp.zone': 'ネットワークゾーン',
+      'insp.ip': 'IPアドレス',
+      'insp.fqdn': 'FQDN',
+      'insp.vendor': 'ベンダー',
+      'insp.exposure': '公開範囲',
+      'insp.public': 'パブリック (インターネット)',
+      'insp.hits': '悪性ヒット数',
+      'insp.sources': 'ログソース',
+      'insp.inbound': 'インバウンド',
+      'insp.outbound': 'アウトバウンド',
+      'insp.none': 'なし',
+      'events.timeline_title': 'イベントタイムライン (正常 vs 悪性)',
+      'events.benign': '正常',
+      'events.stripped': 'ラベル除去',
+      'events.malicious': '悪性',
+      'events.clear_bucket': '時間帯フィルタ解除',
+      'events.filter_all': 'すべてのイベント',
+      'events.filter_malicious': '悪性のみ',
+      'events.filter_benign': '正常のみ',
+      'events.filter_all_sources': '全ログソース',
+      'events.filter_all_sev': '全深刻度',
+      'sev.critical': '緊急 (Critical)',
+      'sev.high': '高 (High)',
+      'sev.medium': '中 (Medium)',
+      'sev.low': '低 (Low)',
+      'sev.info': '情報 (Info)',
+      'events.search_ph': 'IP、アクター、アクション、コマンド、MITRE で検索…',
+      'events.col_time': '時刻 (UTC)',
+      'events.col_source': 'ソース',
+      'events.col_severity': '深刻度',
+      'events.col_actor': 'アクター',
+      'events.col_action': 'アクション',
+      'events.col_target': '対象',
+      'events.col_gt': 'ラベル',
+      'events.record_title': 'イベント詳細',
+      'events.copy': 'コピー',
+      'events.copied': 'コピー済',
+      'events.select_row': '行を選択するとシリアライズされたペイロードが表示されます。',
+      'events.no_match': '条件に一致するイベントがありません。',
+      'events.matching': '{n} 件一致',
+      'events.matching_top': '{n} 件一致 (上位250件)',
+      'events.capped': '生成された {total} 件中 {shown} 件をプレビュー表示中（全件はエクスポートを使用）。',
+      'events.stripped_note': '正解ラベルが除去されています (strip_labels=true)。',
+      'mitre.title': 'MITRE ATT&CK 戦術・手法カバレッジ',
+      'mitre.low': '1–2 件',
+      'mitre.med': '3–6 件',
+      'mitre.high': '7 件以上',
+      'mitre.empty': '現在のシミュレーションで観測された MITRE ATT&CK 手法はありません。',
+      'bench.rules_title': 'Sigma 検知ルール (YAML)',
+      'bench.evaluate': 'ルール評価',
+      'bench.precision': '適合率',
+      'bench.recall': '再現率',
+      'bench.f1': 'F1 スコア',
+      'bench.mttd': '平均検知時間',
+      'bench.campaigns': '検知キャンペーン',
+      'bench.kc': 'キルチェーン率',
+      'bench.per_rule': 'ルール別メトリクス',
+      'bench.col_rule': 'ルールID',
+      'bench.col_level': 'レベル',
+      'bench.kc_campaigns': 'キルチェーン・キャンペーン',
+      'bench.col_scenario': 'シナリオ',
+      'bench.col_actor': '攻撃者',
+      'bench.col_steps': 'ステップ',
+      'bench.col_status': '状態',
+      'bench.no_rules': '評価済みルールがありません。',
+      'bench.no_campaigns': 'シミュレーション範囲内に攻撃キャンペーンがありません。',
+      'scope.arch_title': '対象アーキテクチャ仕様',
+      'scope.input_format': '入力形式',
+      'fmt.auto': '自動判定',
+      'fmt.topology': 'トポロジ (YAML / JSON)',
+      'fmt.terraform': 'Terraform HCL / Plan',
+      'fmt.kubernetes': 'Kubernetes YAML',
+      'fmt.docker_compose': 'Docker Compose',
+      'fmt.natural_language': '自然言語 (KR/EN)',
+      'scope.editor_label': 'トポロジ / IaC / プロンプト編集',
+      'scope.editor_ph': 'YAML、Terraform HCL、Kubernetes マニフェスト、Docker Compose、または自然言語を入力…',
+      'scope.params_title': '規模・シミュレーション設定',
+      'scope.scale_preset': '規模プリセット',
+      'scope.total_actors': '総アクター数指定',
+      'scope.total_actors_ph': '自動 (プリセット)',
+      'scope.threat_ratio': '脅威アクター比率',
+      'scope.window': '期間 (分)',
+      'scope.events_per_actor': 'イベント数 / アクター',
+      'scope.seed': 'シード値',
+      'scope.export_format': '出力フォーマット',
+      'scope.ui_cap': 'UI表示上限',
+      'scope.strip_labels': '正解ラベルを除去',
+      'scope.use_llm': '設定済みの場合はLLMを使用',
+      'scope.scenario_title': 'MITRE ATT&CK シナリオ一覧',
+      'scope.auto_select': '自動選択',
+      'scope.scenario_hint': '未選択時はトポロジに応じて自動割当されます。特定の攻撃チェーンを固定することも可能です。',
+      'err.no_arch': 'アーキテクチャ仕様または自然言語を入力してください。',
+      'err.no_bench': 'ベンチマークにはアーキテクチャ入力と Sigma ルール YAML の両方が必要です。',
+      'err.no_export': 'エクスポート前にアーキテクチャ仕様を入力してください。',
+    },
+  };
+
   const EXT_BY_FORMAT = {
     json: '.json',
     ndjson: '.ndjson',
@@ -91,9 +595,84 @@
     filteredIndices: [],
     activeView: 'dashboard',
     theme: 'light',
+    lang: 'en',
+    health: null,
+    simHudTimer: null,
+    topoFlowAnimId: null,
+    topoFlowPending: false,
   };
 
   const $ = (id) => document.getElementById(id);
+
+  function t(key, vars = null) {
+    const dict = I18N[state.lang] || I18N.en;
+    let str = dict[key] !== undefined ? dict[key] : (I18N.en[key] !== undefined ? I18N.en[key] : key);
+    if (vars) {
+      for (const [k, v] of Object.entries(vars)) {
+        str = str.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+      }
+    }
+    return str;
+  }
+
+  function renderBreadcrumb(viewName) {
+    const isWorkspace = viewName === 'scope';
+    const group = isWorkspace ? t('nav.group.workspace') : t('nav.group.ops');
+    const title = t(`nav.${viewName}`);
+    $('view-breadcrumb').innerHTML = `${escapeHtml(group)} / <strong>${escapeHtml(title)}</strong>`;
+  }
+
+  function renderHealthPill() {
+    if (!state.health) return;
+    $('health-text').textContent = state.health.llm_enabled
+      ? t('health.llm_mode', { ver: state.health.version, model: state.health.llm_model })
+      : t('health.rule_mode', { ver: state.health.version });
+  }
+
+  function applyLanguage(lang, persist = false) {
+    state.lang = I18N[lang] ? lang : 'en';
+    document.documentElement.lang = state.lang;
+    document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
+      btn.classList.toggle('active', btn.getAttribute('data-lang') === state.lang);
+    });
+    document.querySelectorAll('[data-i18n]').forEach((el) => {
+      const key = el.getAttribute('data-i18n');
+      if (key) el.textContent = t(key);
+    });
+    document.querySelectorAll('[data-i18n-placeholder]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-placeholder');
+      if (key) el.setAttribute('placeholder', t(key));
+    });
+    document.querySelectorAll('[data-i18n-title]').forEach((el) => {
+      const key = el.getAttribute('data-i18n-title');
+      if (key) el.setAttribute('title', t(key));
+    });
+    $('theme-label').textContent = state.theme === 'dark' ? t('theme.dark') : t('theme.light');
+    renderBreadcrumb(state.activeView);
+    renderHealthPill();
+    updateKPIs();
+    updateEventsStatusNote();
+    renderSeverityStrip();
+    renderActivityFeed();
+    renderCohortAndSourceBars();
+    renderZoneFilters();
+    renderTopology({ resetLayout: false, fit: false });
+    renderNodeInspector();
+    populateSourceFilter();
+    renderEventTable();
+    renderMitreHeatmap();
+    if (state.benchmark) renderBenchmarkReport();
+    if (state.selectedEventIdx === null) {
+      $('event-detail-pre').textContent = t('events.select_row');
+    }
+    if (persist) {
+      try {
+        localStorage.setItem('archsim.lang', state.lang);
+      } catch (_) {
+        // ignore storage errors
+      }
+    }
+  }
 
   function escapeHtml(value) {
     return String(value ?? '')
@@ -134,17 +713,21 @@
     return res.json();
   }
 
-  function setBusy(busy) {
+  function setBusy(busy, isSimulating = false) {
     ['btn-predict', 'btn-simulate', 'btn-benchmark', 'btn-download', 'btn-run-bench-tab'].forEach((id) => {
       const btn = $(id);
       if (btn) btn.disabled = busy;
     });
+    const spinner = $('btn-simulate-spinner');
+    const simLabel = $('btn-simulate-label');
+    if (spinner) spinner.classList.toggle('hidden', !(busy && isSimulating));
+    if (simLabel) simLabel.textContent = busy && isSimulating ? t('action.simulating') : t('action.simulate');
   }
 
   function switchView(viewName) {
     if (!VIEW_BREADCRUMBS[viewName]) return;
     state.activeView = viewName;
-    $('view-breadcrumb').innerHTML = VIEW_BREADCRUMBS[viewName];
+    renderBreadcrumb(viewName);
 
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
@@ -159,6 +742,10 @@
           fitTopologyView();
         } else {
           applyTopologyTransform();
+        }
+        if (state.topoFlowPending) {
+          state.topoFlowPending = false;
+          playTopologyFlowAnimation();
         }
       });
     }
@@ -512,10 +1099,10 @@
     if (!note) return;
     const msgs = [];
     if (state.eventsTruncated && state.summary) {
-      msgs.push(`Preview capped at ${state.events.length} of ${state.summary.total_events} generated events (use Download Stream for full output).`);
+      msgs.push(t('events.capped', { shown: state.events.length, total: state.summary.total_events }));
     }
     if (state.labelsStripped) {
-      msgs.push('Ground-truth labels stripped (strip_labels=true); per-event badges show STRIPPED.');
+      msgs.push(t('events.stripped_note'));
     }
     if (msgs.length > 0) {
       note.textContent = msgs.join(' ');
@@ -552,7 +1139,28 @@
     return [];
   }
 
-  function updateKPIs() {
+  function animateCountUp(el, targetVal, durationMs = 620) {
+    if (!el) return;
+    const target = Number(targetVal);
+    if (!Number.isFinite(target) || target <= 0) {
+      el.textContent = String(targetVal);
+      return;
+    }
+    const start = performance.now();
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / durationMs);
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.textContent = String(Math.round(target * eased));
+      if (p < 1) {
+        requestAnimationFrame(step);
+      } else {
+        el.textContent = String(target);
+      }
+    };
+    requestAnimationFrame(step);
+  }
+
+  function updateKPIs(animate = false) {
     const sum = state.summary;
     const arch = state.architecture;
     const scaleLabel = $('total-actors').value.trim()
@@ -560,28 +1168,59 @@
       : $('scale-preset').value || 'tiny';
 
     if (sum) {
-      $('kpi-actors').textContent = String(sum.total_actors);
-      $('kpi-actors-sub').textContent = `Threat: ${sum.threat_actors} | Baseline: ${sum.total_actors - sum.threat_actors}`;
-      $('kpi-events').textContent = String(sum.total_events);
-      $('kpi-events-sub').textContent = `Malicious: ${sum.malicious_events} | Benign: ${sum.benign_events}`;
+      if (animate) {
+        animateCountUp($('kpi-actors'), sum.total_actors, 520);
+        animateCountUp($('kpi-events'), sum.total_events, 680);
+      } else {
+        $('kpi-actors').textContent = String(sum.total_actors);
+        $('kpi-events').textContent = String(sum.total_events);
+      }
+      $('kpi-actors-sub').textContent = t('kpi.actors_sub', {
+        threat: sum.threat_actors,
+        base: sum.total_actors - sum.threat_actors,
+      });
+      $('kpi-events-sub').textContent = t('kpi.events_sub', {
+        mal: sum.malicious_events,
+        ben: sum.benign_events,
+      });
       const srcCount = Object.keys(sum.events_by_log_source || {}).length;
       const techCount = Object.keys(sum.mitre_technique_counts || {}).length;
-      $('kpi-sources').textContent = String(srcCount);
-      $('kpi-mitre').textContent = String(techCount);
+      if (animate) {
+        animateCountUp($('kpi-sources'), srcCount, 460);
+        animateCountUp($('kpi-mitre'), techCount, 540);
+      } else {
+        $('kpi-sources').textContent = String(srcCount);
+        $('kpi-mitre').textContent = String(techCount);
+      }
       $('kpi-mitre-sub').textContent = state.benchmark
-        ? `Covered: ${state.benchmark.mitre_techniques_covered}/${state.benchmark.mitre_techniques_total}`
-        : 'Observed in simulation';
+        ? t('kpi.mitre_covered', {
+            cov: state.benchmark.mitre_techniques_covered,
+            tot: state.benchmark.mitre_techniques_total,
+          })
+        : t('kpi.mitre_observed');
 
       $('nav-badge-events').textContent = String(sum.total_events);
       $('nav-badge-mitre').textContent = String(techCount);
+
+      if (animate) {
+        document.querySelectorAll('#view-dashboard .kpi-card').forEach((card, i) => {
+          card.classList.remove('sim-flash');
+          void card.offsetWidth;
+          setTimeout(() => card.classList.add('sim-flash'), i * 65);
+        });
+      }
     }
 
     if (arch) {
       const comps = arch.components || [];
       const zones = new Set(comps.map((c) => c.zone));
-      $('kpi-sources-sub').textContent = `Components: ${comps.length} | Zones: ${zones.size}`;
+      $('kpi-sources-sub').textContent = t('kpi.sources_sub', { comps: comps.length, zones: zones.size });
       $('nav-badge-assets').textContent = String(comps.length);
-      $('active-context-pill').textContent = `${arch.name || 'Target'} · ${scaleLabel} · ${$('threat-ratio').value}% Threat`;
+      $('active-context-pill').textContent = t('context.pill', {
+        name: arch.name || 'Target',
+        scale: scaleLabel,
+        ratio: $('threat-ratio').value,
+      });
     }
 
     if (state.benchmark) {
@@ -590,7 +1229,7 @@
       $('nav-badge-bench').textContent = state.benchmark.f1_score.toFixed(2);
     } else {
       $('kpi-f1').textContent = '—';
-      $('kpi-f1-sub').textContent = 'Run Sigma Benchmark';
+      $('kpi-f1-sub').textContent = t('kpi.sigma_sub');
       $('nav-badge-bench').textContent = '—';
     }
   }
@@ -609,10 +1248,10 @@
     const bySev = (state.summary && state.summary.events_by_severity) || {};
     const order = ['critical', 'high', 'medium', 'low', 'info'];
     const total = order.reduce((acc, s) => acc + (bySev[s] || 0), 0);
-    $('severity-total-label').textContent = `${total} total events`;
+    $('severity-total-label').textContent = t('dash.total_events', { n: total });
 
     if (total === 0) {
-      strip.innerHTML = '<p class="muted">Run a simulation to inspect telemetry severity distribution.</p>';
+      strip.innerHTML = `<p class="muted">${escapeHtml(t('dash.severity_empty'))}</p>`;
       return;
     }
 
@@ -631,10 +1270,10 @@
     strip.innerHTML = `<div class="severity-bar-track">${segments}</div><div class="severity-legend">${legend}</div>`;
   }
 
-  function renderActivityFeed() {
+  function renderActivityFeed(animate = false) {
     const container = $('activity-feed');
     if (!state.events || state.events.length === 0) {
-      container.innerHTML = '<p class="muted">No telemetry events yet. Click Run Simulation to stream operations.</p>';
+      container.innerHTML = `<p class="muted">${escapeHtml(t('dash.feed_empty'))}</p>`;
       return;
     }
 
@@ -645,7 +1284,7 @@
     const sample = mal.concat(ben).sort((a, b) => (a.ev.tsMs || 0) - (b.ev.tsMs || 0)).slice(0, 22);
 
     container.innerHTML = sample
-      .map(({ ev, idx }) => {
+      .map(({ ev, idx }, rowPos) => {
         const tsShort = ev.tsStr ? ev.tsStr.slice(11, 19) : '--:--:--';
         let cls = 'is-ben';
         let tag = '<span class="pill pill-ben">BASE</span>';
@@ -656,8 +1295,10 @@
           cls = 'is-stripped';
           tag = '<span class="pill pill-stripped">STRIPPED</span>';
         }
+        const enterCls = animate ? ' sim-enter' : '';
+        const delayStyle = animate ? ` style="animation-delay:${rowPos * 36}ms"` : '';
         return `
-          <div class="feed-row ${cls}" data-feed-idx="${idx}">
+          <div class="feed-row ${cls}${enterCls}" data-feed-idx="${idx}"${delayStyle}>
             <span class="mono muted">${escapeHtml(tsShort)}</span>
             <span class="feed-source mono" title="${escapeHtml(ev.source)}">${escapeHtml(ev.source)}</span>
             <span class="feed-action mono">${escapeHtml(ev.actor)} &rarr; ${escapeHtml(ev.action)} (${escapeHtml(ev.target)})</span>
@@ -703,7 +1344,7 @@
     const pills = ['all', ...zones];
     container.innerHTML = pills
       .map((z) => {
-        const label = z === 'all' ? 'All Zones' : (ZONE_LABELS[z] || z);
+        const label = z === 'all' ? t('graph.all_zones') : (ZONE_LABELS[z] || z);
         const active = state.selectedZoneFilter === z ? 'active' : '';
         return `<button type="button" class="zone-pill ${active}" data-zone-pill="${escapeHtml(z)}">${escapeHtml(label)}</button>`;
       })
@@ -742,19 +1383,49 @@
       : arch.components.filter((c) => c.zone === state.selectedZoneFilter);
   }
 
+  const TIER_ORDER = ['external', 'dmz', 'internal_app', 'internal_data'];
+  const EXTERNAL_EDGE_TYPES = new Set(['waf', 'cdn', 'dns', 'email_gateway', 'idp_sso', 'vpn', 'firewall']);
+  const DATA_CONTROL_TYPES = new Set(['database', 'object_storage', 'cache', 'secrets_manager', 'siem', 'iam']);
+
+  function classifySecurityTier(comp, inDegreeMap) {
+    const inDeg = inDegreeMap.get(comp.id) || 0;
+    if (comp.zone === 'internet') return 'external';
+    if (comp.exposure === 'public' && (EXTERNAL_EDGE_TYPES.has(comp.type) || inDeg === 0)) {
+      return 'external';
+    }
+    if (comp.zone === 'dmz' || comp.type === 'bastion' || comp.exposure === 'public') {
+      return 'dmz';
+    }
+    if (comp.zone === 'data' || comp.zone === 'cloud_control_plane' || DATA_CONTROL_TYPES.has(comp.type)) {
+      return 'internal_data';
+    }
+    return 'internal_app';
+  }
+
   function computeDefaultNodePositions(visibleComps, forceReset = false) {
     if (forceReset) state.topoNodePos.clear();
-    const grouped = new Map();
-    for (const z of ZONE_ORDER) grouped.set(z, []);
-    for (const comp of visibleComps) {
-      const z = grouped.has(comp.zone) ? comp.zone : 'private_app';
-      grouped.get(z).push(comp);
+    const arch = state.architecture || {};
+    const visibleIds = new Set(visibleComps.map((c) => c.id));
+    const inDegreeMap = new Map();
+    for (const edge of arch.edges || []) {
+      if (edge.source !== edge.target && visibleIds.has(edge.source) && visibleIds.has(edge.target)) {
+        inDegreeMap.set(edge.target, (inDegreeMap.get(edge.target) || 0) + 1);
+      }
     }
-    const activeZones = Array.from(grouped.entries()).filter(([, list]) => list.length > 0);
-    const maxRows = Math.max(1, ...activeZones.map(([, list]) => list.length));
-    const maxColH = maxRows * TOPO_NODE_H + Math.max(0, maxRows - 1) * TOPO_ROW_GAP;
 
-    activeZones.forEach(([, comps], colIdx) => {
+    const grouped = new Map();
+    for (const tier of TIER_ORDER) grouped.set(tier, []);
+    for (const comp of visibleComps) {
+      const tier = classifySecurityTier(comp, inDegreeMap);
+      grouped.get(tier).push(comp);
+    }
+
+    const activeTiers = Array.from(grouped.entries()).filter(([, list]) => list.length > 0);
+    const maxRows = Math.max(1, ...activeTiers.map(([, list]) => list.length));
+    const maxColH = maxRows * TOPO_NODE_H + Math.max(0, maxRows - 1) * TOPO_ROW_GAP;
+    const laneMeta = [];
+
+    activeTiers.forEach(([tierKey, comps], colIdx) => {
       const x = colIdx * (TOPO_NODE_W + TOPO_COL_GAP);
       const colH = comps.length * TOPO_NODE_H + Math.max(0, comps.length - 1) * TOPO_ROW_GAP;
       const yOffset = Math.round((maxColH - colH) / 2);
@@ -766,7 +1437,15 @@
           });
         }
       });
+      laneMeta.push({
+        tierKey,
+        x: x - 16,
+        y: -42,
+        w: TOPO_NODE_W + 32,
+        h: maxColH + 62,
+      });
     });
+    state.topoLanesMeta = laneMeta;
   }
 
   function getMalHitsByComponent() {
@@ -897,10 +1576,10 @@
     for (const comp of visibleComps) {
       const p = state.topoNodePos.get(comp.id);
       if (!p) continue;
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x + TOPO_NODE_W);
-      maxY = Math.max(maxY, p.y + TOPO_NODE_H);
+      minX = Math.min(minX, p.x - 18);
+      minY = Math.min(minY, p.y - 46);
+      maxX = Math.max(maxX, p.x + TOPO_NODE_W + 18);
+      maxY = Math.max(maxY, p.y + TOPO_NODE_H + 20);
     }
 
     const pad = 60;
@@ -981,10 +1660,10 @@
     for (const comp of visibleComps) {
       const p = state.topoNodePos.get(comp.id);
       if (!p) continue;
-      minX = Math.min(minX, p.x);
-      minY = Math.min(minY, p.y);
-      maxX = Math.max(maxX, p.x + TOPO_NODE_W);
-      maxY = Math.max(maxY, p.y + TOPO_NODE_H);
+      minX = Math.min(minX, p.x - 18);
+      minY = Math.min(minY, p.y - 46);
+      maxX = Math.max(maxX, p.x + TOPO_NODE_W + 18);
+      maxY = Math.max(maxY, p.y + TOPO_NODE_H + 20);
     }
     if (!Number.isFinite(minX)) return;
 
@@ -1107,7 +1786,7 @@
           '</g>'
         );
       }
-      pendingEdges.push({ idx, srcId: edge.source, dstId: edge.target, curveOffset, hasLabel: Boolean(edge.protocol) });
+      pendingEdges.push({ idx, srcId: edge.source, dstId: edge.target, curveOffset, hasLabel: Boolean(edge.protocol), isThreatEdge });
     });
 
     const nodeParts = [];
@@ -1161,12 +1840,24 @@
       nodeParts.push('</g>');
     }
 
-    svg.innerHTML = `${defsHtml}<g id="topo-viewport"><g id="topo-edges">${edgeParts.join('')}</g><g id="topo-nodes">${nodeParts.join('')}</g></g>`;
+    const laneParts = (state.topoLanesMeta || []).map((lane) => {
+      const title = t(`graph.lane.${lane.tierKey}`);
+      return (
+        `<g class="topo-lane">` +
+          `<rect class="topo-lane-bg lane-${escapeHtml(lane.tierKey)}" x="${lane.x.toFixed(1)}" y="${lane.y.toFixed(1)}" width="${lane.w.toFixed(1)}" height="${lane.h.toFixed(1)}" rx="14"/>` +
+          `<text class="topo-lane-title" x="${(lane.x + 14).toFixed(1)}" y="${(lane.y + 22).toFixed(1)}">${escapeHtml(title)}</text>` +
+        '</g>'
+      );
+    });
+
+    stopTopologyFlowAnimation();
+    svg.innerHTML = `${defsHtml}<g id="topo-viewport"><g id="topo-lanes">${laneParts.join('')}</g><g id="topo-edges">${edgeParts.join('')}</g><g id="topo-nodes">${nodeParts.join('')}</g><g id="topo-anim-layer"></g></g>`;
 
     state.topoEdgesMeta = pendingEdges.map((p) => ({
       srcId: p.srcId,
       dstId: p.dstId,
       curveOffset: p.curveOffset || 0,
+      isThreatEdge: Boolean(p.isThreatEdge),
       pathEl: svg.querySelector(`#topo-edge-path-${p.idx}`),
       labelGroupEl: p.hasLabel ? svg.querySelector(`#topo-edge-label-${p.idx}`) : null,
     }));
@@ -1192,11 +1883,115 @@
     renderNodeInspector();
   }
 
+  function stopTopologyFlowAnimation() {
+    if (state.topoFlowAnimId !== null) {
+      cancelAnimationFrame(state.topoFlowAnimId);
+      state.topoFlowAnimId = null;
+    }
+    const svg = $('topology-svg');
+    if (svg) {
+      const layer = svg.querySelector('#topo-anim-layer');
+      if (layer) layer.innerHTML = '';
+      svg.querySelectorAll('.topo-edge.sim-edge-active').forEach((el) => el.classList.remove('sim-edge-active'));
+    }
+    const replayBtn = $('btn-replay-flow');
+    if (replayBtn) {
+      replayBtn.classList.remove('is-playing');
+      replayBtn.textContent = t('graph.replay');
+    }
+  }
+
+  function playTopologyFlowAnimation() {
+    stopTopologyFlowAnimation();
+    const svg = $('topology-svg');
+    if (!svg) return;
+    const layer = svg.querySelector('#topo-anim-layer');
+    const edges = (state.topoEdgesMeta || []).filter((e) => e.pathEl && typeof e.pathEl.getTotalLength === 'function');
+    if (!layer || edges.length === 0) return;
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    const replayBtn = $('btn-replay-flow');
+    if (replayBtn) {
+      replayBtn.classList.add('is-playing');
+      replayBtn.textContent = t('graph.replaying');
+    }
+
+    const particles = [];
+    const totalWaves = 3;
+    edges.forEach((edge, eIdx) => {
+      const len = edge.pathEl.getTotalLength();
+      if (!Number.isFinite(len) || len <= 1) return;
+      edge.pathEl.classList.add('sim-edge-active');
+      const wavesForEdge = edge.isThreatEdge ? totalWaves : 2;
+      for (let w = 0; w < wavesForEdge; w++) {
+        const dot = document.createElementNS(SVG_NS, 'circle');
+        dot.setAttribute('r', edge.isThreatEdge ? '5.2' : '3.8');
+        dot.setAttribute('class', edge.isThreatEdge ? 'sim-packet-threat' : 'sim-packet-benign');
+        dot.setAttribute('opacity', '0');
+        layer.appendChild(dot);
+        particles.push({
+          edge,
+          len,
+          dot,
+          delay: w * 780 + (eIdx % 6) * 140 + (edge.isThreatEdge ? 80 : 0),
+          duration: edge.isThreatEdge ? 760 : 920,
+          impacted: false,
+        });
+      }
+    });
+
+    const spawnImpactRing = (x, y, isThreat) => {
+      const ring = document.createElementNS(SVG_NS, 'circle');
+      ring.setAttribute('cx', x.toFixed(1));
+      ring.setAttribute('cy', y.toFixed(1));
+      ring.setAttribute('r', isThreat ? '22' : '15');
+      ring.setAttribute('class', isThreat ? 'sim-impact-ring' : 'sim-impact-ring is-benign');
+      layer.appendChild(ring);
+      setTimeout(() => ring.remove(), 900);
+    };
+
+    const startTime = performance.now();
+    const maxEndTime = Math.max(...particles.map((p) => p.delay + p.duration), 1200) + 450;
+
+    const tick = (now) => {
+      const elapsed = now - startTime;
+      for (const p of particles) {
+        const localT = (elapsed - p.delay) / p.duration;
+        if (localT < 0) {
+          p.dot.setAttribute('opacity', '0');
+          continue;
+        }
+        if (localT >= 1) {
+          p.dot.setAttribute('opacity', '0');
+          if (!p.impacted) {
+            p.impacted = true;
+            const endPt = p.edge.pathEl.getPointAtLength(p.len);
+            spawnImpactRing(endPt.x, endPt.y, p.edge.isThreatEdge);
+          }
+          continue;
+        }
+        const eased = localT < 0.5 ? 2 * localT * localT : 1 - Math.pow(-2 * localT + 2, 2) / 2;
+        const pt = p.edge.pathEl.getPointAtLength(eased * p.len);
+        p.dot.setAttribute('cx', pt.x.toFixed(1));
+        p.dot.setAttribute('cy', pt.y.toFixed(1));
+        p.dot.setAttribute('opacity', '1');
+      }
+
+      if (elapsed < maxEndTime) {
+        state.topoFlowAnimId = requestAnimationFrame(tick);
+      } else {
+        stopTopologyFlowAnimation();
+      }
+    };
+
+    state.topoFlowAnimId = requestAnimationFrame(tick);
+  }
+
   function renderNodeInspector() {
     const pane = $('node-inspector');
     const arch = state.architecture;
     if (!arch || !state.selectedNodeId) {
-      pane.innerHTML = '<p class="muted">Click any node on the dot-grid canvas to inspect zone, IP, FQDN, exposure, log sources, and attack hits.</p>';
+      pane.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
       return;
     }
     const comp = (arch.components || []).find((c) => c.id === state.selectedNodeId);
@@ -1207,25 +2002,25 @@
     const malCount = malHits[comp.id] || 0;
 
     pane.innerHTML = `
-      <div class="kv-row"><span class="kv-key">Component ID</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
-      <div class="kv-row"><span class="kv-key">Asset Type</span><span>${escapeHtml(comp.type)}</span></div>
-      <div class="kv-row"><span class="kv-key">Network Zone</span><span>${escapeHtml(comp.zone)}</span></div>
-      <div class="kv-row"><span class="kv-key">IP Address</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
-      <div class="kv-row"><span class="kv-key">FQDN</span><span class="mono">${escapeHtml(comp.fqdn || '-')}</span></div>
-      <div class="kv-row"><span class="kv-key">Vendor</span><span>${escapeHtml(comp.vendor || '-')}</span></div>
-      <div class="kv-row"><span class="kv-key">Exposure</span><span>${comp.exposure === 'public' ? 'Public (Internet)' : escapeHtml(comp.exposure)}</span></div>
-      <div class="kv-row"><span class="kv-key">Malicious Hits</span><strong class="mono">${malCount}</strong></div>
-      <div><span class="kv-key">Log Sources</span><div class="muted mono">${escapeHtml((comp.log_sources || []).join(', ') || '-')}</div></div>
-      <div><span class="kv-key">Inbound</span><div class="muted">${escapeHtml(inbound.join(', ') || 'None')}</div></div>
-      <div><span class="kv-key">Outbound</span><div class="muted">${escapeHtml(outbound.join(', ') || 'None')}</div></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(comp.type)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fqdn'))}</span><span class="mono">${escapeHtml(comp.fqdn || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.vendor'))}</span><span>${escapeHtml(comp.vendor || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.exposure'))}</span><span>${comp.exposure === 'public' ? escapeHtml(t('insp.public')) : escapeHtml(comp.exposure)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.hits'))}</span><strong class="mono">${malCount}</strong></div>
+      <div><span class="kv-key">${escapeHtml(t('insp.sources'))}</span><div class="muted mono">${escapeHtml((comp.log_sources || []).join(', ') || '-')}</div></div>
+      <div><span class="kv-key">${escapeHtml(t('insp.inbound'))}</span><div class="muted">${escapeHtml(inbound.join(', ') || t('insp.none'))}</div></div>
+      <div><span class="kv-key">${escapeHtml(t('insp.outbound'))}</span><div class="muted">${escapeHtml(outbound.join(', ') || t('insp.none'))}</div></div>
     `;
   }
 
-  function renderCohortAndSourceBars() {
+  function renderCohortAndSourceBars(animate = false) {
     const cohortsEl = $('actor-cohorts');
     const cohorts = state.cohorts || [];
     if (cohorts.length === 0) {
-      cohortsEl.innerHTML = '<p class="muted">No actor cohort predictions yet.</p>';
+      cohortsEl.innerHTML = `<p class="muted">${escapeHtml(t('dash.cohorts_empty'))}</p>`;
     } else {
       const maxCount = Math.max(1, ...cohorts.map((c) => c.count));
       cohortsEl.innerHTML = cohorts
@@ -1239,7 +2034,7 @@
                 <span>${escapeHtml(c.display_name)} <span class="muted">(${escapeHtml(c.nature)})</span></span>
                 <strong class="mono">${c.count} (${Math.round(c.ratio * 100)}%)</strong>
               </div>
-              <div class="bar-track"><div class="bar-fill nature-${escapeHtml(c.nature)}" style="width:${pct}%"></div></div>
+              <div class="bar-track"><div class="bar-fill nature-${escapeHtml(c.nature)}" data-target-w="${pct}%" style="width:${animate ? '0%' : `${pct}%`}"></div></div>
             </div>
           `;
         })
@@ -1250,7 +2045,7 @@
     const bySource = (state.summary && state.summary.events_by_log_source) || {};
     const entries = Object.entries(bySource).sort((a, b) => b[1] - a[1]);
     if (entries.length === 0) {
-      lsEl.innerHTML = '<p class="muted">Run a simulation to inspect telemetry breakdown.</p>';
+      lsEl.innerHTML = `<p class="muted">${escapeHtml(t('dash.logsources_empty'))}</p>`;
     } else {
       const maxLs = Math.max(1, ...entries.map(([, v]) => v));
       lsEl.innerHTML = entries
@@ -1262,11 +2057,21 @@
                 <span class="mono">${escapeHtml(src)}</span>
                 <strong class="mono">${cnt}</strong>
               </div>
-              <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+              <div class="bar-track"><div class="bar-fill" data-target-w="${pct}%" style="width:${animate ? '0%' : `${pct}%`}"></div></div>
             </div>
           `;
         })
         .join('');
+    }
+
+    if (animate) {
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          document.querySelectorAll('.bar-fill[data-target-w]').forEach((bar) => {
+            bar.style.width = bar.getAttribute('data-target-w');
+          });
+        });
+      });
     }
   }
 
@@ -1368,7 +2173,7 @@
     const sel = $('filter-source');
     const current = sel.value;
     const sources = Array.from(new Set(state.events.map((e) => e.source))).sort();
-    sel.innerHTML = '<option value="all">All Log Sources</option>' +
+    sel.innerHTML = `<option value="all">${escapeHtml(t('events.filter_all_sources'))}</option>` +
       sources.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join('');
     if (sources.includes(current)) sel.value = current;
   }
@@ -1398,11 +2203,13 @@
     state.filteredIndices = indices;
 
     const slice = indices.slice(0, 250);
-    $('event-count-badge').textContent = `${indices.length} matching${indices.length > 250 ? ' (top 250)' : ''}`;
+    $('event-count-badge').textContent = indices.length > 250
+      ? t('events.matching_top', { n: indices.length })
+      : t('events.matching', { n: indices.length });
 
     const tbody = $('events-tbody');
     if (slice.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="muted">No events match the active filters.</td></tr>';
+      tbody.innerHTML = `<tr><td colspan="7" class="muted">${escapeHtml(t('events.no_match'))}</td></tr>`;
       return;
     }
 
@@ -1576,7 +2383,7 @@
 
     const rulesBody = $('benchmark-rules-tbody');
     if (!bm.per_rule || bm.per_rule.length === 0) {
-      rulesBody.innerHTML = '<tr><td colspan="7" class="muted">No rule metrics available.</td></tr>';
+      rulesBody.innerHTML = `<tr><td colspan="7" class="muted">${escapeHtml(t('bench.no_rules'))}</td></tr>`;
     } else {
       rulesBody.innerHTML = bm.per_rule
         .map(
@@ -1596,7 +2403,7 @@
 
     const campBody = $('benchmark-campaigns-tbody');
     if (!bm.kill_chains || bm.kill_chains.length === 0) {
-      campBody.innerHTML = '<tr><td colspan="5" class="muted">No attack campaigns in simulated window.</td></tr>';
+      campBody.innerHTML = `<tr><td colspan="5" class="muted">${escapeHtml(t('bench.no_campaigns'))}</td></tr>`;
     } else {
       campBody.innerHTML = bm.kill_chains
         .map(
@@ -1613,11 +2420,11 @@
     }
   }
 
-  function renderAllViews() {
-    updateKPIs();
+  function renderAllViews(animate = false) {
+    updateKPIs(animate);
     renderSeverityStrip();
-    renderActivityFeed();
-    renderCohortAndSourceBars();
+    renderActivityFeed(animate);
+    renderCohortAndSourceBars(animate);
     renderZoneFilters();
     renderTopology();
     renderTimeline();
@@ -1630,10 +2437,10 @@
     state.theme = theme === 'dark' ? 'dark' : 'light';
     if (state.theme === 'dark') {
       document.documentElement.dataset.theme = 'dark';
-      $('theme-label').textContent = 'Theme: Dark';
+      $('theme-label').textContent = t('theme.dark');
     } else {
       delete document.documentElement.dataset.theme;
-      $('theme-label').textContent = 'Theme: Light';
+      $('theme-label').textContent = t('theme.light');
     }
     if (persist) {
       try {
@@ -1650,16 +2457,19 @@
 
   function buildCommandItems() {
     const items = [
-      { kind: 'Action', label: 'Run Simulation', run: () => runSimulation() },
-      { kind: 'Action', label: 'Predict Actors Only', run: () => runPredictOnly() },
-      { kind: 'Action', label: 'Run Sigma Benchmark', run: () => runBenchmark() },
-      { kind: 'Action', label: 'Toggle Theme (Light / Dark)', run: () => toggleTheme() },
-      { kind: 'View', label: 'Go to Operations / Dashboard', run: () => switchView('dashboard') },
-      { kind: 'View', label: 'Go to Operations / Asset Graph', run: () => switchView('graph') },
-      { kind: 'View', label: 'Go to Operations / Events & Traffic', run: () => switchView('events') },
-      { kind: 'View', label: 'Go to Operations / MITRE Matrix', run: () => switchView('mitre') },
-      { kind: 'View', label: 'Go to Operations / Sigma Benchmark', run: () => switchView('benchmark') },
-      { kind: 'View', label: 'Go to Workspace / Topology & Scope', run: () => switchView('scope') },
+      { kind: 'Action', label: t('action.simulate'), run: () => runSimulation({ animate: true }) },
+      { kind: 'Action', label: t('action.predict'), run: () => runPredictOnly() },
+      { kind: 'Action', label: t('action.benchmark'), run: () => runBenchmark() },
+      { kind: 'Action', label: `${t('theme.light')} / ${t('theme.dark')}`, run: () => toggleTheme() },
+      { kind: 'Lang', label: '한국어 (Korean)', run: () => applyLanguage('ko', true) },
+      { kind: 'Lang', label: 'English (EN)', run: () => applyLanguage('en', true) },
+      { kind: 'Lang', label: '日本語 (Japanese)', run: () => applyLanguage('ja', true) },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.dashboard')}`, run: () => switchView('dashboard') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.graph')}`, run: () => switchView('graph') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.events')}`, run: () => switchView('events') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.mitre')}`, run: () => switchView('mitre') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.benchmark')}`, run: () => switchView('benchmark') },
+      { kind: 'View', label: `${t('nav.group.workspace')} / ${t('nav.scope')}`, run: () => switchView('scope') },
     ];
     for (const ex of state.examples) {
       items.push({
@@ -1721,7 +2531,7 @@
             </button>`
           )
           .join('')
-      : '<div class="muted" style="padding:10px">No matching commands or assets.</div>';
+      : `<div class="muted" style="padding:10px">${escapeHtml(t('cmd.no_matches'))}</div>`;
 
     list.querySelectorAll('.cmd-option').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -1803,15 +2613,71 @@
     }
   }
 
-  async function runSimulation() {
+  function sleepMs(ms) {
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  function hideSimHud() {
+    if (state.simHudTimer) {
+      clearTimeout(state.simHudTimer);
+      state.simHudTimer = null;
+    }
+    const hud = $('sim-hud');
+    if (hud) {
+      hud.classList.add('hidden');
+      hud.classList.remove('sim-hud-done', 'sim-hud-fading');
+    }
+  }
+
+  function setSimHudStage(stepNum, pct, phaseText, tickerText) {
+    const hud = $('sim-hud');
+    if (!hud) return;
+    if (state.simHudTimer) {
+      clearTimeout(state.simHudTimer);
+      state.simHudTimer = null;
+    }
+    hud.classList.remove('hidden', 'sim-hud-fading');
+    hud.classList.toggle('sim-hud-done', stepNum >= 4);
+    $('sim-hud-phase').textContent = phaseText;
+    $('sim-hud-meta').textContent = `${pct}%`;
+    $('sim-hud-bar').style.width = `${pct}%`;
+    if (tickerText !== undefined) {
+      $('sim-hud-ticker').textContent = tickerText;
+    }
+    const stepsWrap = $('sim-hud-steps');
+    if (stepsWrap) {
+      stepsWrap.querySelectorAll('.sim-step').forEach((el) => {
+        const idx = parseInt(el.getAttribute('data-sim-step'), 10);
+        el.classList.toggle('done', idx < stepNum || stepNum >= 4);
+        el.classList.toggle('active', idx === stepNum && stepNum < 4);
+      });
+    }
+  }
+
+  function scheduleSimHudFade(delayMs = 1900) {
+    if (state.simHudTimer) clearTimeout(state.simHudTimer);
+    state.simHudTimer = setTimeout(() => {
+      const hud = $('sim-hud');
+      if (!hud) return;
+      hud.classList.add('sim-hud-fading');
+      state.simHudTimer = setTimeout(() => {
+        hud.classList.add('hidden');
+        hud.classList.remove('sim-hud-done', 'sim-hud-fading');
+        state.simHudTimer = null;
+      }, 360);
+    }, delayMs);
+  }
+
+  async function runSimulation(options = {}) {
+    const animate = options && options.animate !== undefined ? Boolean(options.animate) : true;
     clearError();
     const content = $('arch-input').value.trim();
     if (!content) {
-      showError('Please provide an architecture specification or natural language prompt.');
+      showError(t('err.no_arch'));
       return;
     }
     const run = startRun();
-    setBusy(true);
+    setBusy(true, animate);
     try {
       const format = $('input-format').value;
       const exportFormat = $('export-format').value;
@@ -1821,7 +2687,11 @@
       const maxReturned = clampInt($('max-events').value || '500', 50, 20000, 500);
       const runConfig = { content, format, scale, exportFormat, stripLabels, useLlm };
 
-      const resp = await apiJson('/api/v1/simulate', {
+      if (animate) {
+        setSimHudStage(1, 18, t('sim.phase1'), t('sim.ticker_init'));
+      }
+
+      const fetchPromise = apiJson('/api/v1/simulate', {
         method: 'POST',
         signal: run.signal,
         body: JSON.stringify({
@@ -1835,7 +2705,33 @@
           use_llm: useLlm,
         }),
       });
-      if (state.runSeq !== run.seq) return;
+
+      let resp;
+      if (animate) {
+        await sleepMs(260);
+        if (state.runSeq !== run.seq) return;
+        setSimHudStage(2, 46, t('sim.phase2'));
+        const [apiResp] = await Promise.all([fetchPromise, sleepMs(320)]);
+        resp = apiResp;
+        if (state.runSeq !== run.seq) return;
+
+        const archTmp = resp.architecture || {};
+        const comps = archTmp.components || [];
+        const zones = new Set(comps.map((c) => c.zone));
+        const sumTmp = resp.summary || {};
+        setSimHudStage(
+          3,
+          76,
+          t('sim.phase3'),
+          `${t('sim.ticker_parsed', { comps: comps.length, zones: zones.size })} · ${t('sim.ticker_actors', { actors: sumTmp.total_actors || 0, threats: sumTmp.threat_actors || 0 })}`
+        );
+        await sleepMs(360);
+        if (state.runSeq !== run.seq) return;
+      } else {
+        resp = await fetchPromise;
+        if (state.runSeq !== run.seq) return;
+      }
+
       state.lastRunConfig = runConfig;
       state.architecture = resp.architecture || null;
       state.cohorts = resp.cohorts || [];
@@ -1850,13 +2746,40 @@
       state.selectedEventIdx = null;
       resetBenchmarkUI();
       $('btn-clear-bucket').classList.add('hidden');
-      $('event-detail-pre').textContent = 'Select an event row to inspect the serialized payload.';
+      $('event-detail-pre').textContent = t('events.select_row');
 
-      renderAllViews();
+      if (animate && state.activeView === 'scope') {
+        switchView('dashboard');
+      }
+
+      renderAllViews(animate);
+
+      if (animate) {
+        const sum = state.summary || {};
+        const techs = Object.keys(sum.mitre_technique_counts || {}).length;
+        setSimHudStage(
+          4,
+          100,
+          t('sim.phase4'),
+          t('sim.ticker_done', {
+            events: sum.total_events || 0,
+            mal: sum.malicious_events || 0,
+            ben: sum.benign_events || 0,
+            techs,
+          })
+        );
+        scheduleSimHudFade(2000);
+        if (state.activeView === 'graph') {
+          requestAnimationFrame(() => playTopologyFlowAnimation());
+        } else {
+          state.topoFlowPending = true;
+        }
+      }
     } catch (err) {
+      if (animate) hideSimHud();
       if (!isAbortError(err)) showError(`Simulation failed: ${err.message}`);
     } finally {
-      if (state.runSeq === run.seq) setBusy(false);
+      if (state.runSeq === run.seq) setBusy(false, false);
     }
   }
 
@@ -1953,9 +2876,13 @@
 
     $('btn-view-all-events').addEventListener('click', () => switchView('events'));
     $('btn-theme-toggle').addEventListener('click', toggleTheme);
+    document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => applyLanguage(btn.getAttribute('data-lang'), true));
+    });
+    $('btn-replay-flow').addEventListener('click', () => playTopologyFlowAnimation());
     $('btn-dismiss-error').addEventListener('click', clearError);
     $('btn-predict').addEventListener('click', runPredictOnly);
-    $('btn-simulate').addEventListener('click', runSimulation);
+    $('btn-simulate').addEventListener('click', () => runSimulation({ animate: true }));
     $('btn-benchmark').addEventListener('click', runBenchmark);
     $('btn-run-bench-tab').addEventListener('click', runBenchmark);
     $('btn-download').addEventListener('click', downloadStream);
@@ -2221,10 +3148,20 @@
       if (savedTheme === 'dark' || savedTheme === 'light') {
         applyTheme(savedTheme, false);
       }
+      const savedLang = localStorage.getItem('archsim.lang');
+      if (savedLang && I18N[savedLang]) {
+        state.lang = savedLang;
+      } else {
+        const navLang = (navigator.language || 'en').toLowerCase();
+        if (navLang.startsWith('ko')) state.lang = 'ko';
+        else if (navLang.startsWith('ja')) state.lang = 'ja';
+        else state.lang = 'en';
+      }
     } catch (_) {
       // ignore storage errors
     }
     wireEvents();
+    applyLanguage(state.lang, false);
     try {
       const [health, catalog, examplesResp] = await Promise.all([
         apiJson('/health'),
@@ -2232,12 +3169,11 @@
         apiJson('/api/v1/examples'),
       ]);
 
+      state.health = health;
       const pill = $('health-pill');
       pill.classList.remove('status-checking');
       pill.classList.add('status-ok');
-      $('health-text').textContent = health.llm_enabled
-        ? `API v${health.version} · ${health.llm_model}`
-        : `API v${health.version} · Rule Mode`;
+      renderHealthPill();
       $('use-llm').checked = Boolean(health.llm_enabled);
 
       state.catalog = catalog;
@@ -2278,11 +3214,11 @@
         $('sigma-yaml-input').value = examplesResp.sigma_rules_yaml;
       }
 
-      await runSimulation();
+      await runSimulation({ animate: false });
     } catch (err) {
       $('health-pill').classList.remove('status-checking');
       $('health-pill').classList.add('status-err');
-      $('health-text').textContent = 'API Offline';
+      $('health-text').textContent = t('health.offline');
       showError(`Dashboard initialization failed: ${err.message}`);
     }
   }
