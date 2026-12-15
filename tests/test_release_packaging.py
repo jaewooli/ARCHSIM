@@ -18,17 +18,17 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def test_version_alignment_and_health_contract():
-    assert __version__ == "1.1.0"
+    assert __version__ == "1.1.1"
 
     pyproject = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    assert pyproject["project"]["version"] == "1.1.0"
+    assert pyproject["project"]["version"] == "1.1.1"
 
     client = TestClient(app)
     resp = client.get("/health")
     assert resp.status_code == 200
     payload = resp.json()
     assert payload["status"] == "ok"
-    assert payload["version"] == "1.1.0"
+    assert payload["version"] == "1.1.1"
 
 
 def test_docker_packaging_compose_and_release_docs():
@@ -54,6 +54,6 @@ def test_docker_packaging_compose_and_release_docs():
 
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     release_notes = (ROOT / "docs" / "RELEASE_NOTES.md").read_text(encoding="utf-8")
-    assert "1.1.0" in readme and "1.1.0" in release_notes
+    assert "1.1.1" in readme and "1.1.1" in release_notes
     for cli_cmd in ("parse", "predict", "generate", "replay", "benchmark", "catalog", "serve"):
         assert f"archsim {cli_cmd}" in readme

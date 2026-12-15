@@ -1,3 +1,14 @@
+# archsim v1.1.1 Release Notes
+
+**Release Date:** `2026-12-15`  
+**Package Version:** `1.1.1`
+
+## Highlights (`v1.1.1`)
+
+- **Editable Local LLM Settings in Dashboard**: Users can now directly edit the local model name (with `<datalist>` auto-complete from detected Ollama models), customize the local OpenAI-compatible endpoint URL (Ollama / LM Studio / vLLM), and refresh detected models in-place without restarting the server.
+
+---
+
 # archsim v1.1.0 Release Notes
 
 **Release Date:** `2026-12-15`  

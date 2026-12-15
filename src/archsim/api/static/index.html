@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.1.0</span></div>
+          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.1.1</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
@@ -610,9 +610,15 @@
         </div>
 
         <div id="llm-pane-ollama" class="llm-pane hidden">
-          <div id="llm-ollama-status" class="muted mono"></div>
-          <label class="field-label" for="llm-ollama-model" data-i18n="llm.select_model">Local Model</label>
-          <select id="llm-ollama-model" class="input"></select>
+          <div class="topo-gen-head">
+            <span id="llm-ollama-status" class="muted mono"></span>
+            <button id="btn-ollama-refresh" class="btn-link" type="button" data-i18n="llm.refresh_models">Refresh</button>
+          </div>
+          <label class="field-label" for="llm-ollama-model" data-i18n="llm.select_model">Local Model (pick or type)</label>
+          <input id="llm-ollama-model" class="input" type="text" list="llm-ollama-models-list" autocomplete="off" placeholder="llama3.1:latest">
+          <datalist id="llm-ollama-models-list"></datalist>
+          <label class="field-label" for="llm-ollama-base-url" data-i18n="llm.base_url">Local Endpoint URL</label>
+          <input id="llm-ollama-base-url" class="input mono" type="text" autocomplete="off" placeholder="localhost:11434/v1">
         </div>
 
         <div id="llm-pane-api" class="llm-pane hidden">

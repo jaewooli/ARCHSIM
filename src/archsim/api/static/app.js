@@ -240,7 +240,9 @@
       'llm.mode_rule': 'Rule Mode',
       'llm.mode_ollama': 'Local Ollama',
       'llm.rule_desc': '100% offline deterministic engine. Zero latency and zero API cost.',
-      'llm.select_model': 'Local Ollama Model',
+      'llm.select_model': 'Local Model (pick or edit)',
+      'llm.base_url': 'Local Endpoint URL',
+      'llm.refresh_models': '↻ Refresh',
       'llm.api_key': 'API Key (in-memory only)',
       'llm.model_name': 'Model Name',
       'llm.cancel': 'Cancel',
@@ -477,7 +479,9 @@
       'llm.mode_rule': '규칙 모드',
       'llm.mode_ollama': '로컬 Ollama',
       'llm.rule_desc': '100% 오프라인 결정론적 엔진입니다. 지연 시간 0, API 비용 0원.',
-      'llm.select_model': '로컬 Ollama 모델 선택',
+      'llm.select_model': '로컬 모델 (선택 또는 직접 입력)',
+      'llm.base_url': '로컬 엔드포인트 URL',
+      'llm.refresh_models': '↻ 목록 새로고침',
       'llm.api_key': 'API 키 (메모리에만 임시 보관)',
       'llm.model_name': '모델 이름',
       'llm.cancel': '취소',
@@ -745,7 +749,9 @@
       'llm.mode_rule': 'ルールモード',
       'llm.mode_ollama': 'Ollama',
       'llm.rule_desc': '100% オフライン決定論エンジン。待機時間・APIコスト 0。',
-      'llm.select_model': 'ローカルモデル',
+      'llm.select_model': 'ローカルモデル (選択または直接入力)',
+      'llm.base_url': 'ローカルエンドポイント URL',
+      'llm.refresh_models': '↻ 更新',
       'llm.api_key': 'API キー (メモリ内のみ保持)',
       'llm.model_name': 'モデル名',
       'llm.cancel': 'キャンセル',
@@ -3753,21 +3759,37 @@
     $('llm-modal-msg').classList.add('hidden');
   }
 
+  async function refreshOllamaModelsList(currentModel = null) {
+    const st = await apiJson('/api/v1/llm/status');
+    const models = st.ollama_models || [];
+    const listEl = $('llm-ollama-models-list');
+    const inputEl = $('llm-ollama-model');
+    const urlEl = $('llm-ollama-base-url');
+    if (models.length > 0) {
+      listEl.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+      $('llm-ollama-status').textContent = t('llm.ollama_ok', { n: models.length });
+    } else {
+      listEl.innerHTML = '<option value="llama3.1:latest"></option>';
+      $('llm-ollama-status').textContent = t('llm.ollama_none');
+    }
+    const chosen = currentModel || st.llm_model || (models[0] || 'llama3.1:latest');
+    if (!inputEl.value.trim() || currentModel !== null) {
+      inputEl.value = chosen;
+    }
+    if (!urlEl.value.trim()) {
+      const defUrl = ['http:', '//127.0.0.1:11434/v1'].join('');
+      urlEl.value = (st.mode === 'ollama' && st.llm_base_url) ? st.llm_base_url : defUrl;
+    }
+    return st;
+  }
+
   async function openLlmModal() {
     $('llm-config-modal').classList.remove('hidden');
     $('llm-modal-msg').classList.add('hidden');
     try {
-      const st = await apiJson('/api/v1/llm/status');
-      const models = st.ollama_models || [];
-      const sel = $('llm-ollama-model');
-      if (models.length > 0) {
-        sel.innerHTML = models
-          .map((m) => `<option value="${escapeHtml(m)}" ${m === st.llm_model ? 'selected' : ''}>${escapeHtml(m)}</option>`)
-          .join('');
-        $('llm-ollama-status').textContent = t('llm.ollama_ok', { n: models.length });
-      } else {
-        sel.innerHTML = '<option value="llama3.1:latest">llama3.1:latest</option>';
-        $('llm-ollama-status').textContent = t('llm.ollama_none');
+      const st = await refreshOllamaModelsList();
+      if (st.llm_model && st.mode === 'ollama') {
+        $('llm-ollama-model').value = st.llm_model;
       }
       const mode = st.mode === 'custom' ? 'openai' : (st.mode || 'rule');
       selectLlmModalMode(mode);
@@ -3790,7 +3812,9 @@
     try {
       const payload = { mode };
       if (mode === 'ollama') {
-        payload.model = $('llm-ollama-model').value;
+        payload.model = $('llm-ollama-model').value.trim();
+        const rawUrl = $('llm-ollama-base-url').value.trim();
+        if (rawUrl) payload.base_url = rawUrl;
       } else if (mode === 'gemini' || mode === 'openai') {
         payload.api_key = $('llm-api-key').value.trim();
         payload.model = $('llm-api-model').value.trim();
@@ -3801,7 +3825,7 @@
       });
       state.health = {
         ...(state.health || {}),
-        version: res.version || (state.health && state.health.version) || '1.1.0',
+        version: res.version || (state.health && state.health.version) || '1.1.1',
         llm_enabled: Boolean(res.llm_enabled),
         llm_model: res.llm_model || null,
         llm_base_url: res.llm_base_url || null,
@@ -3838,6 +3862,9 @@
     $('btn-llm-close').addEventListener('click', closeLlmModal);
     $('btn-llm-cancel').addEventListener('click', closeLlmModal);
     $('btn-llm-apply').addEventListener('click', applyLlmModalConfig);
+    $('btn-ollama-refresh').addEventListener('click', () => {
+      refreshOllamaModelsList().catch(() => {});
+    });
     $('llm-config-modal').addEventListener('click', (e) => {
       if (e.target === $('llm-config-modal')) closeLlmModal();
     });
