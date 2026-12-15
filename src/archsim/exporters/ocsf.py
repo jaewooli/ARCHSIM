@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from archsim.guardrails import sanitize_actor_identity
+from archsim.guardrails import sanitize_actor_category, sanitize_actor_identity, sanitize_correlation_id
 from archsim.models import LogSourceType, SecurityEvent, Severity
 
 SEVERITY_TO_OCSF: dict[Severity, tuple[int, str]] = {
@@ -122,6 +122,8 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
     activity_id, activity_label = _resolve_activity(class_uid, event)
     type_uid = class_uid * 100 + activity_id
     safe_actor_id, safe_username = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_cat = sanitize_actor_category(event.actor_category.value, strip_labels)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
 
     record: dict[str, Any] = {
         "class_uid": class_uid,
@@ -146,13 +148,13 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
                 "vendor_name": event.vendor,
                 "feature": {"name": event.log_source.value},
             },
-            "correlation_uid": event.correlation_id,
+            "correlation_uid": safe_corr,
         }),
         "actor": {
             "user": {
                 "uid": safe_actor_id,
                 "name": safe_username,
-                "type": event.actor_category.value,
+                "type": safe_cat,
             }
         },
         "src_endpoint": _compact({

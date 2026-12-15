@@ -15,7 +15,7 @@ from archsim.exporters.native import (
 )
 from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
-from archsim.guardrails import sanitize_actor_identity
+from archsim.guardrails import sanitize_actor_category, sanitize_actor_identity, sanitize_correlation_id
 from archsim.models import SecurityEvent
 
 ExportFormat = Literal[
@@ -41,6 +41,9 @@ def _event_dict(event: SecurityEvent, strip_labels: bool) -> dict[str, Any]:
         safe_id, safe_user = sanitize_actor_identity(event.actor_id, event.username, True)
         data["actor_id"] = safe_id
         data["username"] = safe_user
+        data["actor_category"] = sanitize_actor_category(event.actor_category.value, True)
+        if data.get("correlation_id"):
+            data["correlation_id"] = sanitize_correlation_id(event.correlation_id, True)
     return data
 
 

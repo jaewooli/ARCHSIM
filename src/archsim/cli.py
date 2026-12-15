@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import os
 import sys
@@ -536,14 +537,16 @@ def cmd_replay(
 def _iter_json_or_ndjson_lines(lines: Iterable[str], source_label: str, model_cls: type[SecurityEvent] | type[DetectionAlert]) -> Iterator[Any]:
     it = iter(lines)
     first_line: str | None = None
-    for raw in it:
+    first_line_no = 0
+    for idx, raw in enumerate(it, start=1):
         if raw.strip():
             first_line = raw
+            first_line_no = idx
             break
     if first_line is None:
         return
     if first_line.lstrip().startswith("["):
-        buf = [first_line, *list(it)]
+        buf = [first_line, *it]
         try:
             raw_items = json.loads("".join(buf))
         except json.JSONDecodeError as exc:
@@ -557,7 +560,7 @@ def _iter_json_or_ndjson_lines(lines: Iterable[str], source_label: str, model_cl
                 raise ValueError(f"Invalid {model_cls.__name__} at index {idx} in {source_label}: {exc}") from exc
         return
 
-    for line_no, raw in enumerate([first_line, *it], start=1):
+    for line_no, raw in enumerate(itertools.chain([first_line], it), start=first_line_no):
         stripped = raw.strip()
         if not stripped:
             continue

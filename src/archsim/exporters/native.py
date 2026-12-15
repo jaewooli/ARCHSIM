@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from archsim.exporters.ocsf import to_ocsf_record
-from archsim.guardrails import has_leak_marker, sanitize_actor_identity
+from archsim.guardrails import has_leak_marker, sanitize_actor_identity, sanitize_correlation_id
 from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
 
 
@@ -101,8 +101,9 @@ def to_cloudtrail_record(event: SecurityEvent, strip_labels: bool = False) -> di
     if event.outcome in ("failure", "blocked"):
         record["errorCode"] = str(event.details.get("error_code") or "AccessDenied")
         record["errorMessage"] = f"Action {op_name} failed with outcome={event.outcome}"
-    if event.correlation_id:
-        record["sharedEventID"] = event.correlation_id
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
+    if safe_corr:
+        record["sharedEventID"] = safe_corr
 
     return _attach_ground_truth(record, event, strip_labels)
 
@@ -180,7 +181,7 @@ def to_okta_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
             }
         ],
         "transaction": {
-            "id": event.correlation_id or event.event_id,
+            "id": sanitize_correlation_id(event.correlation_id, strip_labels) or event.event_id,
             "type": "WEB",
         },
         "debugContext": {

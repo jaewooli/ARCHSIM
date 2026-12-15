@@ -108,6 +108,32 @@ def sanitize_actor_identity(actor_id: str, username: str, strip_labels: bool = T
     return safe_id, safe_user
 
 
+_NEUTRAL_ACTOR_CATEGORY_MAP: dict[str, str] = {
+    "external_attacker": "external_anonymous",
+    "insider_threat": "internal_employee",
+    "compromised_endpoint": "internal_employee",
+    "compromised_service": "service_account",
+}
+
+
+def sanitize_actor_category(category_value: str, strip_labels: bool = True) -> str:
+    """Replace threat-indicating actor_category values with neutral baseline categories when strip_labels=True."""
+    if not strip_labels:
+        return category_value
+    return _NEUTRAL_ACTOR_CATEGORY_MAP.get(category_value, category_value)
+
+
+def sanitize_correlation_id(corr_id: str | None, strip_labels: bool = True) -> str | None:
+    """Hash attack-prefixed correlation IDs (`atk-...`) when strip_labels=True."""
+    if not strip_labels or not corr_id:
+        return corr_id
+    if corr_id.startswith("atk-") or has_leak_marker(corr_id):
+        import hashlib
+
+        return f"corr_{hashlib.sha256(corr_id.encode()).hexdigest()[:12]}"
+    return corr_id
+
+
 def is_valid_rfc1035_domain(qname: str) -> bool:
     """Validate a DNS FQDN (supporting DSL placeholders) against RFC 1035 label and length limits."""
     expanded = (

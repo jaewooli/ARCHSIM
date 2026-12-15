@@ -29,7 +29,16 @@ _STRING_MODIFIERS: frozenset[str] = frozenset({"contains", "startswith", "endswi
 _MAX_AST_DEPTH = 64
 
 # Anti-cheating guard: Sigma selectors/keywords MUST NEVER see ground-truth labels
-_FORBIDDEN_FIELDS: frozenset[str] = frozenset({"labels", "archsim_ground_truth", "enrichments"})
+_FORBIDDEN_FIELDS: frozenset[str] = frozenset(
+    {
+        "labels",
+        "archsim_ground_truth",
+        "enrichments",
+        "actor_category",
+        "actor_id",
+        "correlation_id",
+    }
+)
 _FORBIDDEN_PREFIXES: tuple[str, ...] = ("labels.", "archsim_ground_truth.", "enrichments.")
 _MAX_REGEX_LEN = 256
 _MAX_MATCH_STR_LEN = 4096
@@ -107,14 +116,12 @@ _DIRECT_EVENT_ATTRS: frozenset[str] = frozenset(
         "event_type",
         "action",
         "outcome",
-        "actor_id",
         "username",
         "src_ip",
         "dst_ip",
         "dst_component",
         "hostname",
         "edr_agent_id",
-        "correlation_id",
     }
 )
 
@@ -774,8 +781,6 @@ def _resolve_field_value(event: SecurityEvent, field_name: str) -> Any:
 
     if field_name == "log_source":
         return event.log_source.value
-    if field_name == "actor_category":
-        return event.actor_category.value
     if field_name == "severity":
         return event.severity.value
     if field_name in _DIRECT_EVENT_ATTRS:
@@ -799,7 +804,7 @@ def _resolve_field_value(event: SecurityEvent, field_name: str) -> Any:
     aliases = _SIGMA_FIELD_ALIASES.get(lowered)
     if aliases:
         for cand in aliases:
-            if cand in _DIRECT_EVENT_ATTRS or cand in ("log_source", "actor_category", "severity"):
+            if cand in _DIRECT_EVENT_ATTRS or cand in ("log_source", "severity"):
                 val = _resolve_field_value(event, cand)
             else:
                 val = event.details.get(cand)

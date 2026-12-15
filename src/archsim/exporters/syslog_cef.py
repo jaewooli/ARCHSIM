@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from datetime import timezone
 
-from archsim.guardrails import sanitize_actor_identity
+from archsim.guardrails import sanitize_actor_category, sanitize_actor_identity, sanitize_correlation_id
 from archsim.models import SecurityEvent, Severity
 
 SYSLOG_SEV: dict[Severity, int] = {
@@ -63,6 +63,8 @@ def _syslog_msg_clean(val: object) -> str:
 def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     sev = CEF_SEV[event.severity]
     safe_id, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_cat = sanitize_actor_category(event.actor_category.value, strip_labels)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
     ext_parts = [
         f"rt={int(event.timestamp.timestamp() * 1000)}",
         f"src={_cef_ext_escape(event.src_ip)}",
@@ -71,7 +73,7 @@ def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
         f"suid={_cef_ext_escape(safe_id)}",
         f"act={_cef_ext_escape(event.action)}",
         f"outcome={_cef_ext_escape(event.outcome)}",
-        f"cs1Label=ActorCategory cs1={_cef_ext_escape(event.actor_category.value)}",
+        f"cs1Label=ActorCategory cs1={_cef_ext_escape(safe_cat)}",
         f"cs2Label=DstComponent cs2={_cef_ext_escape(event.dst_component)}",
     ]
     if event.hostname:
@@ -84,8 +86,8 @@ def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
         ext_parts.append(f"dpt={dst_port}")
     if event.edr_agent_id:
         ext_parts.append(f"cs3Label=EdrAgentId cs3={_cef_ext_escape(event.edr_agent_id)}")
-    if event.correlation_id:
-        ext_parts.append(f"cs4Label=CorrelationId cs4={_cef_ext_escape(event.correlation_id)}")
+    if safe_corr:
+        ext_parts.append(f"cs4Label=CorrelationId cs4={_cef_ext_escape(safe_corr)}")
     if "command_line" in event.details:
         ext_parts.append(f"cs5Label=CommandLine cs5={_cef_ext_escape(event.details['command_line'])}")
     if "process_name" in event.details:
@@ -120,18 +122,20 @@ def to_syslog_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     app = _syslog_token(event.vendor, max_len=48)
     msgid = _syslog_token(event.log_source.value, max_len=32)
     safe_id, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_cat = sanitize_actor_category(event.actor_category.value, strip_labels)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
 
     sd_fields = [
         f'actor="{_syslog_sd_escape(safe_id)}"',
         f'user="{_syslog_sd_escape(safe_user)}"',
-        f'category="{_syslog_sd_escape(event.actor_category.value)}"',
+        f'category="{_syslog_sd_escape(safe_cat)}"',
         f'src="{_syslog_sd_escape(event.src_ip)}"',
         f'dst="{_syslog_sd_escape(event.dst_ip or "-")}"',
         f'action="{_syslog_sd_escape(event.action)}"',
         f'outcome="{_syslog_sd_escape(event.outcome)}"',
     ]
-    if event.correlation_id:
-        sd_fields.append(f'corr="{_syslog_sd_escape(event.correlation_id)}"')
+    if safe_corr:
+        sd_fields.append(f'corr="{_syslog_sd_escape(safe_corr)}"')
     if not strip_labels and event.labels.get("mitre_technique"):
         sd_fields.append(f'mitre="{_syslog_sd_escape(event.labels["mitre_technique"])}"')
 

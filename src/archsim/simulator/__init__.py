@@ -320,15 +320,22 @@ def _generate_actor_events(
         None,
     )
 
-    for seq in range(remaining_events):
-        ts = _sample_timestamp(
-            rng,
-            start_dt,
-            window_sec,
-            actor.behavior.active_hours_utc,
-            burst_anchor_offset=burst_anchor,
+    sampled_pairs = [
+        (
+            _sample_timestamp(
+                rng,
+                start_dt,
+                window_sec,
+                actor.behavior.active_hours_utc,
+                burst_anchor_offset=burst_anchor,
+            ),
+            select_weighted_log_source(rng, actor, sources),
         )
-        src = select_weighted_log_source(rng, actor, sources)
+        for _ in range(remaining_events)
+    ]
+    sampled_pairs.sort(key=lambda pair: pair[0])
+
+    for seq, (ts, src) in enumerate(sampled_pairs):
         allow_auth = (not is_ext_cust_with_idp) or (first_login_ts is not None and ts >= first_login_ts)
         ev = generate_baseline_event(
             rng, spec, actor, src, ts, seq, ctx=ctx, telemetry_plan=plan, allow_auth_paths=allow_auth

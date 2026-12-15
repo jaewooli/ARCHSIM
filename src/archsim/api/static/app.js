@@ -217,7 +217,13 @@
     const fields = [];
     let cur = '';
     let escaped = false;
+    let pushedTail = false;
     for (let i = 0; i < line.length; i++) {
+      if (fields.length === 7) {
+        fields.push(line.slice(i));
+        pushedTail = true;
+        break;
+      }
       const ch = line[i];
       if (escaped) {
         cur += ch;
@@ -228,14 +234,14 @@
         escaped = true;
         continue;
       }
-      if (ch === '|' && fields.length < 7) {
+      if (ch === '|') {
         fields.push(cur);
         cur = '';
         continue;
       }
       cur += ch;
     }
-    fields.push(cur);
+    if (!pushedTail) fields.push(cur);
     return fields;
   }
 
@@ -250,7 +256,7 @@
     for (let i = 0; i < hits.length; i++) {
       const valEnd = i + 1 < hits.length ? hits[i + 1].keyStart : extStr.length;
       const rawVal = extStr.slice(hits[i].valStart, valEnd).trim();
-      out[hits[i].key] = rawVal.replace(/\\=/g, '=').replace(/\\\\/g, '\\');
+      out[hits[i].key] = rawVal.replace(/\\([=\\])/g, '$1');
     }
     return out;
   }
@@ -809,16 +815,25 @@
       cy1 = y0 + curveOffset;
       cx2 = x3 + dx;
       cy2 = y3 + curveOffset;
+    } else if (curveOffset < 0) {
+      x0 = srcPos.x;
+      y0 = srcPos.y + TOPO_NODE_H / 2;
+      x3 = dstPos.x;
+      y3 = dstPos.y + TOPO_NODE_H / 2;
+      const bulge = Math.min(95, 36 + Math.abs(y3 - y0) * 0.16 + Math.abs(curveOffset) * 0.7);
+      cx1 = x0 - bulge;
+      cy1 = y0;
+      cx2 = x3 - bulge;
+      cy2 = y3;
     } else {
       x0 = srcPos.x + TOPO_NODE_W;
       y0 = srcPos.y + TOPO_NODE_H / 2;
       x3 = dstPos.x + TOPO_NODE_W;
       y3 = dstPos.y + TOPO_NODE_H / 2;
       const bulge = Math.min(95, 36 + Math.abs(y3 - y0) * 0.16 + Math.abs(curveOffset) * 0.7);
-      const dir = curveOffset < 0 ? -1 : 1;
-      cx1 = x0 + bulge * dir + curveOffset * 0.5;
+      cx1 = x0 + bulge;
       cy1 = y0;
-      cx2 = x3 + bulge * dir + curveOffset * 0.5;
+      cx2 = x3 + bulge;
       cy2 = y3;
     }
 
@@ -1275,17 +1290,19 @@
       startMs: minTs + idx * binWidthMs,
       endMs: minTs + (idx + 1) * binWidthMs,
       benign: 0,
+      stripped: 0,
       malicious: 0,
     }));
 
     for (const ev of dated) {
       const bIdx = Math.min(numBins - 1, Math.max(0, Math.floor((ev.tsMs - minTs) / binWidthMs)));
       if (ev.isMalicious) bins[bIdx].malicious += 1;
+      else if (!ev.gtKnown) bins[bIdx].stripped += 1;
       else bins[bIdx].benign += 1;
     }
     state.timelineBuckets = bins;
 
-    const maxTotal = Math.max(1, ...bins.map((b) => b.benign + b.malicious));
+    const maxTotal = Math.max(1, ...bins.map((b) => b.benign + b.stripped + b.malicious));
     const chartW = 920;
     const chartH = 155;
     const leftPad = 34;
@@ -1298,22 +1315,30 @@
     ];
 
     bins.forEach((b, i) => {
-      const total = b.benign + b.malicious;
+      const total = b.benign + b.stripped + b.malicious;
       const benH = (b.benign / maxTotal) * chartH;
+      const strH = (b.stripped / maxTotal) * chartH;
       const malH = (b.malicious / maxTotal) * chartH;
       const x = leftPad + i * slotW + 4;
       const yBen = topPad + chartH - benH;
-      const yMal = yBen - malH;
+      const yStr = yBen - strH;
+      const yMal = yStr - malH;
       const selected = state.selectedBucketIdx === i;
       const tLabel = new Date(b.startMs).toISOString().slice(11, 16);
+      const tipText = b.stripped > 0
+        ? `${tLabel} UTC | Stripped: ${b.stripped}${b.malicious > 0 ? `, Malicious: ${b.malicious}` : ''}`
+        : `${tLabel} UTC | Benign: ${b.benign}, Malicious: ${b.malicious}`;
 
       parts.push(`<g class="timeline-bar" data-bucket="${i}">`);
-      parts.push(`<title>${escapeHtml(tLabel)} UTC | Benign: ${b.benign}, Malicious: ${b.malicious}</title>`);
+      parts.push(`<title>${escapeHtml(tipText)}</title>`);
       if (selected) {
         parts.push(`<rect class="tl-selected" x="${x - 2}" y="${topPad - 2}" width="${barW + 4}" height="${chartH + 4}" rx="3"/>`);
       }
       if (b.benign > 0) {
         parts.push(`<rect class="tl-benign" x="${x}" y="${yBen.toFixed(1)}" width="${barW}" height="${benH.toFixed(1)}" rx="2"/>`);
+      }
+      if (b.stripped > 0) {
+        parts.push(`<rect class="tl-stripped" x="${x}" y="${yStr.toFixed(1)}" width="${barW}" height="${strH.toFixed(1)}" rx="2"/>`);
       }
       if (b.malicious > 0) {
         parts.push(`<rect class="tl-malicious" x="${x}" y="${yMal.toFixed(1)}" width="${barW}" height="${malH.toFixed(1)}" rx="2"/>`);
@@ -1658,7 +1683,7 @@
             state.selectedNodeId = comp.id;
             switchView('graph');
             renderZoneFilters();
-            renderTopology({ resetLayout: true, fit: false });
+            renderTopology({ resetLayout: false, fit: false });
             requestAnimationFrame(() => focusTopologyNode(comp.id));
           },
         });

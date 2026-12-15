@@ -29,7 +29,7 @@ from archsim.models import ArchitectureSpec, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.predictor import predict_actors
-from archsim.simulator import simulate_telemetry, stream_telemetry
+from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     generate_custom_scenario_from_prompt,
@@ -406,25 +406,30 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
         strict_llm=req.strict_llm,
     )
     try:
-        sim = simulate_telemetry(
+        events_slice: list[SecurityEvent] = []
+        with stream_telemetry(
             spec,
             req.scale,
             use_llm=req.use_llm,
             allow_fallback=not req.strict_llm,
             custom_scenarios=custom_map or None,
-        )
+        ) as stream:
+            for ev in stream:
+                if len(events_slice) < req.max_events_returned:
+                    events_slice.append(ev)
+        summary = stream.summary or stream.current_summary()
+        cohorts = stream.prediction.cohorts
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    events_slice = sim.events[: req.max_events_returned]
 
     response: dict[str, Any] = {
-        "summary": sim.summary.model_dump(mode="json"),
-        "cohorts": [c.model_dump(mode="json") for c in sim.prediction.cohorts],
+        "summary": summary.model_dump(mode="json"),
+        "cohorts": [c.model_dump(mode="json") for c in cohorts],
         "export_format": req.export_format,
         "events_returned": len(events_slice),
-        "events_truncated": len(sim.events) > len(events_slice),
+        "events_truncated": summary.total_events > len(events_slice),
     }
 
     if req.include_architecture:

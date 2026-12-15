@@ -13,9 +13,10 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from archsim.api.app import _DASHBOARD_EXAMPLES, app
+from archsim.cli import _iter_json_or_ndjson_lines
 from archsim.cli import app as cli_app
 from archsim.evaluator import SigmaRule, load_sigma_rules_yaml, match_sigma_rule
-from archsim.exporters import export_events
+from archsim.exporters import event_to_record, export_events
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
 from archsim.guardrails import has_leak_marker, sanitize_actor_identity
 from archsim.llm import LLMConfig
@@ -216,3 +217,84 @@ def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: 
     )
     assert res_bad.exit_code != 0
     assert "Input Error" in res_bad.output
+
+
+def test_second_pass_audit_regressions():
+    # 1. Sigma anti-cheat blocks actor_category, actor_id, and correlation_id
+    for forbidden_field in ("actor_category", "actor_id", "correlation_id"):
+        with pytest.raises(ValueError, match="restricted"):
+            load_sigma_rules_yaml(
+                f"title: Cheat {forbidden_field}\n"
+                f"detection:\n  sel:\n    {forbidden_field}: x\n  condition: sel"
+            )
+
+    # 2. strip_labels=True neutralizes actor_category and hashes atk-* correlation_id across formats
+    atk_ev = SecurityEvent(
+        event_id="evt-strip-corr-1",
+        timestamp=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
+        log_source=LogSourceType.IDP_AUTH,
+        vendor="okta",
+        event_type="user_login",
+        action="user_login",
+        outcome="alert",
+        severity=Severity.HIGH,
+        actor_id="threat_ext_0001",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        username="threat_ext_user",
+        src_ip="198.51.100.55",
+        dst_component="idp_sso",
+        correlation_id="atk-external_attacker_0001-1234",
+        details={"app_name": "Admin Console"},
+        labels={"is_malicious": True, "mitre_technique": "T1078"},
+    )
+    rec_json = event_to_record(atk_ev, fmt="json", strip_labels=True)
+    assert rec_json["actor_category"] == "external_anonymous"
+    assert str(rec_json["correlation_id"]).startswith("corr_")
+    assert "atk-" not in json.dumps(rec_json)
+
+    rec_ocsf = event_to_record(atk_ev, fmt="ocsf", strip_labels=True)
+    assert rec_ocsf["actor"]["user"]["type"] == "external_anonymous"
+    assert str(rec_ocsf["metadata"]["correlation_uid"]).startswith("corr_")
+
+    rec_okta = event_to_record(atk_ev, fmt="okta", strip_labels=True)
+    assert str(rec_okta["transaction"]["id"]).startswith("corr_")
+
+    cef_line = to_cef_line(atk_ev, strip_labels=True)
+    assert "external_attacker" not in cef_line and "atk-" not in cef_line
+    syslog_line = to_syslog_line(atk_ev, strip_labels=True)
+    assert "external_attacker" not in syslog_line and "atk-" not in syslog_line
+
+    # 3. CLI _iter_json_or_ndjson_lines streams lazily in O(1) without draining ahead
+    ev_line = atk_ev.model_dump_json() + "\n"
+    consumed = 0
+
+    def _lazy_lines():
+        nonlocal consumed
+        yield "\n"
+        yield "\n"
+        for _ in range(5):
+            consumed += 1
+            yield ev_line
+
+    stream_it = _iter_json_or_ndjson_lines(_lazy_lines(), "lazy.ndjson", SecurityEvent)
+    first_ev = next(stream_it)
+    assert first_ev.event_id == "evt-strip-corr-1"
+    assert consumed == 1
+
+    # 4. /api/v1/simulate streams bounded events_slice while returning full summary counts
+    client = TestClient(app)
+    r_sim = client.post(
+        "/api/v1/simulate",
+        json={
+            "content": _DASHBOARD_EXAMPLES[0][4],
+            "format": "topology",
+            "scale": {"preset": "tiny", "total_actors": 15, "events_per_actor": 4.0, "seed": 9},
+            "max_events_returned": 3,
+            "use_llm": False,
+        },
+    )
+    assert r_sim.status_code == 200
+    body = r_sim.json()
+    assert body["events_returned"] == 3
+    assert body["events_truncated"] is True
+    assert body["summary"]["total_events"] > 3

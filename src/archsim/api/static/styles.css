@@ -1081,6 +1081,10 @@ kbd {
   fill: var(--accent);
 }
 
+.tl-stripped {
+  fill: var(--amber);
+}
+
 .tl-malicious {
   fill: var(--rose);
 }
@@ -1111,6 +1115,7 @@ kbd {
 }
 
 .dot-benign { background: var(--accent); }
+.dot-stripped { background: var(--amber); }
 .dot-malicious { background: var(--rose); }
 
 .filter-bar {
