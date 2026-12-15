@@ -10,6 +10,7 @@ from archsim.models import (
     ArchitectureSpec,
     AssetType,
     InfraComponent,
+    InfraEdge,
     LogSourceType,
     NetworkZone,
 )
@@ -105,6 +106,135 @@ def enrich_component(component: InfraComponent) -> InfraComponent:
     return component
 
 
+def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
+    """Clean invalid/dangling edges and infer missing security-tier connections for isolated assets."""
+    comp_by_id = {c.id: c for c in spec.components}
+    valid_edges: list[InfraEdge] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    connected_ids: set[str] = set()
+
+    for edge in spec.edges:
+        if edge.source == edge.target:
+            spec.warnings.append(f"Removed self-loop edge on '{edge.source}'.")
+            continue
+        if edge.source not in comp_by_id or edge.target not in comp_by_id:
+            spec.warnings.append(
+                f"Removed dangling edge '{edge.source} -> {edge.target}' referencing unknown component."
+            )
+            continue
+        pair = (edge.source, edge.target)
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+        valid_edges.append(edge)
+        connected_ids.add(edge.source)
+        connected_ids.add(edge.target)
+
+    by_type: dict[AssetType, list[InfraComponent]] = {}
+    for c in spec.components:
+        by_type.setdefault(c.type, []).append(c)
+
+    def _add_edge(src_id: str, dst_id: str, protocol: str, desc: str) -> None:
+        if src_id == dst_id or (src_id, dst_id) in seen_pairs:
+            return
+        seen_pairs.add((src_id, dst_id))
+        valid_edges.append(InfraEdge(source=src_id, target=dst_id, protocol=protocol, description=desc))
+        connected_ids.add(src_id)
+        connected_ids.add(dst_id)
+
+    def _first_of(types: tuple[AssetType, ...]) -> list[InfraComponent]:
+        for t in types:
+            if t in by_type:
+                return by_type[t]
+        return []
+
+    # 1. External Edge (WAF / CDN) -> DMZ Entry (ALB / API GW / Web App)
+    edge_front = by_type.get(AssetType.WAF, []) + by_type.get(AssetType.CDN, [])
+    dmz_targets = by_type.get(AssetType.LOAD_BALANCER, []) + by_type.get(AssetType.API_GATEWAY, [])
+    if not dmz_targets:
+        dmz_targets = by_type.get(AssetType.WEB_APP, [])
+    for src in edge_front:
+        for dst in dmz_targets:
+            if dst.id not in connected_ids or src.id not in connected_ids:
+                _add_edge(src.id, dst.id, "https", "Auto-inferred perimeter edge traffic")
+
+    # 2. DMZ Entry (ALB / API GW) -> Internal App Workloads (K8s / Web / Microservice / Container)
+    app_workloads = (
+        by_type.get(AssetType.KUBERNETES, [])
+        + by_type.get(AssetType.WEB_APP, [])
+        + by_type.get(AssetType.MICROSERVICE, [])
+        + by_type.get(AssetType.VM_SERVER, [])
+        + by_type.get(AssetType.SERVERLESS, [])
+    )
+    for src in by_type.get(AssetType.LOAD_BALANCER, []) + by_type.get(AssetType.API_GATEWAY, []):
+        if src.id not in connected_ids or not any(e.source == src.id for e in valid_edges):
+            for dst in app_workloads[:2]:
+                _add_edge(src.id, dst.id, "https", "Auto-inferred ingress to application tier")
+
+    # 3. Internal App Workloads -> Data & Secrets (DB / Cache / S3 / Secrets / Queue)
+    primary_app = app_workloads[0] if app_workloads else None
+    if primary_app:
+        for dst in by_type.get(AssetType.DATABASE, []):
+            if dst.id not in connected_ids:
+                _add_edge(primary_app.id, dst.id, "tcp/5432", "Auto-inferred app to database")
+        for dst in by_type.get(AssetType.CACHE, []):
+            if dst.id not in connected_ids:
+                _add_edge(primary_app.id, dst.id, "tcp/6379", "Auto-inferred app to cache")
+        for dst in by_type.get(AssetType.OBJECT_STORAGE, []):
+            if dst.id not in connected_ids:
+                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to object storage")
+        for dst in by_type.get(AssetType.SECRETS_MANAGER, []):
+            if dst.id not in connected_ids:
+                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to secrets manager")
+        for dst in by_type.get(AssetType.DATA_WAREHOUSE, []):
+            if dst.id not in connected_ids:
+                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to data warehouse")
+
+    # 4. Remote Access & Ops: VPN -> Bastion -> App/DB, CI/CD -> App
+    bastions = by_type.get(AssetType.BASTION, [])
+    for vpn in by_type.get(AssetType.VPN, []):
+        if vpn.id not in connected_ids:
+            targets = bastions or app_workloads[:1]
+            for dst in targets:
+                _add_edge(vpn.id, dst.id, "tcp/443", "Auto-inferred VPN to management/internal")
+    for bastion in bastions:
+        if bastion.id not in connected_ids and primary_app:
+            _add_edge(bastion.id, primary_app.id, "ssh", "Auto-inferred bastion admin access")
+    for cicd in by_type.get(AssetType.CICD, []):
+        if cicd.id not in connected_ids and primary_app:
+            _add_edge(cicd.id, primary_app.id, "https", "Auto-inferred CI/CD deployment")
+
+    # 5. Corporate & Identity: Email -> Workstation -> EDR, IdP -> IAM
+    workstations = by_type.get(AssetType.WORKSTATION, [])
+    edrs = by_type.get(AssetType.EDR, [])
+    for email_gw in by_type.get(AssetType.EMAIL_GATEWAY, []):
+        if email_gw.id not in connected_ids and workstations:
+            _add_edge(email_gw.id, workstations[0].id, "smtp", "Auto-inferred email delivery to endpoints")
+    for ws in workstations:
+        for edr in edrs:
+            if ws.id not in connected_ids or edr.id not in connected_ids:
+                _add_edge(ws.id, edr.id, "https", "Auto-inferred EDR telemetry agent")
+        if ws.id not in connected_ids:
+            for idp in _first_of((AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY)):
+                _add_edge(ws.id, idp.id, "https", "Auto-inferred corporate SSO login")
+    for idp in by_type.get(AssetType.IDP_SSO, []) + by_type.get(AssetType.ACTIVE_DIRECTORY, []):
+        if idp.id not in connected_ids:
+            iam_targets = by_type.get(AssetType.IAM, []) or app_workloads[:1]
+            for dst in iam_targets:
+                _add_edge(idp.id, dst.id, "saml/oidc", "Auto-inferred identity federation")
+
+    # 6. SIEM log aggregation (connect primary security/app sensor if SIEM is isolated)
+    for siem in by_type.get(AssetType.SIEM, []):
+        if siem.id not in connected_ids:
+            feeders = edrs[:1] or edge_front[:1] or by_type.get(AssetType.IAM, [])[:1] or (
+                [primary_app] if primary_app else []
+            )
+            for src in feeders:
+                _add_edge(src.id, siem.id, "syslog/https", "Auto-inferred security telemetry ingestion")
+
+    spec.edges = valid_edges
+
+
 def enrich_architecture(spec: ArchitectureSpec) -> ArchitectureSpec:
     """Normalize components, assign fixed IPs/FQDNs, infer implicit assets, and aggregate log sources."""
     if not spec.environments:
@@ -158,6 +288,7 @@ def enrich_architecture(spec: ArchitectureSpec) -> ArchitectureSpec:
             comp.fqdn = _assign_component_fqdn(comp, default_env, used_fqdns)
 
     spec.components = normalized
+    _auto_heal_and_infer_edges(spec)
 
     log_sources: set[LogSourceType] = set()
     for comp in spec.components:

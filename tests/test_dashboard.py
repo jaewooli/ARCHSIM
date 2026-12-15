@@ -76,7 +76,7 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     # ARTEX Console navigation views & interactive tools present
     for expected_id in ("activity-feed", "severity-strip", "zone-filter-pills", "cmd-palette-modal", "btn-theme-toggle"):
         assert expected_id in html_ids
-    for view_name in ("dashboard", "graph", "events", "mitre", "benchmark", "scope"):
+    for view_name in ("dashboard", "graph", "events", "mitre", "scope"):
         assert f'data-view="{view_name}"' in html and f'id="view-{view_name}"' in html
 
 
@@ -179,3 +179,47 @@ def test_dashboard_e2e_api_workflow_across_formats():
     assert r_bm.status_code == 200, r_bm.text
     bm = r_bm.json()
     assert bm["rules_evaluated"] == 7 and bm["total_events"] > 0
+
+
+def test_topology_generate_endpoint_returns_valid_yaml_and_architecture():
+    client = TestClient(app_mod.app)
+    resp = client.post(
+        "/api/v1/topology/generate",
+        json={
+            "prompt": "AWS fintech service with WAF, ALB, EKS cluster, PostgreSQL RDS, S3 bucket, Okta SSO, and CrowdStrike EDR.",
+            "use_llm": False,
+        },
+    )
+    assert resp.status_code == 200
+    data = resp.json()
+    assert "components:" in data["yaml"]
+    assert data["component_count"] >= 5
+    assert data["used_llm"] is False
+    assert len(data["architecture"]["components"]) == data["component_count"]
+
+
+def test_runtime_llm_config_switch_without_restart_and_no_key_leak():
+    client = TestClient(app_mod.app)
+
+    r_init = client.get("/api/v1/llm/status")
+    assert r_init.status_code == 200
+    assert r_init.json()["mode"] == "rule"
+
+    r_ollama = client.post("/api/v1/llm/config", json={"mode": "ollama", "model": "llama3.1:latest"})
+    assert r_ollama.status_code == 200
+    assert r_ollama.json()["llm_enabled"] is True
+    assert r_ollama.json()["llm_model"] == "llama3.1:latest"
+    assert client.get("/health").json()["llm_enabled"] is True
+
+    r_gem = client.post(
+        "/api/v1/llm/config",
+        json={"mode": "gemini", "api_key": "AIza-secret-test-key", "model": "gemini-2.5-flash"},
+    )
+    assert r_gem.status_code == 200
+    assert "AIza-secret-test-key" not in r_gem.text
+    assert client.get("/health").json()["llm_model"] == "gemini-2.5-flash"
+
+    r_rule = client.post("/api/v1/llm/config", json={"mode": "rule"})
+    assert r_rule.status_code == 200
+    assert r_rule.json()["llm_enabled"] is False
+    assert client.get("/health").json()["llm_enabled"] is False

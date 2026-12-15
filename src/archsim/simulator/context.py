@@ -112,21 +112,28 @@ class TopologyContext:
         preferred_asset_types: tuple[AssetType, ...] = (),
     ) -> tuple[InfraComponent | None, str, str, str]:
         """Resolve an internal threat target component with fixed IP/FQDN."""
-        exact = self.by_id.get(fallback_comp)
-        if exact is not None and source in exact.log_sources:
-            return exact, exact.vendor, exact.id, exact.ip_address or fallback_ip
-
         candidates = self.by_log_source.get(source, [])
         if candidates:
             for asset_type in preferred_asset_types:
-                for comp in candidates:
-                    if comp.type == asset_type:
-                        return comp, comp.vendor, comp.id, comp.ip_address or fallback_ip
+                typed = [comp for comp in candidates if comp.type == asset_type]
+                if typed:
+                    for comp in typed:
+                        if comp.id == fallback_comp:
+                            return comp, comp.vendor, comp.id, comp.ip_address or fallback_ip
+                    comp = typed[0]
+                    return comp, comp.vendor, comp.id, comp.ip_address or fallback_ip
+            exact = self.by_id.get(fallback_comp)
+            if exact is not None and source in exact.log_sources:
+                return exact, exact.vendor, exact.id, exact.ip_address or fallback_ip
             for comp in candidates:
                 if comp.vendor == fallback_vendor:
                     return comp, comp.vendor, comp.id, comp.ip_address or fallback_ip
             comp = candidates[0]
             return comp, comp.vendor, comp.id, comp.ip_address or fallback_ip
+
+        exact = self.by_id.get(fallback_comp)
+        if exact is not None and source in exact.log_sources:
+            return exact, exact.vendor, exact.id, exact.ip_address or fallback_ip
 
         return None, fallback_vendor, fallback_comp, fallback_ip
 

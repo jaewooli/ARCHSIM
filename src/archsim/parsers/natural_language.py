@@ -18,6 +18,13 @@ from archsim.models import (
 )
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.topology import _coerce_asset_type, parse_topology_dict
+from archsim.verifier import (
+    FORBIDDEN_EDGE_TYPE_PAIRS,
+    VerificationReport,
+    extract_excluded_asset_types,
+    repair_topology_deterministic,
+    verify_topology,
+)
 
 
 @dataclass(frozen=True)
@@ -309,7 +316,13 @@ def build_nl_architecture_system_prompt() -> str:
         "2. Capture multiple instances and distinct environments accurately with unique component IDs "
         "and appropriate tags (e.g. {\"env\": \"prod\"}).\n"
         "3. Every edge's source and target MUST reference an id present in components.\n"
-        "4. Return ONLY valid JSON with no markdown or extra commentary."
+        "4. Security-tier edge hygiene: route traffic logically (e.g., WAF/CDN -> ALB/API_GW -> "
+        "K8s/Web/Microservice -> Database/S3/Vault). NEVER connect WAF/CDN/Email_Gateway directly to "
+        "Database, Object_Storage, or Secrets_Manager.\n"
+        "5. Exposure hygiene: keep database, secrets_manager, and data_warehouse as 'restricted' "
+        "unless the user explicitly asks for an insecure/publicly exposed store.\n"
+        "6. Connect every component with realistic edges so no node is orphaned.\n"
+        "7. Return ONLY valid JSON with no markdown or extra commentary."
     )
 
 
@@ -435,6 +448,98 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
                 )
             )
 
+    # Archetype completion when a vague prompt yields < 2 explicit components
+    _ARCHETYPE_DEFAULTS: tuple[tuple[tuple[str, ...], tuple[AssetType, ...]], ...] = (
+        (
+            ("핀테크", "결제", "금융", "은행", "fintech", "payment", "banking"),
+            (
+                AssetType.WAF,
+                AssetType.LOAD_BALANCER,
+                AssetType.API_GATEWAY,
+                AssetType.KUBERNETES,
+                AssetType.DATABASE,
+                AssetType.OBJECT_STORAGE,
+                AssetType.SECRETS_MANAGER,
+                AssetType.IDP_SSO,
+                AssetType.IAM,
+                AssetType.EDR,
+                AssetType.SIEM,
+            ),
+        ),
+        (
+            ("병원", "의료", "emr", "환자", "hospital", "healthcare", "clinic"),
+            (
+                AssetType.WAF,
+                AssetType.LOAD_BALANCER,
+                AssetType.WEB_APP,
+                AssetType.DATABASE,
+                AssetType.OBJECT_STORAGE,
+                AssetType.VPN,
+                AssetType.EMAIL_GATEWAY,
+                AssetType.IDP_SSO,
+                AssetType.EDR,
+                AssetType.SIEM,
+            ),
+        ),
+        (
+            ("쇼핑몰", "이커머스", "커머스", "ecommerce", "e-commerce", "shop", "store"),
+            (
+                AssetType.CDN,
+                AssetType.WAF,
+                AssetType.LOAD_BALANCER,
+                AssetType.WEB_APP,
+                AssetType.MICROSERVICE,
+                AssetType.DATABASE,
+                AssetType.CACHE,
+                AssetType.OBJECT_STORAGE,
+                AssetType.CICD,
+            ),
+        ),
+        (
+            ("사내망", "기업", "회사", "스타트업", "startup", "enterprise", "saas", "플랫폼", "platform"),
+            (
+                AssetType.WAF,
+                AssetType.LOAD_BALANCER,
+                AssetType.KUBERNETES,
+                AssetType.DATABASE,
+                AssetType.OBJECT_STORAGE,
+                AssetType.IDP_SSO,
+                AssetType.VPN,
+                AssetType.BASTION,
+                AssetType.EDR,
+                AssetType.CICD,
+            ),
+        ),
+    )
+    excluded_types = extract_excluded_asset_types(text)
+    if excluded_types:
+        filtered = [c for c in components if c.type not in excluded_types]
+        if filtered or len(components) > 1:
+            components = filtered
+
+    if len(components) < 2:
+        existing_types = {c.type for c in components}
+        rule_by_type = {r.asset_type: r for r in NL_RULES}
+        for keywords, archetype_assets in _ARCHETYPE_DEFAULTS:
+            if any(kw in lowered for kw in keywords):
+                for atype in archetype_assets:
+                    if atype in existing_types or atype in excluded_types:
+                        continue
+                    rule_obj = rule_by_type.get(atype)
+                    meta = ASSET_CATALOG[atype]
+                    components.append(
+                        InfraComponent(
+                            id=rule_obj.comp_id if rule_obj else atype.value,
+                            name=rule_obj.default_name if rule_obj else atype.value,
+                            type=atype,
+                            zone=meta.default_zone,
+                            vendor=rule_obj.default_vendor if rule_obj else meta.default_vendor,
+                            exposure=meta.default_exposure,
+                        )
+                    )
+                    existing_types.add(atype)
+                break
+
     # Infer logical edges across architectural tiers
     edges: list[InfraEdge] = []
     by_type = {c.type: c.id for c in components}
@@ -476,6 +581,79 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
     return enrich_architecture(spec)
 
 
+def _resolve_llm_client(
+    llm_client: LLMClient | None,
+    use_llm: bool,
+    allow_fallback: bool,
+) -> tuple[LLMClient | None, str | None]:
+    if not use_llm:
+        return None, None
+    if llm_client is not None:
+        return llm_client, None
+    try:
+        cfg = LLMConfig.from_env()
+    except LLMError as exc:
+        if not allow_fallback:
+            raise
+        return None, f"LLM configuration invalid ({exc}); fell back to rule-based NL parser."
+    if cfg is None:
+        if not allow_fallback:
+            raise LLMError("LLM parsing requested in strict mode, but no LLM API key or base URL is configured.")
+        return None, None
+    return OpenAICompatibleLLMClient(cfg), None
+
+
+def generate_topology_with_harness(
+    text: str,
+    name: str = "Natural Language Architecture",
+    llm_client: LLMClient | None = None,
+    use_llm: bool = True,
+    allow_fallback: bool = True,
+) -> tuple[ArchitectureSpec, VerificationReport]:
+    """Generate an ArchitectureSpec from natural language with formal verification & 1-shot LLM repair."""
+    client, config_warn = _resolve_llm_client(llm_client, use_llm, allow_fallback)
+    repair_attempts = 0
+    spec: ArchitectureSpec
+
+    if client is None:
+        spec = _parse_natural_language_rules(text, name=name)
+        if config_warn:
+            spec.warnings.append(config_warn)
+    else:
+        try:
+            spec = parse_natural_language_with_llm(text, client, name=name)
+        except (LLMError, ValueError, TypeError) as exc:
+            if not allow_fallback:
+                raise
+            spec = _parse_natural_language_rules(text, name=name)
+            spec.warnings.append(f"LLM parsing failed ({exc}); fell back to rule-based NL parser.")
+            client = None
+
+    report = verify_topology(spec, user_prompt=text)
+    if not report.passed and client is not None:
+        repair_attempts = 1
+        err_summary = "; ".join(f"[{e.code}] {e.message}" for e in report.errors[:6])
+        forbidden_hint = ", ".join(f"{a.value}->{b.value}" for a, b in sorted(FORBIDDEN_EDGE_TYPE_PAIRS, key=lambda p: (p[0].value, p[1].value)))
+        repair_prompt = (
+            f"Original infrastructure request:\n{text}\n\n"
+            f"Your previous JSON output violated these formal invariants:\n{err_summary}\n"
+            f"Never create forbidden edges ({forbidden_hint}) and strictly omit any asset explicitly excluded.\n"
+            "Return ONLY the corrected full JSON object."
+        )
+        try:
+            spec = parse_natural_language_with_llm(repair_prompt, client, name=name)
+        except (LLMError, ValueError, TypeError) as exc:
+            if not allow_fallback:
+                raise
+            spec.warnings.append(f"LLM 1-shot topology repair failed ({exc}); applying deterministic repair.")
+
+    spec, det_repairs = repair_topology_deterministic(spec, user_prompt=text)
+    final_report = verify_topology(spec, user_prompt=text)
+    final_report.repairs = det_repairs
+    final_report.repair_attempts = repair_attempts
+    return spec, final_report
+
+
 def parse_natural_language(
     text: str,
     name: str = "Natural Language Architecture",
@@ -484,32 +662,11 @@ def parse_natural_language(
     allow_fallback: bool = True,
 ) -> ArchitectureSpec:
     """Parse natural language architecture using LLM first, falling back to rules when offline/unconfigured."""
-    if not use_llm:
-        return _parse_natural_language_rules(text, name=name)
-
-    client = llm_client
-    if client is None:
-        try:
-            cfg = LLMConfig.from_env()
-        except LLMError as exc:
-            if not allow_fallback:
-                raise
-            spec = _parse_natural_language_rules(text, name=name)
-            spec.warnings.append(f"LLM configuration invalid ({exc}); fell back to rule-based NL parser.")
-            return spec
-        if cfg is not None:
-            client = OpenAICompatibleLLMClient(cfg)
-
-    if client is None:
-        if not allow_fallback:
-            raise LLMError("LLM parsing requested in strict mode, but no LLM API key or base URL is configured.")
-        return _parse_natural_language_rules(text, name=name)
-
-    try:
-        return parse_natural_language_with_llm(text, client, name=name)
-    except (LLMError, ValueError, TypeError) as exc:
-        if not allow_fallback:
-            raise
-        spec = _parse_natural_language_rules(text, name=name)
-        spec.warnings.append(f"LLM parsing failed ({exc}); fell back to rule-based NL parser.")
-        return spec
+    spec, _ = generate_topology_with_harness(
+        text,
+        name=name,
+        llm_client=llm_client,
+        use_llm=use_llm,
+        allow_fallback=allow_fallback,
+    )
+    return spec

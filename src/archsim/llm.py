@@ -62,6 +62,24 @@ def _is_official_provider_base(base_url: str, expected_host: str) -> bool:
     return host == expected_host
 
 
+_RUNTIME_OVERRIDE_SET: bool = False
+_RUNTIME_OVERRIDE_CFG: LLMConfig | None = None
+
+
+def set_runtime_llm_config(cfg: LLMConfig | None) -> None:
+    """Apply an in-memory runtime LLM override without mutating os.environ or .env."""
+    global _RUNTIME_OVERRIDE_SET, _RUNTIME_OVERRIDE_CFG
+    _RUNTIME_OVERRIDE_SET = True
+    _RUNTIME_OVERRIDE_CFG = cfg
+
+
+def clear_runtime_llm_config() -> None:
+    """Clear any in-memory runtime LLM override and revert to env/.env resolution."""
+    global _RUNTIME_OVERRIDE_SET, _RUNTIME_OVERRIDE_CFG
+    _RUNTIME_OVERRIDE_SET = False
+    _RUNTIME_OVERRIDE_CFG = None
+
+
 class LLMConfig(BaseModel):
     """Configuration for any OpenAI-compatible chat completions endpoint."""
 
@@ -79,7 +97,10 @@ class LLMConfig(BaseModel):
         load_dotenv: bool = True,
         dotenv_path: Path | None = None,
     ) -> LLMConfig | None:
-        """Resolve LLM configuration from environment/.env, or return None if unconfigured/disabled."""
+        """Resolve LLM configuration from runtime override or environment/.env, or return None if disabled."""
+        if load_dotenv and dotenv_path is None and _RUNTIME_OVERRIDE_SET:
+            return _RUNTIME_OVERRIDE_CFG
+
         if _is_truthy(os.getenv("ARCHSIM_LLM_DISABLED")):
             return None
 

@@ -59,9 +59,18 @@ class CustomScenarioStep(BaseModel):
     outcome: Literal["success", "failure", "blocked", "alert"] = "alert"
     severity: Severity = Severity.HIGH
     delay_seconds: int = Field(default=30, ge=0, le=3600)
+    target_component: str | None = Field(default=None, max_length=64)
     preferred_asset_types: list[AssetType] = Field(default_factory=list)
     os_filter: Literal["any", "windows", "macos", "linux"] = "any"
     details: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("target_component")
+    @classmethod
+    def _clean_target_component(cls, val: str | None) -> str | None:
+        if val is None:
+            return None
+        cleaned = _no_crlf(val.strip(), "target_component")
+        return cleaned or None
 
     @field_validator("mitre_tactic", "action")
     @classmethod
@@ -298,24 +307,58 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
 
     # Strictly ordered by MITRE ATT&CK kill-chain phase:
     # 1. Initial Access
+    will_pivot_inward = any(
+        k in low for k in ("k8s", "kubernetes", "pod", "컨테이너", "쿠버네티스", "kms", "iam", "권한", "role", "secret", "vault", "키", "s3", "bucket", "storage", "스토리지", "버킷", "db", "sql", "database", "데이터베이스", "유출", "exfil")
+    )
     if any(k in low for k in ("web", "waf", "http", "api", "ssrf", "웹", "브루트", "탈취", "외부")) and (
         LogSourceType.HTTP_ACCESS in detected or LogSourceType.WAF in detected
     ):
         http_src = LogSourceType.WAF if LogSourceType.WAF in detected else LogSourceType.HTTP_ACCESS
-        steps.append(
-            CustomScenarioStep(
-                log_source=http_src,
-                mitre_tactic="Initial Access",
-                mitre_technique="T1190",
-                event_type="custom_api_exploit",
-                action="block" if http_src == LogSourceType.WAF else "post",
-                outcome="blocked" if http_src == LogSourceType.WAF else "alert",
-                severity=Severity.HIGH,
-                delay_seconds=0,
-                preferred_asset_types=[AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.WEB_APP, AssetType.API_GATEWAY],
-                details={"http_method": "POST", "uri_path": "/api/v1/export", "status_code": 403 if http_src == LogSourceType.WAF else 200},
+        if http_src == LogSourceType.WAF:
+            steps.append(
+                CustomScenarioStep(
+                    log_source=LogSourceType.WAF,
+                    mitre_tactic="Initial Access",
+                    mitre_technique="T1190",
+                    event_type="custom_api_exploit",
+                    action="block" if not will_pivot_inward else "allow",
+                    outcome="blocked" if not will_pivot_inward else "alert",
+                    severity=Severity.HIGH,
+                    delay_seconds=0,
+                    preferred_asset_types=[AssetType.WAF, AssetType.CDN],
+                    details={"http_method": "POST", "uri_path": "/api/v1/export", "status_code": 403 if not will_pivot_inward else 200},
+                )
             )
-        )
+            if will_pivot_inward and LogSourceType.HTTP_ACCESS in detected:
+                steps.append(
+                    CustomScenarioStep(
+                        log_source=LogSourceType.HTTP_ACCESS,
+                        mitre_tactic="Initial Access",
+                        mitre_technique="T1190",
+                        event_type="custom_app_exploit",
+                        action="post",
+                        outcome="alert",
+                        severity=Severity.HIGH,
+                        delay_seconds=25,
+                        preferred_asset_types=[AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, AssetType.WEB_APP],
+                        details={"http_method": "POST", "uri_path": "/api/v1/export", "status_code": 200},
+                    )
+                )
+        else:
+            steps.append(
+                CustomScenarioStep(
+                    log_source=LogSourceType.HTTP_ACCESS,
+                    mitre_tactic="Initial Access",
+                    mitre_technique="T1190",
+                    event_type="custom_api_exploit",
+                    action="post",
+                    outcome="alert",
+                    severity=Severity.HIGH,
+                    delay_seconds=0,
+                    preferred_asset_types=[AssetType.API_GATEWAY, AssetType.LOAD_BALANCER, AssetType.WEB_APP],
+                    details={"http_method": "POST", "uri_path": "/api/v1/export", "status_code": 200},
+                )
+            )
 
     # 2. Execution / Privilege Escalation
     if any(k in low for k in ("k8s", "kubernetes", "pod", "컨테이너", "쿠버네티스")) and LogSourceType.K8S_AUDIT in detected:
@@ -430,6 +473,44 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
+    # Ensure external_attacker always enters through an exposed perimeter asset when one exists
+    if actor_cat == ActorCategory.EXTERNAL_ATTACKER and steps:
+        first_comp_types = {c.type for c in spec.components if steps[0].log_source in c.log_sources}
+        public_types = {AssetType.WAF, AssetType.CDN, AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, AssetType.WEB_APP, AssetType.IDP_SSO, AssetType.VPN, AssetType.EMAIL_GATEWAY}
+        if not (first_comp_types & public_types):
+            if LogSourceType.IDP_AUTH in detected:
+                steps.insert(
+                    0,
+                    CustomScenarioStep(
+                        log_source=LogSourceType.IDP_AUTH,
+                        mitre_tactic="Initial Access",
+                        mitre_technique="T1078",
+                        event_type="custom_stolen_sso_login",
+                        action="user_login",
+                        outcome="alert",
+                        severity=Severity.HIGH,
+                        delay_seconds=0,
+                        preferred_asset_types=[AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY],
+                        details={"app_name": "{service}", "mfa_method": "push_fatigue"},
+                    ),
+                )
+            elif LogSourceType.HTTP_ACCESS in detected:
+                steps.insert(
+                    0,
+                    CustomScenarioStep(
+                        log_source=LogSourceType.HTTP_ACCESS,
+                        mitre_tactic="Initial Access",
+                        mitre_technique="T1190",
+                        event_type="custom_perimeter_entry",
+                        action="post",
+                        outcome="alert",
+                        severity=Severity.HIGH,
+                        delay_seconds=0,
+                        preferred_asset_types=[AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, AssetType.WEB_APP],
+                        details={"http_method": "POST", "uri_path": "/api/v1/auth", "status_code": 200},
+                    ),
+                )
+
     steps[0].delay_seconds = 0
     for step in steps[1:]:
         if step.delay_seconds < 25:
@@ -454,8 +535,9 @@ Return a SINGLE JSON object matching this schema:
   "required_any_assets": ["database", "object_storage"],
   "steps": [
     {
-      "log_source": "valid log_source from architecture",
-      "mitre_tactic": "Collection",
+      "target_component": "exact component id from input architecture",
+      "log_source": "exact log_source supported by that component",
+      "mitre_tactic": "Reconnaissance | Initial Access | Execution | Persistence | Privilege Escalation | Defense Evasion | Credential Access | Discovery | Lateral Movement | Collection | Command and Control | Exfiltration | Impact",
       "mitre_technique": "T1530",
       "event_type": "lowercase_slug",
       "action": "select | GetObject | ecr:PutImage | ...",
@@ -468,10 +550,13 @@ Return a SINGLE JSON object matching this schema:
   ]
 }
 
-Strict rules:
+Strict closed-world & causality rules:
 - actor_category MUST be one of external_attacker, compromised_endpoint, insider_threat, compromised_service.
+- Every step MUST pick target_component from the provided components list AND a log_source supported by that exact component.
+- If actor_category is external_attacker, Step 1 MUST target a public/DMZ entry component (e.g. WAF/CDN before ALB/Web).
+- Do NOT advance inward to restricted/internal assets after an outcome='blocked' or 'failure' step unless another valid foothold or credential step succeeded.
+- Never place Exfiltration or Impact before establishing access/foothold.
 - mitre_technique MUST match Txxxx or Txxxx.xxx.
-- Use ONLY log_sources present in the input architecture.
 - You may use placeholders {domain}, {user}, {db_name}, {bucket}, {namespace}, {service} inside string details.
 - Never put .exe or C:\\ in steps with os_filter macos/linux, and never emit invalid DNS domains.
 Return ONLY raw JSON without markdown fences."""
@@ -492,6 +577,7 @@ def _sanitize_llm_scenario_payload(
     raw: Any,
     fallback: CustomAttackScenario,
     allowed_log_sources: set[LogSourceType] | None = None,
+    valid_component_ids: set[str] | None = None,
 ) -> CustomAttackScenario:
     if not isinstance(raw, dict):
         return fallback
@@ -539,6 +625,8 @@ def _sanitize_llm_scenario_payload(
                 step = CustomScenarioStep.model_validate(raw_step)
             except ValidationError:
                 continue
+            if step.target_component and valid_component_ids is not None and step.target_component not in valid_component_ids:
+                step = step.model_copy(update={"target_component": None})
             if allowed_log_sources and step.log_source not in allowed_log_sources:
                 continue
             if _step_has_leak_marker(step):
@@ -558,6 +646,114 @@ def _sanitize_llm_scenario_payload(
     )
 
 
+def generate_scenario_with_harness(
+    prompt: str,
+    spec: ArchitectureSpec,
+    llm_client: LLMClient | None = None,
+    use_llm: bool = True,
+    allow_fallback: bool = True,
+) -> tuple[CustomAttackScenario, Any]:
+    """Compile a CustomAttackScenario with closed-world context, formal verification & 1-shot LLM repair."""
+    from archsim.verifier import verify_custom_scenario
+
+    cleaned_prompt = prompt.strip()
+    if not cleaned_prompt:
+        raise ValueError("Custom scenario prompt must not be empty.")
+
+    fallback = build_fallback_custom_scenario(cleaned_prompt, spec)
+    if not use_llm:
+        report = verify_custom_scenario(fallback, spec)
+        return fallback, report
+
+    client = llm_client
+    if client is None:
+        try:
+            cfg = LLMConfig.from_env()
+        except (LLMError, ValueError, TypeError) as exc:
+            if allow_fallback:
+                return fallback, verify_custom_scenario(fallback, spec)
+            raise LLMError(str(exc)) from exc
+        if cfg is None:
+            if allow_fallback:
+                return fallback, verify_custom_scenario(fallback, spec)
+            raise LLMError("LLM is disabled or unconfigured (strict_llm=True).")
+        client = OpenAICompatibleLLMClient(cfg)
+
+    payload: dict[str, Any] = {
+        "prompt": cleaned_prompt,
+        "architecture": spec.name,
+        "detected_log_sources": [ls.value for ls in spec.detected_log_sources],
+        "components": [
+            {
+                "id": c.id,
+                "type": c.type.value,
+                "zone": c.zone.value,
+                "exposure": c.exposure,
+                "log_sources": [ls.value for ls in c.log_sources],
+            }
+            for c in spec.components[:30]
+        ],
+        "edges": [
+            {"source": e.source, "target": e.target, "protocol": e.protocol}
+            for e in spec.edges[:50]
+        ],
+    }
+    valid_ids = {c.id for c in spec.components}
+    allowed_sources = set(spec.detected_log_sources)
+
+    try:
+        raw = client.complete_json(_DSL_SYSTEM_PROMPT, json.dumps(payload, ensure_ascii=False))
+    except LLMError:
+        if allow_fallback:
+            return fallback, verify_custom_scenario(fallback, spec)
+        raise
+
+    scenario = _sanitize_llm_scenario_payload(
+        raw,
+        fallback,
+        allowed_log_sources=allowed_sources,
+        valid_component_ids=valid_ids,
+    )
+    report = verify_custom_scenario(scenario, spec)
+    if not report.passed:
+        repair_attempts = 1
+        err_summary = [{"code": e.code, "target": e.target, "message": e.message} for e in report.errors[:6]]
+        repair_payload = {
+            **payload,
+            "previous_invalid_scenario": scenario.model_dump(mode="json"),
+            "invariant_violations": err_summary,
+            "instruction": "Fix ONLY the violating steps while staying inside closed-world components/log_sources/edges.",
+        }
+        try:
+            raw_repaired = client.complete_json(_DSL_SYSTEM_PROMPT, json.dumps(repair_payload, ensure_ascii=False))
+            repaired_sc = _sanitize_llm_scenario_payload(
+                raw_repaired,
+                fallback,
+                allowed_log_sources=allowed_sources,
+                valid_component_ids=valid_ids,
+            )
+            repaired_rep = verify_custom_scenario(repaired_sc, spec)
+            if repaired_rep.passed:
+                repaired_rep.repair_attempts = repair_attempts
+                repaired_rep.repairs = [
+                    f"1-shot LLM repair resolved {len(report.errors)} scenario invariant error(s)"
+                ]
+                return repaired_sc, repaired_rep
+        except LLMError:
+            if not allow_fallback:
+                raise
+
+        # Deterministic safe fallback when LLM output remains logically invalid
+        fb_report = verify_custom_scenario(fallback, spec)
+        fb_report.repair_attempts = repair_attempts
+        fb_report.repairs = [
+            f"Reverted to verified topology-grounded chain after LLM violation(s): {report.errors[0].code}"
+        ]
+        return fallback, fb_report
+
+    return scenario, report
+
+
 def generate_custom_scenario_from_prompt(
     prompt: str,
     spec: ArchitectureSpec,
@@ -566,43 +762,11 @@ def generate_custom_scenario_from_prompt(
     allow_fallback: bool = True,
 ) -> CustomAttackScenario:
     """Compile a natural-language attack description into a guarded CustomAttackScenario."""
-    cleaned_prompt = prompt.strip()
-    if not cleaned_prompt:
-        raise ValueError("Custom scenario prompt must not be empty.")
-
-    fallback = build_fallback_custom_scenario(cleaned_prompt, spec)
-    if not use_llm:
-        return fallback
-
-    client = llm_client
-    if client is None:
-        try:
-            cfg = LLMConfig.from_env()
-        except (LLMError, ValueError, TypeError) as exc:
-            if allow_fallback:
-                return fallback
-            raise LLMError(str(exc)) from exc
-        if cfg is None:
-            if allow_fallback:
-                return fallback
-            raise LLMError("LLM is disabled or unconfigured (strict_llm=True).")
-        client = OpenAICompatibleLLMClient(cfg)
-
-    payload = {
-        "prompt": cleaned_prompt,
-        "architecture": spec.name,
-        "detected_log_sources": [ls.value for ls in spec.detected_log_sources],
-        "components": [{"id": c.id, "type": c.type.value} for c in spec.components[:25]],
-    }
-    try:
-        raw = client.complete_json(_DSL_SYSTEM_PROMPT, json.dumps(payload, ensure_ascii=False))
-    except LLMError:
-        if allow_fallback:
-            return fallback
-        raise
-
-    return _sanitize_llm_scenario_payload(
-        raw,
-        fallback,
-        allowed_log_sources=set(spec.detected_log_sources),
+    scenario, _ = generate_scenario_with_harness(
+        prompt,
+        spec,
+        llm_client=llm_client,
+        use_llm=use_llm,
+        allow_fallback=allow_fallback,
     )
+    return scenario

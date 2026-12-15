@@ -1,4 +1,4 @@
-# archsim (`v1.0.0`)
+# archsim (`v1.1.0`)
 
 **Infrastructure-Driven Mock Security Actor Predictor, Multi-Format Security Telemetry Simulator & Detection Benchmark Engine**
 
@@ -71,7 +71,7 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /` | Interactive ArchSim SOC Studio Web Dashboard |
-| `GET /health` | Health, release version (`1.0.0`), and LLM configuration status |
+| `GET /health` | Health, release version (`1.1.0`), and LLM configuration status |
 | `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
 | `GET /api/v1/examples` | Built-in example topologies and sample Sigma detection rule YAML |
 | `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |

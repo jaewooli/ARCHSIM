@@ -298,3 +298,53 @@ def test_second_pass_audit_regressions():
     assert body["events_returned"] == 3
     assert body["events_truncated"] is True
     assert body["summary"]["total_events"] > 3
+
+
+def test_topology_auto_healing_and_attack_order_invariants():
+    # 1. Universal auto-healing infers missing security-tier edges for edge-less user topologies
+    raw_yaml = (
+        "name: MinimalUserSaaS\n"
+        "components:\n"
+        "  - id: edge_waf\n    type: waf\n    exposure: public\n"
+        "  - id: public_alb\n    type: load_balancer\n    exposure: public\n"
+        "  - id: prod_eks\n    type: kubernetes\n    exposure: internal\n"
+        "  - id: prod_rds\n    type: database\n    exposure: restricted\n"
+        "  - id: corp_email\n    type: email_gateway\n    exposure: public\n"
+        "  - id: corp_edr\n    type: edr\n    exposure: internal\n"
+    )
+    spec = parse_architecture_text(raw_yaml, fmt="topology", use_llm=False)
+    edge_pairs = {(e.source, e.target) for e in spec.edges}
+    assert ("edge_waf", "public_alb") in edge_pairs
+    assert ("public_alb", "prod_eks") in edge_pairs
+    assert ("prod_eks", "prod_rds") in edge_pairs
+    assert ("corp_email", "corporate_workstations") in edge_pairs
+    assert ("corporate_workstations", "corp_edr") in edge_pairs
+
+    # 2. web_exploit_and_bruteforce hits WAF strictly BEFORE Load Balancer when both exist
+    scale_web = ScaleConfig(
+        preset="tiny",
+        total_actors=15,
+        threat_ratio=0.15,
+        attack_scenarios=["web_exploit_and_bruteforce"],
+        seed=42,
+    )
+    sim_web = simulate_telemetry(spec, scale_web)
+    waf_ts = [e.timestamp for e in sim_web.events if e.labels.get("is_malicious") and e.dst_component == "edge_waf"]
+    alb_ts = [e.timestamp for e in sim_web.events if e.labels.get("is_malicious") and e.dst_component == "public_alb"]
+    assert waf_ts and alb_ts and min(waf_ts) < min(alb_ts)
+
+    # 3. phishing_edr_c2 targets corporate_workstations (victim PC), not corp_edr console
+    scale_phish = ScaleConfig(
+        preset="tiny",
+        total_actors=15,
+        threat_ratio=0.15,
+        attack_scenarios=["phishing_edr_c2"],
+        seed=42,
+    )
+    sim_phish = simulate_telemetry(spec, scale_phish)
+    edr_proc_targets = {
+        e.dst_component
+        for e in sim_phish.events
+        if e.labels.get("is_malicious") and e.log_source == LogSourceType.EDR_PROCESS
+    }
+    assert edr_proc_targets == {"corporate_workstations"}

@@ -190,7 +190,7 @@ def _build_probe_by_kind(
             "blind_dns_nxdomain", "resolve", "failure", Severity.LOW,
             "10.20.0.53", "route53", "corp_dns",
             {"query_name": f"legacy-jenkins.{corp_domain}", "query_type": "A", "rcode": "NXDOMAIN"},
-            preferred_asset_types=(AssetType.DNS, AssetType.EDR, AssetType.WORKSTATION),
+            preferred_asset_types=(AssetType.DNS, AssetType.WORKSTATION, AssetType.EDR),
         )
     if kind == "generic" and topo.spec.components:
         comp = (
@@ -382,10 +382,16 @@ def generate_threat_chain(
                 continue
 
             pref = tuple(st.preferred_asset_types)
+            target_override = (st.target_component or "").strip()
+            fallback_comp_id = target_override or "custom_target"
+            if target_override and target_override in topo.by_id:
+                target_comp_obj = topo.by_id[target_override]
+                if st.log_source in target_comp_obj.log_sources:
+                    pref = (target_comp_obj.type, *tuple(a for a in pref if a != target_comp_obj.type))
             comp, _, _, _ = topo.resolve_threat_target(
                 st.log_source,
                 "custom_sensor",
-                "custom_target",
+                fallback_comp_id,
                 "10.30.0.10",
                 preferred_asset_types=pref,
             )
@@ -421,7 +427,7 @@ def generate_threat_chain(
                 st.severity,
                 "10.30.0.10",
                 "custom_sensor",
-                "custom_target",
+                fallback_comp_id,
                 details,
                 preferred_asset_types=pref,
             )
@@ -429,59 +435,12 @@ def generate_threat_chain(
             events.append(ev)
 
     elif scenario == "web_exploit_and_bruteforce":
-        # Step 1: Automated recon scan (only when HTTP surface exists)
-        if topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
-            for idx, path in enumerate(("/.env", "/wp-admin/install.php", "/actuator/heapdump"), start=1):
-                events.append(
-                    _make_event(
-                        topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=idx * 7),
-                        corr_id, _next_step(), "Reconnaissance", "T1595",
-                        "http_recon_scan", "get", "failure", Severity.LOW,
-                        "10.10.1.10", "aws_alb", "public_alb",
-                        {"http_method": "GET", "uri_path": path, "status_code": 404, "user_agent": actor.user_agent},
-                        preferred_asset_types=(
-                            AssetType.LOAD_BALANCER,
-                            AssetType.WEB_APP,
-                            AssetType.API_GATEWAY,
-                            AssetType.MICROSERVICE,
-                            AssetType.CDN,
-                        ),
-                    )
-                )
-        if rng.random() < 0.4:
-            events.extend(
-                _emit_blind_probe(
-                    topo,
-                    actor,
-                    start_ts + timedelta(seconds=28),
-                    corr_id,
-                    _next_step,
-                    scenario,
-                    rng,
-                    domain.corporate_domain,
-                    plan,
-                )
-            )
-        # Step 2: Credential stuffing attempts (only when IdP/AD exists)
-        if topo.has_any_asset_type((AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY)):
-            corp_dom = domain.corporate_domain
-            target_users = (f"admin@{corp_dom}", f"finance@{corp_dom}", f"j.kim@{corp_dom}")
-            for idx, target_user in enumerate(target_users, start=1):
-                events.append(
-                    _make_event(
-                        topo, actor, LogSourceType.IDP_AUTH, start_ts + timedelta(seconds=45 + idx * 4),
-                        corr_id, _next_step(), "Credential Access", "T1110.004",
-                        "credential_stuffing", "user_login", "failure", Severity.MEDIUM,
-                        "10.10.2.20", "okta", "idp_sso",
-                        {"target_username": target_user, "failure_reason": "LOCKED_OR_INVALID", "geo_country": actor.geo_country, "user_agent": actor.user_agent},
-                        preferred_asset_types=(AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY),
-                    )
-                )
-        # Step 3: SQLi & Path traversal exploit probe blocked by WAF or hitting HTTP surface
-        if topo.has_any_asset_type((AssetType.WAF, AssetType.CDN)):
+        # Step 1: Perimeter WAF/CDN is hit FIRST when present (physically before ALB/Web App)
+        has_waf = topo.has_any_asset_type((AssetType.WAF, AssetType.CDN))
+        if has_waf:
             events.append(
                 _make_event(
-                    topo, actor, LogSourceType.WAF, start_ts + timedelta(seconds=110),
+                    topo, actor, LogSourceType.WAF, start_ts + timedelta(seconds=6),
                     corr_id, _next_step(), "Initial Access", "T1190",
                     "waf_sqli_detection", "block", "blocked", Severity.HIGH,
                     "10.10.1.5", "aws_waf", "edge_waf",
@@ -495,28 +454,77 @@ def generate_threat_chain(
                     preferred_asset_types=(AssetType.WAF, AssetType.CDN),
                 )
             )
-        elif topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
-            events.append(
-                _make_event(
-                    topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=110),
-                    corr_id, _next_step(), "Initial Access", "T1190",
-                    "http_sqli_probe", "post", "failure", Severity.HIGH,
-                    "10.10.1.10", "nginx", "public_alb",
-                    {
-                        "http_method": "POST",
-                        "uri_path": "/api/v1/login",
-                        "payload_sample": "admin' UNION SELECT username,password_hash FROM users--",
-                        "status_code": 400,
-                        "user_agent": actor.user_agent,
-                    },
-                    preferred_asset_types=(
-                        AssetType.LOAD_BALANCER,
-                        AssetType.WEB_APP,
-                        AssetType.API_GATEWAY,
-                        AssetType.MICROSERVICE,
-                    ),
+        # Step 2: Automated recon scan reaching HTTP surface (ALB / Web App / API GW)
+        if topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
+            base_offset = 18 if has_waf else 0
+            for idx, path in enumerate(("/.env", "/wp-admin/install.php", "/actuator/heapdump"), start=1):
+                events.append(
+                    _make_event(
+                        topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=base_offset + idx * 7),
+                        corr_id, _next_step(), "Reconnaissance", "T1595",
+                        "http_recon_scan", "get", "failure", Severity.LOW,
+                        "10.10.1.10", "aws_alb", "public_alb",
+                        {"http_method": "GET", "uri_path": path, "status_code": 404, "user_agent": actor.user_agent},
+                        preferred_asset_types=(
+                            AssetType.LOAD_BALANCER,
+                            AssetType.WEB_APP,
+                            AssetType.API_GATEWAY,
+                            AssetType.MICROSERVICE,
+                            AssetType.CDN,
+                        ),
+                    )
+                )
+            if not has_waf:
+                events.append(
+                    _make_event(
+                        topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=38),
+                        corr_id, _next_step(), "Initial Access", "T1190",
+                        "http_sqli_probe", "post", "failure", Severity.HIGH,
+                        "10.10.1.10", "nginx", "public_alb",
+                        {
+                            "http_method": "POST",
+                            "uri_path": "/api/v1/login",
+                            "payload_sample": "admin' UNION SELECT username,password_hash FROM users--",
+                            "status_code": 400,
+                            "user_agent": actor.user_agent,
+                        },
+                        preferred_asset_types=(
+                            AssetType.LOAD_BALANCER,
+                            AssetType.WEB_APP,
+                            AssetType.API_GATEWAY,
+                            AssetType.MICROSERVICE,
+                        ),
+                    )
+                )
+        if rng.random() < 0.4:
+            events.extend(
+                _emit_blind_probe(
+                    topo,
+                    actor,
+                    start_ts + timedelta(seconds=48),
+                    corr_id,
+                    _next_step,
+                    scenario,
+                    rng,
+                    domain.corporate_domain,
+                    plan,
                 )
             )
+        # Step 3: Credential stuffing attempts against IdP / AD
+        if topo.has_any_asset_type((AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY)):
+            corp_dom = domain.corporate_domain
+            target_users = (f"admin@{corp_dom}", f"finance@{corp_dom}", f"j.kim@{corp_dom}")
+            for idx, target_user in enumerate(target_users, start=1):
+                events.append(
+                    _make_event(
+                        topo, actor, LogSourceType.IDP_AUTH, start_ts + timedelta(seconds=65 + idx * 4),
+                        corr_id, _next_step(), "Credential Access", "T1110.004",
+                        "credential_stuffing", "user_login", "failure", Severity.MEDIUM,
+                        "10.10.2.20", "okta", "idp_sso",
+                        {"target_username": target_user, "failure_reason": "LOCKED_OR_INVALID", "geo_country": actor.geo_country, "user_agent": actor.user_agent},
+                        preferred_asset_types=(AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY),
+                    )
+                )
 
     elif scenario == "phishing_edr_c2":
         c2_domain = rng.choice(("cdn-telemetry-sync.xyz", "update-auth-cloud.top", "ms-office-cdn.cc"))
@@ -652,7 +660,7 @@ def generate_threat_chain(
                     actor.source_ip, "crowdstrike_falcon", "corp_edr",
                     exec_details,
                     dst_ip_override=actor.source_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
             # Step 3: Account / host discovery
@@ -664,7 +672,7 @@ def generate_threat_chain(
                     actor.source_ip, "crowdstrike_falcon", "corp_edr",
                     disc_details,
                     dst_ip_override=actor.source_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
             # Step 4: OS-specific credential access attempt
@@ -676,7 +684,7 @@ def generate_threat_chain(
                     actor.source_ip, "crowdstrike_falcon", "corp_edr",
                     cred_details,
                     dst_ip_override=actor.source_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
             # Step 5: C2 DNS lookup & outbound beacon
@@ -687,7 +695,7 @@ def generate_threat_chain(
                     "suspicious_dns_lookup", "resolve", "alert", Severity.HIGH,
                     "10.10.0.53", "crowdstrike_falcon", "corp_edr",
                     {"query_name": c2_domain, "query_type": "A", "resolved_ip": c2_ip, "process_name": c2_proc},
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
             events.append(
@@ -698,7 +706,7 @@ def generate_threat_chain(
                     c2_ip, "crowdstrike_falcon", "corp_edr",
                     {"process_name": c2_proc, "dst_domain": c2_domain, "dst_port": 443, "bytes_out": 4820, "bytes_in": 19240, "beacon_interval_sec": 60},
                     dst_ip_override=c2_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
 
@@ -830,7 +838,7 @@ def generate_threat_chain(
                     "198.51.100.77", "crowdstrike_falcon", "corp_edr",
                     {"file_path": exfil_path, "file_size_bytes": 418_000_000, "upload_destination": "mega.nz"},
                     dst_ip_override="198.51.100.77",
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
         # Safety net if none of the optional assets were present in a minimal spec
@@ -1012,7 +1020,7 @@ def generate_threat_chain(
                 actor.source_ip, "crowdstrike_falcon", "corp_edr",
                 stage_details,
                 dst_ip_override=actor.source_ip,
-                preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
             )
         )
         events.append(
@@ -1023,7 +1031,7 @@ def generate_threat_chain(
                 actor.source_ip, "crowdstrike_falcon", "corp_edr",
                 inhibit_details,
                 dst_ip_override=actor.source_ip,
-                preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
             )
         )
         events.append(
@@ -1039,10 +1047,28 @@ def generate_threat_chain(
                     "ransom_note": "README_RESTORE_FILES.txt",
                 },
                 dst_ip_override=actor.source_ip,
-                preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
             )
         )
         if topo.has_any_asset_type((AssetType.OBJECT_STORAGE,)):
+            cloud_cred_path = (
+                f"C:\\Users\\{actor.username}\\.aws\\credentials"
+                if os_type == "windows"
+                else f"/Users/{actor.username}/.aws/credentials"
+                if os_type == "macos"
+                else f"/home/{actor.username}/.aws/credentials"
+            )
+            events.append(
+                _make_event(
+                    topo, actor, LogSourceType.EDR_FILE, start_ts + timedelta(seconds=78),
+                    corr_id, _next_step(), "Credential Access", "T1552.004",
+                    "cloud_backup_cred_access", "file_read", "alert", Severity.HIGH,
+                    actor.source_ip, "crowdstrike_falcon", "corporate_workstations",
+                    {"file_path": cloud_cred_path, "process_name": c2_proc},
+                    dst_ip_override=actor.source_ip,
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
+                )
+            )
             s3_comp, _, _, _ = topo.resolve_threat_target(
                 LogSourceType.STORAGE_ACCESS,
                 "aws_s3",
@@ -1069,7 +1095,7 @@ def generate_threat_chain(
                 c2_ip, "crowdstrike_falcon", "corp_edr",
                 {"process_name": c2_proc, "dst_domain": c2_domain, "dst_port": 443, "bytes_out": 2048, "bytes_in": 512},
                 dst_ip_override=c2_ip,
-                preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
             )
         )
 
@@ -1149,10 +1175,29 @@ def generate_threat_chain(
             )
 
     elif scenario == "cloud_imds_ssrf":
+        has_waf = topo.has_any_asset_type((AssetType.WAF,))
+        if has_waf:
+            waf_ev = _make_event(
+                topo, actor, LogSourceType.WAF, start_ts,
+                corr_id, _next_step(), "Reconnaissance", "T1595",
+                "blind_metadata_probe", "block", "blocked", Severity.LOW,
+                "10.10.1.5", "aws_waf", "edge_waf",
+                {
+                    "http_method": "GET",
+                    "uri_path": "/proxy?target=http://metadata.google.internal/computeMetadata/v1/",
+                    "status_code": 403,
+                    "waf_rule_matched": "AWSManagedRulesSSRFMetadataBlock",
+                },
+                preferred_asset_types=(AssetType.WAF, AssetType.CDN),
+            )
+            waf_ev.labels["is_blind_probe"] = True
+            waf_ev.labels["attempted_scenario"] = scenario
+            events.append(waf_ev)
+
         if topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
             events.append(
                 _make_event(
-                    topo, actor, LogSourceType.HTTP_ACCESS, start_ts,
+                    topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=18 if has_waf else 0),
                     corr_id, _next_step(), "Initial Access", "T1190",
                     "ssrf_imds_probe", "post", "alert", Severity.HIGH,
                     "10.10.1.10", "aws_apigw", "api_gateway",
@@ -1171,23 +1216,6 @@ def generate_threat_chain(
                     ),
                 )
             )
-        if topo.has_any_asset_type((AssetType.WAF,)):
-            waf_ev = _make_event(
-                topo, actor, LogSourceType.WAF, start_ts + timedelta(seconds=20),
-                corr_id, _next_step(), "Reconnaissance", "T1595",
-                "blind_metadata_probe", "block", "blocked", Severity.LOW,
-                "10.10.1.5", "aws_waf", "edge_waf",
-                {
-                    "http_method": "GET",
-                    "uri_path": "/proxy?target=http://metadata.google.internal/computeMetadata/v1/",
-                    "status_code": 403,
-                    "waf_rule_matched": "AWSManagedRulesSSRFMetadataBlock",
-                },
-                preferred_asset_types=(AssetType.WAF, AssetType.CDN),
-            )
-            waf_ev.labels["is_blind_probe"] = True
-            waf_ev.labels["attempted_scenario"] = scenario
-            events.append(waf_ev)
 
         svc_name = domain.service_names[0] if domain.service_names else "app-role"
         if topo.has_any_asset_type((AssetType.IAM,)):
@@ -1282,7 +1310,7 @@ def generate_threat_chain(
                     actor.source_ip, "crowdstrike_falcon", "corp_edr",
                     enc_details,
                     dst_ip_override=actor.source_ip,
-                    preferred_asset_types=(AssetType.EDR, AssetType.WORKSTATION),
+                    preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
 
@@ -1297,7 +1325,7 @@ def generate_threat_chain(
             tech = "T1071.004" if idx == 1 else "T1048.003"
             tactic = "Command and Control" if idx == 1 else "Exfiltration"
             for offset_sec, dns_src in enumerate(dns_targets):
-                pref = (AssetType.DNS,) if dns_src == LogSourceType.DNS_QUERY else (AssetType.EDR, AssetType.WORKSTATION)
+                pref = (AssetType.DNS,) if dns_src == LogSourceType.DNS_QUERY else (AssetType.WORKSTATION, AssetType.EDR)
                 events.append(
                     _make_event(
                         topo, actor, dns_src, start_ts + timedelta(seconds=20 + idx * 12 + offset_sec),

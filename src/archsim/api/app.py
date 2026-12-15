@@ -5,14 +5,15 @@ from __future__ import annotations
 import os
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
+import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SecretStr
 
 from archsim import __version__
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
@@ -24,17 +25,20 @@ from archsim.evaluator import (
     load_sigma_rules_yaml,
 )
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
-from archsim.llm import LLMConfig, LLMError
+from archsim.llm import LLMConfig, LLMError, set_runtime_llm_config
 from archsim.models import ArchitectureSpec, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
+from archsim.parsers.natural_language import generate_topology_with_harness
 from archsim.predictor import predict_actors
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     generate_custom_scenario_from_prompt,
+    generate_scenario_with_harness,
     load_custom_scenarios_yaml,
 )
+from archsim.verifier import VerificationReport, verify_attack_events, verify_topology
 
 app = FastAPI(
     title="archsim — Infrastructure Security Actor & Telemetry Engine",
@@ -127,6 +131,13 @@ class ParseRequest(BaseModel):
     content: str = Field(..., max_length=512_000, description="YAML topology, Terraform HCL, Kubernetes YAML, or natural language text.")
     format: InputFormat = "auto"
     name: str | None = Field(default=None, max_length=200)
+    use_llm: bool = True
+    strict_llm: bool = False
+
+
+class TopologyGenerateRequest(BaseModel):
+    prompt: str = Field(..., min_length=3, max_length=8_000)
+    name: str | None = Field(default=None, max_length=120)
     use_llm: bool = True
     strict_llm: bool = False
 
@@ -267,6 +278,128 @@ def health() -> dict[str, Any]:
     }
 
 
+class LLMRuntimeConfigRequest(BaseModel):
+    mode: Literal["rule", "ollama", "gemini", "openai", "custom"]
+    model: str | None = Field(default=None, max_length=120)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=300)
+
+
+def _probe_local_ollama_models(base_host: str = "http://127.0.0.1:11434") -> tuple[bool, list[str]]:
+    try:
+        resp = httpx.get(f"{base_host}/api/tags", timeout=0.8)
+        if resp.status_code != 200:
+            return False, []
+        data = resp.json()
+        models = [
+            str(m["name"])
+            for m in data.get("models", [])
+            if isinstance(m, dict) and m.get("name")
+        ]
+        return True, models
+    except Exception:
+        return False, []
+
+
+def _infer_llm_mode(cfg: LLMConfig | None) -> str:
+    if cfg is None:
+        return "rule"
+    base = (cfg.base_url or "").lower()
+    if "11434" in base or "ollama" in base:
+        return "ollama"
+    if "generativelanguage.googleapis.com" in base:
+        return "gemini"
+    if "api.openai.com" in base:
+        return "openai"
+    return "custom"
+
+
+@app.get("/api/v1/llm/status")
+def api_llm_status() -> dict[str, Any]:
+    try:
+        cfg = LLMConfig.from_env()
+    except (LLMError, ValueError, TypeError):
+        cfg = None
+    ollama_ok, ollama_models = _probe_local_ollama_models()
+    return {
+        "version": __version__,
+        "mode": _infer_llm_mode(cfg),
+        "llm_enabled": cfg is not None,
+        "llm_model": cfg.model if cfg else None,
+        "llm_base_url": _redact_url_for_health(cfg.base_url) if cfg else None,
+        "ollama_available": ollama_ok,
+        "ollama_models": ollama_models,
+    }
+
+
+@app.post("/api/v1/llm/config")
+def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
+    if req.mode == "rule":
+        set_runtime_llm_config(None)
+    elif req.mode == "ollama":
+        ollama_ok, ollama_models = _probe_local_ollama_models()
+        chosen_model = (req.model or "").strip() or (ollama_models[0] if ollama_models else "llama3.1:latest")
+        base_url = (req.base_url or "").strip() or "http://127.0.0.1:11434/v1"
+        set_runtime_llm_config(
+            LLMConfig(
+                api_key=SecretStr("ollama"),
+                base_url=base_url,
+                model=chosen_model,
+                timeout_seconds=90.0,
+            )
+        )
+        return {
+            "version": __version__,
+            "mode": "ollama",
+            "llm_enabled": True,
+            "llm_model": chosen_model,
+            "llm_base_url": _redact_url_for_health(base_url),
+            "ollama_available": ollama_ok,
+            "ollama_models": ollama_models,
+        }
+    elif req.mode == "gemini":
+        key = (req.api_key or "").strip()
+        if not key:
+            raise HTTPException(status_code=422, detail="Gemini mode requires an API key.")
+        model = (req.model or "").strip() or "gemini-2.5-flash"
+        base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+        set_runtime_llm_config(
+            LLMConfig(api_key=SecretStr(key), base_url=base_url, model=model, timeout_seconds=45.0)
+        )
+    elif req.mode == "openai":
+        key = (req.api_key or "").strip()
+        if not key:
+            raise HTTPException(status_code=422, detail="OpenAI mode requires an API key.")
+        model = (req.model or "").strip() or "gpt-4o-mini"
+        base_url = "https://api.openai.com/v1"
+        set_runtime_llm_config(
+            LLMConfig(api_key=SecretStr(key), base_url=base_url, model=model, timeout_seconds=45.0)
+        )
+    else:
+        base_url = (req.base_url or "").strip()
+        model = (req.model or "").strip()
+        if not base_url or not model:
+            raise HTTPException(status_code=422, detail="Custom mode requires both base_url and model.")
+        key = (req.api_key or "").strip()
+        set_runtime_llm_config(
+            LLMConfig(
+                api_key=SecretStr(key) if key else None,
+                base_url=base_url,
+                model=model,
+                timeout_seconds=60.0,
+            )
+        )
+
+    cfg = LLMConfig.from_env()
+    return {
+        "version": __version__,
+        "mode": _infer_llm_mode(cfg),
+        "llm_enabled": cfg is not None,
+        "llm_model": cfg.model if cfg else None,
+        "llm_base_url": _redact_url_for_health(cfg.base_url) if cfg else None,
+    }
+
+
 @app.get("/api/v1/catalog")
 def get_catalog() -> dict[str, Any]:
     return {
@@ -291,6 +424,7 @@ def get_catalog() -> dict[str, Any]:
                 "actor_category": sc.actor_category.value,
                 "mitre_tactics": list(sc.mitre_tactics),
                 "mitre_techniques": list(sc.mitre_techniques),
+                "required_any_assets": [a.value for a in sc.required_any_assets],
             }
             for k, sc in ATTACK_SCENARIOS.items()
         },
@@ -326,6 +460,55 @@ def api_parse(req: ParseRequest) -> ArchitectureSpec:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
+@app.post("/api/v1/topology/generate")
+def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
+    try:
+        spec, topo_report = generate_topology_with_harness(
+            req.prompt,
+            name=req.name or "Natural Language Architecture",
+            use_llm=req.use_llm,
+            allow_fallback=not req.strict_llm,
+        )
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    yaml_doc: dict[str, Any] = {
+        "name": spec.name,
+        "description": spec.description or req.prompt.strip()[:160],
+        "environments": list(spec.environments),
+        "components": [
+            {
+                "id": c.id,
+                "name": c.name,
+                "type": c.type.value if hasattr(c.type, "value") else str(c.type),
+                "zone": c.zone.value if hasattr(c.zone, "value") else str(c.zone),
+                "vendor": c.vendor,
+                "exposure": str(c.exposure),
+            }
+            for c in spec.components
+        ],
+        "edges": [
+            {
+                "source": e.source,
+                "target": e.target,
+                "protocol": e.protocol,
+            }
+            for e in spec.edges
+        ],
+    }
+    yaml_text = yaml.safe_dump(yaml_doc, sort_keys=False, allow_unicode=True)
+    return {
+        "yaml": yaml_text,
+        "architecture": spec.model_dump(mode="json"),
+        "used_llm": spec.source_format == "natural_language_llm",
+        "component_count": len(spec.components),
+        "edge_count": len(spec.edges),
+        "verification": topo_report.model_dump(mode="json"),
+    }
+
+
 @app.post("/api/v1/scenarios/compile")
 def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
     if not req.yaml_content and not req.prompt:
@@ -352,17 +535,34 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
             use_llm=False,
         )
 
-    compiled = _resolve_custom_scenarios(
-        spec,
-        req.yaml_content,
-        req.prompt,
-        use_llm=req.use_llm,
-        strict_llm=req.strict_llm,
-    )
-    return {
+    compiled: dict[str, CustomAttackScenario] = {}
+    prompt_report: VerificationReport | None = None
+    try:
+        if req.yaml_content:
+            compiled.update(load_custom_scenarios_yaml(req.yaml_content))
+        if req.prompt:
+            sc_obj, prompt_report = generate_scenario_with_harness(
+                req.prompt,
+                spec,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+            )
+            compiled[sc_obj.id] = sc_obj
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    scenarios_dumped = [sc.model_dump(mode="json") for sc in compiled.values()]
+    yaml_text = yaml.safe_dump({"scenarios": scenarios_dumped}, sort_keys=False, allow_unicode=True)
+    out: dict[str, Any] = {
         "count": len(compiled),
-        "scenarios": [sc.model_dump(mode="json") for sc in compiled.values()],
+        "scenarios": scenarios_dumped,
+        "yaml": yaml_text,
     }
+    if prompt_report is not None:
+        out["verification"] = prompt_report.model_dump(mode="json")
+    return out
 
 
 @app.post("/api/v1/predict")
@@ -407,6 +607,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     )
     try:
         events_slice: list[SecurityEvent] = []
+        malicious_for_verify: list[SecurityEvent] = []
         with stream_telemetry(
             spec,
             req.scale,
@@ -417,6 +618,8 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
             for ev in stream:
                 if len(events_slice) < req.max_events_returned:
                     events_slice.append(ev)
+                if ev.labels.get("is_malicious") and len(malicious_for_verify) < 2000:
+                    malicious_for_verify.append(ev)
         summary = stream.summary or stream.current_summary()
         cohorts = stream.prediction.cohorts
     except LLMError as exc:
@@ -424,12 +627,18 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
+    topo_verify = verify_topology(spec)
+    attack_verify = verify_attack_events(spec, malicious_for_verify)
     response: dict[str, Any] = {
         "summary": summary.model_dump(mode="json"),
         "cohorts": [c.model_dump(mode="json") for c in cohorts],
         "export_format": req.export_format,
         "events_returned": len(events_slice),
         "events_truncated": summary.total_events > len(events_slice),
+        "verification": {
+            "topology": topo_verify.model_dump(mode="json"),
+            "attack_chains": attack_verify.model_dump(mode="json"),
+        },
     }
 
     if req.include_architecture:

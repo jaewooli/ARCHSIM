@@ -48,6 +48,11 @@ components:
     type: edr
     vendor: crowdstrike_falcon
     exposure: internal
+  - id: corporate_workstations
+    name: "Corporate Employee Workstations"
+    type: workstation
+    vendor: crowdstrike_falcon
+    exposure: internal
   - id: corp_email
     name: "Proofpoint Email Security"
     type: email_gateway
@@ -82,7 +87,13 @@ edges:
   - source: edge_waf
     target: public_alb
     protocol: https
+  - source: edge_waf
+    target: api_gw
+    protocol: https
   - source: public_alb
+    target: prod_eks
+    protocol: https
+  - source: api_gw
     target: prod_eks
     protocol: https
   - source: prod_eks
@@ -91,9 +102,27 @@ edges:
   - source: prod_eks
     target: prod_s3
     protocol: https
+  - source: prod_eks
+    target: vault_secrets
+    protocol: https
+  - source: corp_vpn
+    target: mgmt_bastion
+    protocol: tcp/443
   - source: mgmt_bastion
     target: prod_eks
     protocol: ssh
   - source: gh_actions
     target: prod_eks
+    protocol: https
+  - source: corp_email
+    target: corporate_workstations
+    protocol: smtp
+  - source: corporate_workstations
+    target: corp_edr
+    protocol: https
+  - source: corp_okta
+    target: aws_iam
+    protocol: saml/oidc
+  - source: corp_edr
+    target: secops_siem
     protocol: https

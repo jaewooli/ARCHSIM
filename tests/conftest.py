@@ -4,8 +4,13 @@ from __future__ import annotations
 
 import pytest
 
+from archsim.llm import clear_runtime_llm_config
+
 
 @pytest.fixture(autouse=True)
 def _disable_live_llm_by_default(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch) -> None:
+    clear_runtime_llm_config()
     if request.node.get_closest_marker("live_llm") is None:
         monkeypatch.setenv("ARCHSIM_LLM_DISABLED", "1")
+    yield
+    clear_runtime_llm_config()

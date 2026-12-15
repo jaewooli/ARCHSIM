@@ -1,3 +1,24 @@
+# archsim v1.1.0 Release Notes
+
+**Release Date:** `2026-12-15`  
+**Package Version:** `1.1.0`
+
+## Highlights (`v1.1.0`)
+
+1. **Formal LLM Verification Harness & Self-Repair Loop (`src/archsim/verifier.py`)**
+   - Added 6 topology invariants (`T-INV-1..6`: graph integrity, forbidden cross-tier edges, vendor compatibility, non-destructive public data advisories, connectivity, and Korean/English negation fidelity) + universal security-tier edge auto-healing in `enrich_architecture`.
+   - Added 5 state-machine attack-chain invariants (`S-INV-1..5`: closed-world asset/log-source binding, WAF-first perimeter entry, `foothold_set`/`cred_set` blocked-outcome causality, tactic/time ordering, and OS consistency) covering both custom LLM scenarios and all 10 built-in scenarios.
+   - Added 1-shot LLM critique-and-repair + deterministic fallback in `generate_topology_with_harness` (`POST /api/v1/topology/generate`) and `generate_scenario_with_harness` (`POST /api/v1/scenarios/compile`), plus live `verification` reports on `/api/v1/simulate`.
+
+2. **Interactive Web Dashboard & Runtime AI Mode Switcher**
+   - **Multi-language UI** (`한국어` / `EN` / `日本語`) with browser auto-detection and `localStorage` persistence.
+   - **Live Simulation Animations & Chronological Attack-Chain Playback**: 4-stage pipeline HUD, KPI count-up, staggered feed cascade, left-to-right security-tier Asset Graph lanes (`External / Outbound -> DMZ -> Internal`), and step-by-step `#1 -> #2 -> #3` attack replay (`Prev / Pause / Next`).
+   - **Game-Style Interactive Spotlight Help Tour (`? Help`)**, enriched 37-technique MITRE ATT&CK glossary with log jump, and inline `?` option tooltips.
+   - **Runtime LLM Switcher (`GET /api/v1/llm/status`, `POST /api/v1/llm/config`)**: switch seamlessly between offline Rule Mode, auto-detected local Ollama models, and Gemini/OpenAI APIs directly in the dashboard without restarting the server.
+   - **Production-Aligned Defaults**: realistic `2%` production Threat Actor Ratio default (`0% / 2% / 5% / 15%` presets) and streamlined 5-view navigation focused on telemetry simulation.
+
+---
+
 # archsim v1.0.0 Release Notes
 
 **Release Date:** `2026-12-10`  

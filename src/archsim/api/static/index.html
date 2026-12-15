@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.0.0</span></div>
+          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.1.0</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
@@ -60,15 +60,6 @@
           <span id="nav-badge-mitre" class="nav-badge">0</span>
         </button>
 
-        <button class="nav-item" data-view="benchmark" type="button">
-          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <polyline points="9 12 11 14 15 10"/>
-          </svg>
-          <span data-i18n="nav.benchmark">Sigma Benchmark</span>
-          <span id="nav-badge-bench" class="nav-badge">—</span>
-        </button>
-
         <div class="nav-group-label" data-i18n="nav.group.workspace">WORKSPACE</div>
         <button class="nav-item" data-view="scope" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -89,10 +80,11 @@
           <span class="theme-dot"></span>
           <span id="theme-label">Theme: Light</span>
         </button>
-        <div id="health-pill" class="health-pill status-checking" title="Backend API &amp; LLM engine status">
+        <button id="health-pill" class="health-pill health-pill-btn status-checking" type="button" data-i18n-title="llm.open_title" title="Click to switch Rule / Ollama / API mode">
           <span class="dot"></span>
           <span id="health-text">Connecting...</span>
-        </div>
+          <span class="health-gear" aria-hidden="true">&#9881;</span>
+        </button>
         <a class="docs-link mono" href="/docs" target="_blank" rel="noopener">OpenAPI /docs &nearr;</a>
       </div>
     </aside>
@@ -104,6 +96,7 @@
         <div class="cmdbar-left">
           <div id="view-breadcrumb" class="breadcrumb">Operations / <strong>Dashboard</strong></div>
           <span id="active-context-pill" class="context-pill mono">Initializing…</span>
+          <span id="sim-verify-pill" class="verify-pill mono hidden"></span>
         </div>
 
         <button id="btn-cmd-palette" class="cmd-trigger" type="button" data-i18n-title="cmd.trigger_title" title="Open Quick Command Palette">
@@ -111,14 +104,17 @@
           <kbd>⌘K</kbd>
         </button>
 
-        <div class="cmdbar-actions">
+        <div id="cmdbar-actions" class="cmdbar-actions">
           <button id="btn-predict" class="btn btn-secondary" type="button" data-i18n="action.predict">Predict</button>
           <button id="btn-simulate" class="btn btn-primary" type="button">
             <span id="btn-simulate-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
             <span id="btn-simulate-label" data-i18n="action.simulate">Run Simulation</span>
           </button>
-          <button id="btn-benchmark" class="btn btn-accent" type="button" data-i18n="action.benchmark">Benchmark</button>
           <button id="btn-download" class="btn btn-secondary" type="button" data-i18n="action.export">Export</button>
+          <button id="btn-help-tour" class="btn btn-help" type="button" data-i18n-title="help.btn_title" title="Start Interactive Guide">
+            <span class="help-icon" aria-hidden="true">?</span>
+            <span data-i18n="help.btn">Help</span>
+          </button>
         </div>
       </header>
 
@@ -171,11 +167,6 @@
               <span class="kpi-label" data-i18n="kpi.mitre">MITRE ATT&amp;CK</span>
               <strong id="kpi-mitre" class="kpi-value">—</strong>
               <span id="kpi-mitre-sub" class="kpi-sub">Observed in run</span>
-            </div>
-            <div class="kpi-card">
-              <span class="kpi-label" data-i18n="kpi.sigma">Sigma Efficacy</span>
-              <strong id="kpi-f1" class="kpi-value">—</strong>
-              <span id="kpi-f1-sub" class="kpi-sub">Run Sigma Benchmark</span>
             </div>
           </section>
 
@@ -259,6 +250,28 @@
 
                 <div class="topo-minimap-wrap" title="Click or drag MiniMap to pan">
                   <svg id="topo-minimap" viewBox="0 0 180 116"></svg>
+                </div>
+
+                <!-- Chronological Attack-Chain Playback HUD -->
+                <div id="topo-playback-hud" class="topo-playback-hud hidden" role="status" aria-live="polite">
+                  <div class="pb-top">
+                    <div class="pb-badges">
+                      <span id="pb-step-badge" class="pill pill-mal mono">STEP 1/1</span>
+                      <span id="pb-time" class="mono muted">00:00:00 UTC</span>
+                      <span id="pb-mitre" class="badge mono"></span>
+                    </div>
+                    <div class="pb-controls">
+                      <button id="btn-pb-prev" class="pb-ctrl-btn" type="button" title="Previous step">&#9198;</button>
+                      <button id="btn-pb-pause" class="pb-ctrl-btn" type="button" title="Pause / Resume">&#9208;</button>
+                      <button id="btn-pb-next" class="pb-ctrl-btn" type="button" title="Next step">&#9197;</button>
+                      <button id="btn-pb-close" class="pb-ctrl-btn" type="button" title="Close">&times;</button>
+                    </div>
+                  </div>
+                  <div id="pb-route" class="pb-route mono"></div>
+                  <div id="pb-desc" class="pb-desc"></div>
+                  <div class="pb-track">
+                    <div id="pb-bar" class="pb-bar"></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -347,92 +360,69 @@
         <section id="view-mitre" class="view-pane">
           <div class="card">
             <div class="card-header">
-              <h2 data-i18n="mitre.title">MITRE ATT&amp;CK Tactic &amp; Technique Coverage</h2>
+              <div>
+                <h2 data-i18n="mitre.title">MITRE ATT&amp;CK Tactic &amp; Technique Coverage</h2>
+                <p class="mitre-intro muted" data-i18n="mitre.intro">Each column is an attacker goal (Tactic) and each card is a concrete attack method (Technique). Click any card to read what it means and inspect its logs.</p>
+              </div>
               <div class="legend-inline">
                 <span class="heat-swatch heat-low"></span> <span data-i18n="mitre.low">1–2 events</span>
                 <span class="heat-swatch heat-med"></span> <span data-i18n="mitre.med">3–6 events</span>
                 <span class="heat-swatch heat-high"></span> <span data-i18n="mitre.high">7+ events</span>
               </div>
             </div>
+            <div id="mitre-detail-card" class="mitre-detail-card hidden">
+              <div class="mitre-detail-main">
+                <div class="mitre-detail-head">
+                  <span id="mitre-detail-id" class="pill pill-mal mono">T0000</span>
+                  <strong id="mitre-detail-name"></strong>
+                  <span id="mitre-detail-tactic" class="badge"></span>
+                </div>
+                <p id="mitre-detail-desc" class="mitre-detail-desc"></p>
+              </div>
+              <div class="mitre-detail-actions">
+                <span id="mitre-detail-count" class="badge mono">0</span>
+                <button id="btn-mitre-inspect" class="btn btn-mini btn-primary" type="button" data-i18n="mitre.inspect_events">View Attack Logs &rarr;</button>
+              </div>
+            </div>
             <div id="mitre-heatmap" class="mitre-grid"></div>
           </div>
         </section>
 
-        <!-- VIEW 5: Sigma Benchmark -->
-        <section id="view-benchmark" class="view-pane">
-          <div id="benchmark-panel" class="benchmark-layout">
-            <div class="card">
-              <div class="card-header">
-                <h2 data-i18n="bench.rules_title">Sigma Detection Rules (YAML)</h2>
-                <button id="btn-run-bench-tab" class="btn btn-accent" type="button" data-i18n="bench.evaluate">Evaluate Rules</button>
-              </div>
-              <textarea id="sigma-yaml-input" class="code-textarea" rows="19" spellcheck="false"></textarea>
-            </div>
-
-            <div class="benchmark-results">
-              <div id="benchmark-kpis" class="bench-kpi-grid">
-                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.precision">Precision</span><strong class="kpi-value" id="bm-precision">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.recall">Recall</span><strong class="kpi-value" id="bm-recall">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.f1">F1 Score</span><strong class="kpi-value" id="bm-f1">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.mttd">MTTD</span><strong class="kpi-value" id="bm-mttd">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.campaigns">Campaigns</span><strong class="kpi-value" id="bm-campaigns">—</strong></div>
-                <div class="kpi-card"><span class="kpi-label" data-i18n="bench.kc">Kill-Chain Cov</span><strong class="kpi-value" id="bm-kc">—</strong></div>
-              </div>
-
-              <div class="card">
-                <div class="card-header">
-                  <h3 data-i18n="bench.per_rule">Per-Rule Metrics</h3>
-                </div>
-                <div class="table-wrap compact-table">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th data-i18n="bench.col_rule">Rule ID</th>
-                        <th data-i18n="bench.col_level">Level</th>
-                        <th>TP</th>
-                        <th>FP</th>
-                        <th data-i18n="bench.precision">Precision</th>
-                        <th data-i18n="bench.recall">Recall</th>
-                        <th>F1</th>
-                      </tr>
-                    </thead>
-                    <tbody id="benchmark-rules-tbody"></tbody>
-                  </table>
-                </div>
-              </div>
-
-              <div class="card">
-                <div class="card-header">
-                  <h3 data-i18n="bench.kc_campaigns">Kill-Chain Campaigns</h3>
-                </div>
-                <div class="table-wrap compact-table">
-                  <table class="data-table">
-                    <thead>
-                      <tr>
-                        <th data-i18n="bench.col_scenario">Scenario</th>
-                        <th data-i18n="bench.col_actor">Actor</th>
-                        <th data-i18n="bench.col_steps">Steps</th>
-                        <th>TTD (s)</th>
-                        <th data-i18n="bench.col_status">Status</th>
-                      </tr>
-                    </thead>
-                    <tbody id="benchmark-campaigns-tbody"></tbody>
-                  </table>
-                </div>
-              </div>
-            </div>
-          </div>
-        </section>
-
-        <!-- VIEW 6: Topology & Scope Configuration Studio -->
+        <!-- VIEW 5: Topology & Scope Configuration Studio -->
         <section id="view-scope" class="view-pane">
           <div class="scope-grid">
-            <section class="card">
+            <section id="scope-arch-card" class="card">
               <div class="card-header">
                 <h2 data-i18n="scope.arch_title">Target Architecture Specification</h2>
-                <select id="example-select" class="input input-sm" aria-label="Load example architecture"></select>
+                <div class="btn-group">
+                  <button id="btn-open-topo-gen" class="btn btn-mini btn-ai" type="button" data-i18n="scope.new_topo_btn">&#10024; New Topology (AI)</button>
+                  <select id="example-select" class="input input-sm" aria-label="Load example architecture"></select>
+                </div>
               </div>
-              <label class="field-label" for="input-format" data-i18n="scope.input_format">Input Format</label>
+
+              <!-- AI / LLM New Topology Builder Panel -->
+              <div id="topo-gen-panel" class="topo-gen-panel hidden">
+                <div class="topo-gen-head">
+                  <strong data-i18n="scope.gen_title">&#10024; Create New Topology with AI (LLM)</strong>
+                  <button id="btn-close-topo-gen" class="btn-icon" type="button" aria-label="Close generator">&times;</button>
+                </div>
+                <p class="hint" data-i18n="scope.gen_hint">Describe the service, cloud, network zones, and security tools in natural language. AI generates clean YAML topology automatically (falls back to offline rule parser if no LLM key).</p>
+                <div class="topo-gen-presets">
+                  <button type="button" class="gen-preset-chip" data-gen-tpl="fintech" data-i18n="scope.tpl_fintech">Fintech Payment</button>
+                  <button type="button" class="gen-preset-chip" data-gen-tpl="hospital" data-i18n="scope.tpl_hospital">Hospital EMR</button>
+                  <button type="button" class="gen-preset-chip" data-gen-tpl="startup" data-i18n="scope.tpl_startup">K8s SaaS Startup</button>
+                </div>
+                <textarea id="topo-gen-prompt" class="code-textarea topo-gen-input" rows="4" data-i18n-placeholder="scope.gen_ph" placeholder="e.g. AWS fintech payment platform with WAF, ALB, EKS cluster, PostgreSQL RDS, S3, Okta SSO, VPN, CrowdStrike EDR, and Splunk SIEM."></textarea>
+                <div class="topo-gen-footer">
+                  <span id="topo-gen-status" class="muted mono topo-gen-status"></span>
+                  <button id="btn-gen-topology" class="btn btn-primary btn-mini" type="button" data-i18n="scope.gen_run">Generate YAML</button>
+                </div>
+                <div id="topo-verify-badge" class="verify-strip hidden"></div>
+              </div>
+              <label class="field-label" for="input-format">
+                <span data-i18n="scope.input_format">Input Format</span>
+                <span class="help-tip" tabindex="0" data-i18n-tip="tip.input_format" data-tip="Choose how to parse your input (YAML, Terraform, Kubernetes, Docker Compose, or natural language).">?</span>
+              </label>
               <select id="input-format" class="input">
                 <option value="auto" selected data-i18n="fmt.auto">Auto-detect</option>
                 <option value="topology" data-i18n="fmt.topology">Topology (YAML / JSON)</option>
@@ -442,51 +432,80 @@
                 <option value="natural_language" data-i18n="fmt.natural_language">Natural Language (KR/EN)</option>
               </select>
 
-              <label class="field-label" for="arch-input" data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</label>
+              <label class="field-label" for="arch-input">
+                <span data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</span>
+                <span class="help-tip" tabindex="0" data-i18n-tip="tip.arch_input" data-tip="Paste your own infrastructure spec or describe it in Korean/English sentences.">?</span>
+              </label>
               <textarea id="arch-input" class="code-textarea" rows="18" spellcheck="false" data-i18n-placeholder="scope.editor_ph" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
             </section>
 
             <div class="scope-right">
-              <section class="card">
+              <section id="scope-params-card" class="card">
                 <div class="card-header">
                   <h2 data-i18n="scope.params_title">Scale &amp; Simulation Parameters</h2>
                 </div>
                 <div class="grid-2">
                   <div>
-                    <label class="field-label" for="scale-preset" data-i18n="scope.scale_preset">Scale Preset</label>
+                    <label class="field-label" for="scale-preset">
+                      <span data-i18n="scope.scale_preset">Scale Preset</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.scale_preset" data-tip="Preset organization size from tiny (20 actors) to enterprise (5,000 actors).">?</span>
+                    </label>
                     <select id="scale-preset" class="input"></select>
                   </div>
                   <div>
-                    <label class="field-label" for="total-actors" data-i18n="scope.total_actors">Total Actors Override</label>
+                    <label class="field-label" for="total-actors">
+                      <span data-i18n="scope.total_actors">Total Actors Override</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.total_actors" data-tip="Leave blank to use the Scale Preset, or type an exact total actor count.">?</span>
+                    </label>
                     <input id="total-actors" class="input" type="number" min="1" max="5000" data-i18n-placeholder="scope.total_actors_ph" placeholder="Auto (Preset)">
                   </div>
                 </div>
 
                 <div class="range-row">
                   <label class="field-label" for="threat-ratio">
-                    <span data-i18n="scope.threat_ratio">Threat Actor Ratio</span> <span id="threat-ratio-val" class="mono">15%</span>
+                    <span data-i18n="scope.threat_ratio">Threat Actor Ratio</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.threat_ratio" data-tip="Percentage of actors that act as attackers/compromised hosts (0% = benign only).">?</span>
+                    <span id="threat-ratio-val" class="mono">2%</span>
                   </label>
-                  <input id="threat-ratio" type="range" min="0" max="50" step="1" value="15">
+                  <input id="threat-ratio" type="range" min="0" max="20" step="0.5" value="2">
+                  <div class="ratio-presets" role="group" aria-label="Threat ratio presets">
+                    <button type="button" class="ratio-pill" data-ratio="0" data-i18n="ratio.benign">0% Benign</button>
+                    <button type="button" class="ratio-pill active" data-ratio="2" data-i18n="ratio.prod">2% Production</button>
+                    <button type="button" class="ratio-pill" data-ratio="5" data-i18n="ratio.drill">5% SOC Drill</button>
+                    <button type="button" class="ratio-pill" data-ratio="15" data-i18n="ratio.redteam">15% Red Team</button>
+                  </div>
                 </div>
 
                 <div class="grid-3">
                   <div>
-                    <label class="field-label" for="duration-min" data-i18n="scope.window">Window (min)</label>
+                    <label class="field-label" for="duration-min">
+                      <span data-i18n="scope.window">Window (min)</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.window" data-tip="Simulated time span in minutes across which events are distributed.">?</span>
+                    </label>
                     <input id="duration-min" class="input" type="number" min="1" max="10080" value="60">
                   </div>
                   <div>
-                    <label class="field-label" for="events-per-actor" data-i18n="scope.events_per_actor">Events / Actor</label>
+                    <label class="field-label" for="events-per-actor">
+                      <span data-i18n="scope.events_per_actor">Events / Actor</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.events_per_actor" data-tip="Average number of baseline log events generated per actor.">?</span>
+                    </label>
                     <input id="events-per-actor" class="input" type="number" min="1" max="100" step="0.5" value="4">
                   </div>
                   <div>
-                    <label class="field-label" for="seed-input" data-i18n="scope.seed">Seed</label>
+                    <label class="field-label" for="seed-input">
+                      <span data-i18n="scope.seed">Seed</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.seed" data-tip="Random seed for deterministic reproducibility — same seed produces identical logs.">?</span>
+                    </label>
                     <input id="seed-input" class="input" type="number" value="42">
                   </div>
                 </div>
 
                 <div class="grid-2">
                   <div>
-                    <label class="field-label" for="export-format" data-i18n="scope.export_format">Export Format</label>
+                    <label class="field-label" for="export-format">
+                      <span data-i18n="scope.export_format">Export Format</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.export_format" data-tip="Output log schema used for preview and Export download (JSON, OCSF, Syslog, CEF, CloudTrail, etc.).">?</span>
+                    </label>
                     <select id="export-format" class="input">
                       <option value="json" selected>JSON (Canonical)</option>
                       <option value="ocsf">OCSF v1.1</option>
@@ -500,7 +519,10 @@
                     </select>
                   </div>
                   <div>
-                    <label class="field-label" for="max-events" data-i18n="scope.ui_cap">UI Event Cap</label>
+                    <label class="field-label" for="max-events">
+                      <span data-i18n="scope.ui_cap">UI Event Cap</span>
+                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.ui_cap" data-tip="Maximum events displayed in the browser preview (Export always downloads all events).">?</span>
+                    </label>
                     <input id="max-events" class="input" type="number" min="50" max="5000" step="50" value="500">
                   </div>
                 </div>
@@ -509,18 +531,42 @@
                   <label class="checkbox-label">
                     <input id="strip-labels" type="checkbox">
                     <span data-i18n="scope.strip_labels">Strip Ground-Truth Labels</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.strip_labels" data-tip="Removes attacker/malicious answer labels so exported logs look like real unlabeled production SIEM logs.">?</span>
                   </label>
                   <label class="checkbox-label">
                     <input id="use-llm" type="checkbox">
                     <span data-i18n="scope.use_llm">Use LLM if Configured</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.use_llm" data-tip="Uses configured LLM for richer natural-language parsing & domain terms; falls back to offline rules automatically.">?</span>
                   </label>
                 </div>
               </section>
 
-              <section class="card">
+              <section id="scope-scenarios-card" class="card">
                 <div class="card-header">
                   <h2 data-i18n="scope.scenario_title">MITRE ATT&amp;CK Scenario Matrix</h2>
-                  <button id="btn-clear-scenarios" class="btn-link" type="button" data-i18n="scope.auto_select">Auto Select</button>
+                  <div class="btn-group">
+                    <button id="btn-open-sc-gen" class="btn btn-mini btn-ai" type="button" data-i18n="scope.new_sc_btn">&#10024; AI Scenario</button>
+                    <span id="scenario-status-badge" class="badge mono">Auto</span>
+                    <button id="btn-auto-scenarios" class="btn-link" type="button" data-i18n="scope.auto_select">Auto Select</button>
+                    <button id="btn-clear-scenarios" class="btn-link" type="button" data-i18n="scope.clear_select">Clear</button>
+                  </div>
+                </div>
+                <div id="sc-gen-panel" class="topo-gen-panel hidden">
+                  <div class="topo-gen-head">
+                    <strong data-i18n="scope.sc_gen_title">&#10024; Create Custom Attack Scenario with AI (LLM)</strong>
+                    <button id="btn-close-sc-gen" class="btn-icon" type="button" aria-label="Close scenario generator">&times;</button>
+                  </div>
+                  <p class="hint" data-i18n="scope.sc_gen_hint">Describe an attack scenario against your current topology. Verified against entry-point, reachability, and OS invariants.</p>
+                  <textarea id="sc-gen-prompt" class="code-textarea topo-gen-input" rows="3" data-i18n-placeholder="scope.sc_gen_ph" placeholder="e.g. External attacker exploits API Gateway SSRF to steal IAM role credentials and exfiltrate data from S3."></textarea>
+                  <div class="topo-gen-footer">
+                    <span id="sc-gen-status" class="muted mono topo-gen-status"></span>
+                    <button id="btn-gen-scenario" class="btn btn-primary btn-mini" type="button" data-i18n="scope.sc_gen_run">Compile &amp; Verify</button>
+                  </div>
+                  <div id="sc-verify-badge" class="verify-strip hidden"></div>
+                </div>
+                <div id="custom-sc-active-bar" class="custom-sc-bar hidden">
+                  <span id="custom-sc-active-label" class="mono"></span>
+                  <button id="btn-clear-custom-sc" class="btn-link" type="button" data-i18n="scope.clear_select">Clear</button>
                 </div>
                 <p class="hint" data-i18n="scope.scenario_hint">Leave all unselected for automatic topology-aware scenario assignment, or pin specific attack chains.</p>
                 <div id="scenario-chips" class="chip-grid"></div>
@@ -540,6 +586,70 @@
         <kbd>ESC</kbd>
       </div>
       <div id="cmd-palette-list" class="cmd-modal-list"></div>
+    </div>
+  </div>
+
+  <!-- Runtime AI / LLM Engine Switcher Modal -->
+  <div id="llm-config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="AI Engine Settings">
+    <div class="llm-modal">
+      <div class="llm-modal-head">
+        <strong data-i18n="llm.modal_title">AI / LLM Engine Settings</strong>
+        <button id="btn-llm-close" class="btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="llm-modal-body">
+        <p class="hint" data-i18n="llm.modal_hint">Switch between offline Rule Mode, free local Ollama, or external Gemini/OpenAI API without restarting the server.</p>
+        <div class="llm-mode-tabs" role="tablist">
+          <button type="button" class="llm-mode-tab active" data-llm-mode="rule" data-i18n="llm.mode_rule">Rule Mode</button>
+          <button type="button" class="llm-mode-tab" data-llm-mode="ollama" data-i18n="llm.mode_ollama">Local Ollama</button>
+          <button type="button" class="llm-mode-tab" data-llm-mode="gemini">Gemini API</button>
+          <button type="button" class="llm-mode-tab" data-llm-mode="openai">OpenAI API</button>
+        </div>
+
+        <div id="llm-pane-rule" class="llm-pane">
+          <p class="muted" data-i18n="llm.rule_desc">100% offline deterministic engine. Zero latency and zero API cost.</p>
+        </div>
+
+        <div id="llm-pane-ollama" class="llm-pane hidden">
+          <div id="llm-ollama-status" class="muted mono"></div>
+          <label class="field-label" for="llm-ollama-model" data-i18n="llm.select_model">Local Model</label>
+          <select id="llm-ollama-model" class="input"></select>
+        </div>
+
+        <div id="llm-pane-api" class="llm-pane hidden">
+          <label class="field-label" for="llm-api-key" data-i18n="llm.api_key">API Key (in-memory only)</label>
+          <input id="llm-api-key" class="input" type="password" autocomplete="off" placeholder="AIza... / sk-...">
+          <label class="field-label" for="llm-api-model" data-i18n="llm.model_name">Model Name</label>
+          <input id="llm-api-model" class="input" type="text" placeholder="gemini-2.5-flash / gpt-4o-mini">
+        </div>
+
+        <div id="llm-modal-msg" class="llm-modal-msg hidden"></div>
+      </div>
+      <div class="llm-modal-foot">
+        <button id="btn-llm-cancel" class="btn btn-secondary btn-mini" type="button" data-i18n="llm.cancel">Cancel</button>
+        <button id="btn-llm-apply" class="btn btn-primary btn-mini" type="button" data-i18n="llm.apply">Apply Immediately</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Game-Style Interactive Spotlight Help Tour -->
+  <div id="tour-overlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-label="Interactive Guide">
+    <div id="tour-spotlight" class="tour-spotlight"></div>
+    <div id="tour-card" class="tour-card">
+      <div class="tour-card-head">
+        <span id="tour-step-badge" class="tour-step-badge mono">STEP 1 / 9</span>
+        <button id="btn-tour-close" class="btn-icon tour-close-btn" type="button" aria-label="Close guide">&times;</button>
+      </div>
+      <h3 id="tour-title" class="tour-title"></h3>
+      <p id="tour-body" class="tour-body"></p>
+      <ul id="tour-bullets" class="tour-bullets"></ul>
+      <div id="tour-dots" class="tour-dots"></div>
+      <div class="tour-actions">
+        <button id="btn-tour-skip" class="btn-link" type="button" data-i18n="tour.skip">Skip Guide</button>
+        <div class="tour-nav-btns">
+          <button id="btn-tour-prev" class="btn btn-secondary btn-mini" type="button" data-i18n="tour.prev">Prev</button>
+          <button id="btn-tour-next" class="btn btn-primary btn-mini" type="button" data-i18n="tour.next">Next &rarr;</button>
+        </div>
+      </div>
     </div>
   </div>
 
