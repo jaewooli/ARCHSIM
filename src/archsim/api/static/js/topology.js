@@ -3,7 +3,10 @@
   'use strict';
 
   global.createArchSimTopology = function createArchSimTopology(ctx) {
-    const { state, $, t, escapeHtml, ZONE_ORDER, ZONE_LABELS, getTechniqueInfo, getTacticLabel } = ctx;
+    const {
+      state, $, t, escapeHtml, ZONE_ORDER, ZONE_LABELS,
+      getTechniqueInfo, getTacticLabel, getAssetTypeInfo, formatComponentLabel,
+    } = ctx;
 
   function renderZoneFilters() {
     const container = $('zone-filter-pills');
@@ -541,13 +544,15 @@
       ]
         .filter(Boolean)
         .join(' ');
-      const rawName = comp.name || comp.id;
-      const label = rawName.length > 21 ? `${rawName.slice(0, 20)}…` : rawName;
-      const rawSub = `${comp.type} · ${comp.ip_address || '-'}`;
+      const typeInfo = getAssetTypeInfo ? getAssetTypeInfo(comp.type) : { label: comp.type, desc: '' };
+      const rawName = typeInfo.label || comp.name || comp.id;
+      const label = rawName.length > 18 ? `${rawName.slice(0, 17)}…` : rawName;
+      const rawSub = `${comp.id} · ${comp.ip_address || '-'}`;
       const sub = rawSub.length > 29 ? `${rawSub.slice(0, 28)}…` : rawSub;
+      const hoverDesc = typeInfo.desc ? ` — ${typeInfo.desc}` : '';
 
       nodeParts.push(`<g class="${cls}" data-node-id="${escapeHtml(comp.id)}" transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)})">`);
-      nodeParts.push(`<title>${escapeHtml(rawName)} (${escapeHtml(roleSt.tag)} ×${fleetCount} · ${escapeHtml(comp.zone)} / ${escapeHtml(comp.exposure)}) — Drag to reposition</title>`);
+      nodeParts.push(`<title>${escapeHtml(rawName)} [${escapeHtml(comp.id)}]${escapeHtml(hoverDesc)} (${escapeHtml(roleSt.tag)} ×${fleetCount})</title>`);
       if (fleetCount > 1) {
         nodeParts.push(`<rect class="topo-node-stack" x="5" y="5" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="10"/>`);
       }
@@ -802,12 +807,14 @@
       ? `${cur.mitre} · ${techInfo ? techInfo.name : cur.tactic}`
       : (cur.tactic || cur.source);
 
+    const dstLabel = formatComponentLabel ? formatComponentLabel(cur.dstId) : cur.dstId;
+    const srcLabel = formatComponentLabel ? formatComponentLabel(cur.srcId) : cur.srcId;
     if (cur.isOrigin) {
-      $('pb-route').textContent = `[${t('graph.pb_origin')}]  →  #${cur.stepNum} ${cur.dstId}`;
+      $('pb-route').textContent = `[${t('graph.pb_origin')}]  →  #${cur.stepNum} ${dstLabel}`;
     } else if (cur.srcId === cur.dstId) {
-      $('pb-route').textContent = `#${cur.stepNum} ${cur.dstId}  ${t('graph.pb_same_host')}`;
+      $('pb-route').textContent = `#${cur.stepNum} ${dstLabel}  ${t('graph.pb_same_host')}`;
     } else {
-      $('pb-route').textContent = `${cur.srcId}  →  #${cur.stepNum} ${cur.dstId}`;
+      $('pb-route').textContent = `${srcLabel}  →  #${cur.stepNum} ${dstLabel}`;
     }
     $('pb-desc').textContent = `${cur.actor} · ${cur.action} (${cur.source})`;
     $('pb-bar').style.width = `${Math.round(((idx + 1) / steps.length) * 100)}%`;
@@ -922,8 +929,9 @@
     }
     const comp = (arch.components || []).find((c) => c.id === state.selectedNodeId);
     if (!comp) return;
-    const inbound = (arch.edges || []).filter((e) => e.target === comp.id).map((e) => `${e.source} (${e.protocol})`);
-    const outbound = (arch.edges || []).filter((e) => e.source === comp.id).map((e) => `${e.target} (${e.protocol})`);
+    const fmtComp = (cid) => (formatComponentLabel ? formatComponentLabel(cid) : cid);
+    const inbound = (arch.edges || []).filter((e) => e.target === comp.id).map((e) => `${fmtComp(e.source)} (${e.protocol})`);
+    const outbound = (arch.edges || []).filter((e) => e.source === comp.id).map((e) => `${fmtComp(e.target)} (${e.protocol})`);
     const malHits = getMalHitsByComponent();
     const malCount = malHits[comp.id] || 0;
     const role = getDeviceRole(comp);
@@ -931,12 +939,14 @@
     const roleLabel = (roleSt.label && (roleSt.label[state.lang] || roleSt.label.en)) || roleSt.tag;
     const fleetCount = getComponentFleetCount(comp.id);
     const presetName = (state.fleet && state.fleet.preset) || $('scale-preset').value || 'tiny';
+    const typeInfo = getAssetTypeInfo ? getAssetTypeInfo(comp.type) : { label: comp.type, desc: '' };
 
     pane.innerHTML = `
+      ${typeInfo.desc ? `<div class="sim-narrative" style="margin-bottom:10px"><strong>${escapeHtml(typeInfo.label)}</strong><div style="margin-top:3px">${escapeHtml(typeInfo.desc)}</div></div>` : ''}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fleet'))}</span><strong class="mono">${escapeHtml(t('insp.fleet_val', { n: fleetCount, preset: presetName }))}</strong></div>
-      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(comp.type)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(typeInfo.label)} <span class="muted mono">(${escapeHtml(comp.type)})</span></span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fqdn'))}</span><span class="mono">${escapeHtml(comp.fqdn || '-')}</span></div>

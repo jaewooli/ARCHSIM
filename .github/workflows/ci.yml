@@ -42,7 +42,7 @@ jobs:
         run: mypy src
 
       - name: Dashboard JS syntax check
-        run: node --check src/archsim/api/static/app.js
+        run: node --check src/archsim/api/static/app.js src/archsim/api/static/js/*.js
 
       - name: Wheel build & install smoke test
         run: |

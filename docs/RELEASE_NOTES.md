@@ -1,3 +1,21 @@
+# archsim v1.0.1 Release Notes
+
+**Release Date:** `2026-12-17`  
+**Package Version:** `1.0.1`
+
+## Highlights (`v1.0.1`)
+
+- **Persistent Workspace Store (`POST/GET/DELETE /api/v1/workspace`) & Auto-Draft Recovery**:
+  - User-created topologies and AI-generated custom attack scenarios are now automatically saved to disk (`~/.archsim/workspace/`) and auto-restored on browser refresh (`localStorage` draft + Saved Library dropdowns).
+- **Human-Friendly Multilingual Asset Labels & Role Descriptions**:
+  - Added a 29-type `ASSET_TYPE_INFO` glossary (`ko`/`en`/`ja`) across Asset Graph node cards, hover tooltips, Asset Inspector summary cards, attack playback HUD, and Simulation Replay Studio hop chains.
+- **Fast Initial Load & Deduplicated Best-of-N LLM Calls**:
+  - Initial dashboard load now renders immediately (`fastInit: true`, <250 ms) even when an external LLM is configured, and `api_simulate` generates the LLM `TelemetryPlan` once per simulation instead of repeating per candidate.
+- **CI Quality Fixes**:
+  - Added `networkx` mypy override in `pyproject.toml` so `mypy src` passes cleanly across all 40 modules, and expanded CI JS syntax checking to cover all `api/static/js/*.js` modules.
+
+---
+
 # archsim v1.0.0 Release Notes
 
 **Release Date:** `2026-12-17`  

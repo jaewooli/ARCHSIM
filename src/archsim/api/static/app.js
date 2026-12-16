@@ -47,8 +47,32 @@
   };
 
 
-  const { I18N, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO, TOPO_GEN_TEMPLATES } =
-    window.ARCHSIM_DATA || { I18N: { en: {} }, MITRE_TACTIC_LABELS: {}, MITRE_TECHNIQUE_INFO: {}, TOPO_GEN_TEMPLATES: {} };
+  const { I18N, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO, TOPO_GEN_TEMPLATES, ASSET_TYPE_INFO } =
+    window.ARCHSIM_DATA || { I18N: { en: {} }, MITRE_TACTIC_LABELS: {}, MITRE_TECHNIQUE_INFO: {}, TOPO_GEN_TEMPLATES: {}, ASSET_TYPE_INFO: {} };
+
+  function getAssetTypeInfo(assetType) {
+    const key = String(assetType || '').toLowerCase();
+    const entry = ASSET_TYPE_INFO[key];
+    if (entry) {
+      const pair = entry[state.lang] || entry.en || entry.ko;
+      if (Array.isArray(pair)) return { label: pair[0], desc: pair[1] || '' };
+    }
+    return { label: assetType || '-', desc: '' };
+  }
+
+  function formatComponentLabel(compOrId, includeId = true) {
+    if (!compOrId) return '-';
+    if (typeof compOrId === 'string') {
+      if (compOrId === 'external') return getAssetTypeInfo('external').label;
+      const comps = (state.architecture && state.architecture.components) || [];
+      const found = comps.find((c) => c.id === compOrId);
+      if (!found) return compOrId;
+      const info = getAssetTypeInfo(found.type);
+      return includeId ? `${info.label} (${found.id})` : info.label;
+    }
+    const info = getAssetTypeInfo(compOrId.type);
+    return includeId ? `${info.label} (${compOrId.id})` : info.label;
+  }
 
   const EXT_BY_FORMAT = {
     json: '.json',
@@ -193,6 +217,7 @@
     renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
     renderVerifyStrip($('sc-verify-badge'), state.lastScVerify);
     renderCustomScenarioBar();
+    renderWorkspaceSelectors();
     renderSimVerifyPill(state.lastSimVerify);
     if (state.tourActive) renderTourStep();
     if (state.selectedEventIdx === null) {
@@ -547,6 +572,8 @@
     state, $, t, escapeHtml, ZONE_ORDER, ZONE_LABELS,
     getTechniqueInfo: (...a) => getTechniqueInfo(...a),
     getTacticLabel: (...a) => getTacticLabel(...a),
+    getAssetTypeInfo,
+    formatComponentLabel,
   });
 
   function renderCohortAndSourceBars(animate = false) {
@@ -742,6 +769,8 @@
   } = window.createArchSimSimulation({
     state, $, t, escapeHtml, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO,
     getDeviceRoleStyle: () => DEVICE_ROLE_STYLE,
+    getAssetTypeInfo,
+    formatComponentLabel,
   });
 
   function renderAllViews(animate = false) {
@@ -1000,6 +1029,7 @@
 
   async function runSimulation(options = {}) {
     const animate = options && options.animate !== undefined ? Boolean(options.animate) : true;
+    const fastInit = Boolean(options && options.fastInit);
     clearError();
     const content = $('arch-input').value.trim();
     if (!content) {
@@ -1012,7 +1042,7 @@
       const format = $('input-format').value;
       const exportFormat = $('export-format').value;
       const stripLabels = $('strip-labels').checked;
-      const useLlm = $('use-llm').checked;
+      const useLlm = fastInit ? false : $('use-llm').checked;
       const scale = buildScalePayload();
       const maxReturned = clampInt($('max-events').value || '500', 50, 20000, 500);
       const runConfig = { content, format, scale, exportFormat, stripLabels, useLlm };
@@ -1033,7 +1063,7 @@
           strip_labels: stripLabels,
           max_events_returned: maxReturned,
           include_architecture: true,
-          candidates: 3,
+          candidates: fastInit ? 1 : 3,
           use_llm: useLlm,
         }),
       });
@@ -1260,6 +1290,19 @@
     }
   }
 
+  const {
+    saveDraft,
+    restoreDraft,
+    renderWorkspaceSelectors,
+    loadWorkspaceLibrary,
+    saveTopologyToWorkspace,
+    saveScenarioToWorkspace,
+    loadSelectedSavedTopology,
+    loadSelectedSavedScenario,
+    deleteSelectedSavedTopology,
+    deleteSelectedSavedScenario,
+  } = window.createArchSimWorkspace({ state, $, t, escapeHtml, apiJson, renderCustomScenarioBar });
+
   async function generateNewTopology() {
     clearError();
     const prompt = $('topo-gen-prompt').value.trim();
@@ -1310,6 +1353,8 @@
         }
       }
       if (nextBar) nextBar.classList.remove('hidden');
+      const autoName = (resp.architecture && resp.architecture.name) || prompt.slice(0, 40);
+      await saveTopologyToWorkspace(autoName);
     } catch (err) {
       statusEl.textContent = '';
       if (nextBar) nextBar.classList.add('hidden');
@@ -1361,6 +1406,12 @@
       } else {
         statusEl.textContent = firstSc ? `${firstSc.id} (${state.customScenarioSteps} steps)` : '';
       }
+      await saveScenarioToWorkspace(
+        (firstSc && (firstSc.name || firstSc.id)) || prompt.slice(0, 48),
+        state.customScenarioId,
+        state.customScenarioYaml,
+        state.customScenarioSteps
+      );
       await runSimulation({ animate: true });
     } catch (err) {
       statusEl.textContent = '';
@@ -1671,13 +1722,27 @@
       state.lastScVerify = null;
       renderCustomScenarioBar();
       renderVerifyStrip($('sc-verify-badge'), null);
+      saveDraft();
     });
+
+    $('btn-save-topo').addEventListener('click', () => saveTopologyToWorkspace(null));
+    $('saved-topo-select').addEventListener('change', (e) => {
+      if (e.target.value) loadSelectedSavedTopology(e.target.value);
+    });
+    $('btn-del-saved-topo').addEventListener('click', () => deleteSelectedSavedTopology());
+    $('saved-sc-select').addEventListener('change', (e) => {
+      if (e.target.value) loadSelectedSavedScenario(e.target.value);
+    });
+    $('btn-del-saved-sc').addEventListener('click', () => deleteSelectedSavedScenario());
+    $('arch-input').addEventListener('input', () => saveDraft());
+    $('input-format').addEventListener('change', () => saveDraft());
 
     $('example-select').addEventListener('change', (e) => {
       const chosen = state.examples.find((ex) => ex.id === e.target.value);
       if (chosen) {
         $('input-format').value = chosen.format;
         $('arch-input').value = chosen.content;
+        saveDraft();
       }
     });
 
@@ -2002,12 +2067,14 @@
       $('example-select').innerHTML = state.examples
         .map((ex) => `<option value="${escapeHtml(ex.id)}">${escapeHtml(ex.label)}</option>`)
         .join('');
-      if (state.examples.length > 0) {
+      await loadWorkspaceLibrary();
+      const restored = restoreDraft();
+      if (!restored && state.examples.length > 0) {
         $('input-format').value = state.examples[0].format;
         $('arch-input').value = state.examples[0].content;
       }
 
-      await runSimulation({ animate: false });
+      await runSimulation({ animate: false, fastInit: true });
       try {
         if (!localStorage.getItem('archsim.tour_seen')) {
           setTimeout(() => startTour(0), 420);

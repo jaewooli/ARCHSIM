@@ -3,8 +3,19 @@
   'use strict';
 
   global.createArchSimSimulation = function createArchSimSimulation(ctx) {
-    const { state, $, t, escapeHtml, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO, getDeviceRoleStyle } = ctx;
+    const {
+      state, $, t, escapeHtml, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO,
+      getDeviceRoleStyle, getAssetTypeInfo, formatComponentLabel,
+    } = ctx;
     const DEVICE_ROLE_STYLE = getDeviceRoleStyle();
+    const fmtComp = (cid) => (formatComponentLabel ? formatComponentLabel(cid) : cid);
+    const getCompDesc = (cid) => {
+      if (!getAssetTypeInfo) return '';
+      if (cid === 'external') return getAssetTypeInfo('external').desc;
+      const comps = (state.architecture && state.architecture.components) || [];
+      const found = comps.find((c) => c.id === cid);
+      return found ? getAssetTypeInfo(found.type).desc : '';
+    };
 
   function stopSimReplay() {
     state.simPlaying = false;
@@ -42,7 +53,7 @@
         <span class="muted">Timestamp</span><strong class="mono">${escapeHtml(shortTs)} UTC</strong>
         <span class="muted">Scenario</span><strong>${escapeHtml(camp.scenario_name)} (${escapeHtml(camp.scenario_id)})</strong>
         <span class="muted">Actor</span><span class="mono">${escapeHtml(camp.username)} (${escapeHtml(camp.actor_category)})</span>
-        <span class="muted">Route</span><strong class="mono">${escapeHtml(step.src_component)} (${escapeHtml(step.src_ip)}) → ${escapeHtml(step.dst_component)} (${escapeHtml(step.dst_ip || '-')})</strong>
+        <span class="muted">Route</span><strong class="mono">${escapeHtml(fmtComp(step.src_component))} (${escapeHtml(step.src_ip)}) → ${escapeHtml(fmtComp(step.dst_component))} (${escapeHtml(step.dst_ip || '-')})</strong>
         <span class="muted">MITRE</span><span><strong>${escapeHtml(tacticName)}</strong> · <span class="badge mono">${escapeHtml(step.mitre_technique || '-')}</span></span>
         <span class="muted">Action</span><span class="mono">${escapeHtml(step.action)} · <span class="pill pill-sev-${escapeHtml(step.severity)}">${escapeHtml(step.severity)}</span> · ${escapeHtml(step.outcome)}</span>
         <span class="muted">Log Source</span><span class="mono">${escapeHtml(step.log_source)} (${escapeHtml(step.vendor)})</span>
@@ -89,7 +100,7 @@
           actor: camp.username,
           cat: camp.actor_category,
           action: step.action,
-          dst: step.dst_component,
+          dst: fmtComp(step.dst_component),
           tactic: tacticName,
           tech: step.mitre_technique || '-',
           outcome: step.outcome,
@@ -121,7 +132,8 @@
           const isVis = visited.has(h.id);
           const cls = `sim-hop-node${isAct ? ' is-active' : (isVis ? ' is-visited' : '')}`;
           const arrow = hIdx > 0 ? '<span class="sim-hop-arrow">&rarr;</span>' : '';
-          return `${arrow}<span class="${cls}">[${escapeHtml(roleTag)}] ${escapeHtml(h.id)}</span>`;
+          const tip = getCompDesc(h.id);
+          return `${arrow}<span class="${cls}" title="${escapeHtml(tip)}">[${escapeHtml(roleTag)}] ${escapeHtml(fmtComp(h.id))}</span>`;
         })
         .join('');
     }
@@ -282,7 +294,7 @@
               <span class="mono"><strong>#${s.step}</strong> · ${escapeHtml(shortTime)} UTC · ${escapeHtml(s.log_source)}</span>
               <span><span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
             </div>
-            <div class="sim-step-route mono">${escapeHtml(s.src_component)} &rarr; ${escapeHtml(s.dst_component)} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
+            <div class="sim-step-route mono">${escapeHtml(fmtComp(s.src_component))} &rarr; ${escapeHtml(fmtComp(s.dst_component))} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
             ${s.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(s.snippet)}</div>` : ''}
           </div>
         `;

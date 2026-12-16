@@ -44,6 +44,7 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
         "/static/js/simulation.js",
         "/static/js/llm_modal.js",
         "/static/js/replay_modal.js",
+        "/static/js/workspace.js",
     ):
         r_mod = client.get(mod_path)
         assert r_mod.status_code == 200
@@ -433,3 +434,43 @@ def test_api_replay_syslog_udp_and_validation():
         assert pkt.startswith(b"<") and b"archsim" in pkt.lower()
     finally:
         sock.close()
+
+
+def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
+    monkeypatch.setenv("ARCHSIM_WORKSPACE_DIR", str(tmp_path))
+    client = TestClient(app_mod.app)
+
+    # Empty initially
+    r0 = client.get("/api/v1/workspace")
+    assert r0.status_code == 200
+    assert r0.json()["topologies"] == []
+    assert r0.json()["scenarios"] == []
+
+    # Save topology
+    r_save_t = client.post(
+        "/api/v1/workspace/topologies",
+        json={"name": "My Fintech", "format": "topology", "content": "name: MyFintech\ncomponents:\n  - id: waf\n    type: waf\n"},
+    )
+    assert r_save_t.status_code == 200
+    topo_id = r_save_t.json()["item"]["id"]
+
+    # Save custom scenario
+    r_save_s = client.post(
+        "/api/v1/workspace/scenarios",
+        json={"name": "Custom SSRF", "scenario_id": "custom_ssrf", "yaml": "scenarios: []\n", "step_count": 3},
+    )
+    assert r_save_s.status_code == 200
+    sc_id = r_save_s.json()["item"]["id"]
+
+    # Reload workspace and verify both persisted to disk
+    r1 = client.get("/api/v1/workspace")
+    assert len(r1.json()["topologies"]) == 1
+    assert r1.json()["topologies"][0]["name"] == "My Fintech"
+    assert len(r1.json()["scenarios"]) == 1
+    assert r1.json()["scenarios"][0]["scenario_id"] == "custom_ssrf"
+
+    # Delete both
+    assert client.delete(f"/api/v1/workspace/topologies/{topo_id}").status_code == 200
+    assert client.delete(f"/api/v1/workspace/scenarios/{sc_id}").status_code == 200
+    r2 = client.get("/api/v1/workspace")
+    assert r2.json()["topologies"] == [] and r2.json()["scenarios"] == []

@@ -122,7 +122,7 @@
       });
       state.health = {
         ...(state.health || {}),
-        version: res.version || (state.health && state.health.version) || '1.0.0',
+        version: res.version || (state.health && state.health.version) || '1.0.1',
         llm_enabled: Boolean(res.llm_enabled),
         llm_model: res.llm_model || null,
         llm_base_url: res.llm_base_url || null,

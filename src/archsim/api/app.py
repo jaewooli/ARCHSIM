@@ -22,9 +22,11 @@ from archsim.api.simulation_helpers import (
     build_simulation_campaigns,
     compute_fleet_sizing,
 )
+from archsim.api.workspace_routes import router as workspace_router
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
 from archsim.llm import LLMConfig, LLMError
+from archsim.llm_content import generate_telemetry_plan
 from archsim.models import ArchitectureSpec, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
@@ -67,6 +69,7 @@ EXAMPLES_DIR = _find_default_examples_dir()
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(llm_router)
 app.include_router(replay_router)
+app.include_router(workspace_router)
 
 
 @app.middleware("http")
@@ -474,6 +477,12 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
 
     evaluated: list[dict[str, Any]] = []
     try:
+        # Generate LLM telemetry plan once for the shared topology (instead of repeating per candidate)
+        shared_plan = generate_telemetry_plan(
+            spec,
+            use_llm=req.use_llm,
+            allow_fallback=not req.strict_llm,
+        )
         for strat in strategies:
             run_seed = strat["seed"]
             run_scale = strat["scale"]
@@ -482,7 +491,8 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
             with stream_telemetry(
                 spec,
                 run_scale,
-                use_llm=req.use_llm,
+                telemetry_plan=shared_plan,
+                use_llm=False,
                 allow_fallback=not req.strict_llm,
                 custom_scenarios=custom_map or None,
             ) as stream:

@@ -306,6 +306,15 @@
       'replay.err_host': 'Enter a Syslog target host or IP address.',
       'replay.err_splunk': 'Enter both Splunk HEC URL and HEC Token.',
       'replay.err_os': 'Enter an OpenSearch endpoint URL.',
+      'ws.save_btn': 'Save',
+      'ws.delete_btn': 'Delete',
+      'ws.no_saved_topo': 'Saved Topologies (0)',
+      'ws.saved_topo_ph': 'My Saved Topologies ({n})…',
+      'ws.no_saved_sc': 'Saved Custom Scenarios (0)',
+      'ws.saved_sc_ph': 'My Saved Scenarios ({n})…',
+      'ws.prompt_topo_name': 'Name for this saved topology:',
+      'ws.saved_ok': '✓ Saved: {name}',
+      'ws.loaded_ok': 'Loaded: {name}',
     },
     ko: {
       'brand.sub': '보안 텔레메트리 · 액터 운영',
@@ -610,6 +619,15 @@
       'replay.err_host': 'Syslog 대상 호스트 또는 IP 주소를 입력해 주세요.',
       'replay.err_splunk': 'Splunk HEC URL과 토큰을 모두 입력해 주세요.',
       'replay.err_os': 'OpenSearch 엔드포인트 URL을 입력해 주세요.',
+      'ws.save_btn': '저장',
+      'ws.delete_btn': '삭제',
+      'ws.no_saved_topo': '저장된 내 토폴로지 없음 (0)',
+      'ws.saved_topo_ph': '내 저장 토폴로지 불러오기 ({n}개)…',
+      'ws.no_saved_sc': '저장된 내 시나리오 없음 (0)',
+      'ws.saved_sc_ph': '내 저장 시나리오 불러오기 ({n}개)…',
+      'ws.prompt_topo_name': '저장할 토폴로지 이름을 입력하세요:',
+      'ws.saved_ok': '✓ 저장됨: {name}',
+      'ws.loaded_ok': '불러옴: {name}',
     },
     ja: {
       'brand.sub': 'テレメトリ・アクター運用',
@@ -914,6 +932,15 @@
       'replay.err_host': 'Syslog の送信先ホストまたは IP を入力してください。',
       'replay.err_splunk': 'Splunk HEC の URL とトークンの両方を入力してください。',
       'replay.err_os': 'OpenSearch のエンドポイント URL を入力してください。',
+      'ws.save_btn': '保存',
+      'ws.delete_btn': '削除',
+      'ws.no_saved_topo': '保存済みトポロジー (0)',
+      'ws.saved_topo_ph': '保存済みトポロジー ({n}件)…',
+      'ws.no_saved_sc': '保存済みシナリオ (0)',
+      'ws.saved_sc_ph': '保存済みシナリオ ({n}件)…',
+      'ws.prompt_topo_name': '保存するトポロジー名を入力してください:',
+      'ws.saved_ok': '✓ 保存済: {name}',
+      'ws.loaded_ok': '読込済: {name}',
     },
   };
 
@@ -991,10 +1018,164 @@
     },
   };
 
+  const ASSET_TYPE_INFO = {
+    waf: {
+      ko: ['웹 방화벽 (WAF)', '외부에서 들어오는 SQLi·XSS 등 웹 공격 트래픽을 가장 앞단에서 검사·차단합니다.'],
+      en: ['Web Firewall (WAF)', 'Inspects and blocks SQLi, XSS, and web exploit traffic at the perimeter.'],
+      ja: ['Webファイアウォール (WAF)', '外部からのSQLiやXSSなどWeb攻撃通信を最前線で検知・遮断します。'],
+    },
+    cdn: {
+      ko: ['콘텐츠 전송망 (CDN)', '엣지 서버에서 정적 콘텐츠를 캐싱하고 대규모 외부 트래픽을 분산·방어합니다.'],
+      en: ['Content Delivery (CDN)', 'Caches public content at the edge and absorbs external web traffic.'],
+      ja: ['コンテンツ配信網 (CDN)', 'エッジサーバで静的コンテンツを配信し外部トラフィックを分散します。'],
+    },
+    load_balancer: {
+      ko: ['로드밸런서 (LB)', '외부 요청을 내부 여러 웹·API 서버로 균등하게 분산 전달하는 관문입니다.'],
+      en: ['Load Balancer', 'Distributes incoming user traffic across backend web and API servers.'],
+      ja: ['ロードバランサー (LB)', '外部リクエストを内部の複数Web/APIサーバへ分散転送します。'],
+    },
+    api_gateway: {
+      ko: ['API 게이트웨이', '웹·모바일 앱의 API 호출을 인증·라우팅·속도 제한하는 진입점입니다.'],
+      en: ['API Gateway', 'Authenticates, throttles, and routes external API requests to services.'],
+      ja: ['APIゲートウェイ', 'クライアントからのAPI呼び出しを認証・制御・ルーティングします。'],
+    },
+    firewall: {
+      ko: ['네트워크 방화벽', '허용된 포트·IP 외의 비정상 네트워크 통신을 차단하는 경계 보안 장비입니다.'],
+      en: ['Network Firewall', 'Controls inbound and outbound network traffic by IP, port, and policy.'],
+      ja: ['ネットワークFW', '許可されたIP・ポート以外の不正通信を遮断する境界防御機器です。'],
+    },
+    vpn: {
+      ko: ['원격 접속 VPN', '외부 재택·출장 임직원이 암호화 터널로 사내망에 안전하게 접속하는 통로입니다.'],
+      en: ['Remote Access VPN', 'Provides encrypted remote access for staff into the corporate network.'],
+      ja: ['リモート接続 VPN', '社外の社員が暗号化トンネルで社内網へ接続するゲートウェイです。'],
+    },
+    dns: {
+      ko: ['DNS 서버', '도메인 이름을 IP 주소로 변환하며, DNS 터널링·C2 탐지의 핵심 관측 지점입니다.'],
+      en: ['DNS Resolver', 'Resolves domain names to IPs; key telemetry source for C2 and tunneling.'],
+      ja: ['DNS サーバ', 'ドメイン名をIPへ変換し、DNSトンネリングやC2検知の要となります。'],
+    },
+    email_gateway: {
+      ko: ['이메일 보안 게이트웨이', '피싱·스팸·악성 첨부파일이 담긴 외부 메일을 필터링하는 사내 메일 관문입니다.'],
+      en: ['Email Security Gateway', 'Scans inbound/outbound email for phishing lures and malicious attachments.'],
+      ja: ['メールゲートウェイ', 'フィッシングや悪性添付ファイルを含む外部メールを検査・遮断します。'],
+    },
+    web_app: {
+      ko: ['웹 애플리케이션 서버', '사용자에게 실제 웹 화면과 비즈니스 기능을 제공하는 핵심 앱 서버입니다.'],
+      en: ['Web Application Server', 'Hosts the user-facing web application and backend request handlers.'],
+      ja: ['Webアプリサーバ', 'ユーザー向けWeb画面と業務ロジックを提供するアプリサーバです。'],
+    },
+    kubernetes: {
+      ko: ['쿠버네티스 클러스터', '다수의 컨테이너(Pod) 마이크로서비스를 운영하는 클라우드 실행 환경입니다.'],
+      en: ['Kubernetes Cluster', 'Orchestrates containerized workloads, pods, and cluster secrets.'],
+      ja: ['Kubernetesクラスタ', '複数のコンテナ(Pod)サービスを統合管理・実行する基盤です。'],
+    },
+    vm_server: {
+      ko: ['가상 서버 (VM)', '사내 서비스나 백엔드 데몬을 구동하는 Linux/Windows 서버 인스턴스입니다.'],
+      en: ['Virtual Server (VM)', 'General-purpose Linux or Windows server hosting internal workloads.'],
+      ja: ['仮想サーバ (VM)', '社内サービスやバックエンド処理を稼働させるサーバインスタンスです。'],
+    },
+    serverless: {
+      ko: ['서버리스 함수', '이벤트 기반으로 자동 실행되는 경량 클라우드 함수(Lambda 등)입니다.'],
+      en: ['Serverless Function', 'Event-driven cloud function workload (e.g., AWS Lambda).'],
+      ja: ['サーバレス関数', 'イベント駆動で自動実行されるクラウド関数(Lambda等)です。'],
+    },
+    microservice: {
+      ko: ['마이크로서비스', '결제·인증 등 특정 비즈니스 기능만 독립적으로 처리하는 내부 API입니다.'],
+      en: ['Microservice', 'Internal domain service handling focused business logic over APIs.'],
+      ja: ['マイクロサービス', '決済や認証など特定機能のみを独立処理する内部APIサービスです。'],
+    },
+    bastion: {
+      ko: ['배스천 (점프 서버)', '운영자가 SSH/RDP로 내부 망 서버에 접근할 때 반드시 거치는 통제 경유지입니다.'],
+      en: ['Bastion / Jump Host', 'Hardened SSH/RDP gateway used by admins to reach internal servers.'],
+      ja: ['踏み台サーバ (Bastion)', '管理者がSSH/RDPで内部サーバへ入る際に経由する統制ホストです。'],
+    },
+    workstation: {
+      ko: ['임직원 업무 PC', '사내 직원이 이메일·브라우저·문서 작업을 수행하는 Windows/macOS/Linux 단말입니다.'],
+      en: ['Employee Workstation', 'Corporate laptop/desktop used by staff for email, web, and office work.'],
+      ja: ['社員業務 PC', '社員がメールやブラウザ・業務アプリを利用する社内端末です。'],
+    },
+    database: {
+      ko: ['데이터베이스 (DB)', '고객 정보·결제 원장·핵심 업무 데이터를 영구 저장하는 데이터베이스입니다.'],
+      en: ['Database (DB)', 'Stores persistent application, customer, and transactional records.'],
+      ja: ['データベース (DB)', '顧客情報や取引データなど重要業務データを永続保存するDBです。'],
+    },
+    object_storage: {
+      ko: ['객체 스토리지 (S3)', '백업 파일·고객 첨부문서·로그 아카이브를 저장하는 클라우드 버킷입니다.'],
+      en: ['Object Storage (S3)', 'Cloud bucket storing backups, user uploads, and data exports.'],
+      ja: ['オブジェクトストレージ', 'バックアップや添付ファイル・アーカイブを保管するバケットです。'],
+    },
+    data_warehouse: {
+      ko: ['데이터 웨어하우스', '전사 분석·BI 리포팅용 대용량 집계 데이터가 모여 있는 분석 저장소입니다.'],
+      en: ['Data Warehouse', 'Central analytics store aggregating large-scale business datasets.'],
+      ja: ['データウェアハウス', '全社分析・BI用の大規模データが集約される分析基盤です。'],
+    },
+    cache: {
+      ko: ['인메모리 캐시', '세션 토큰·자주 쓰는 데이터를 메모리에 임시 보관해 응답 속도를 높입니다.'],
+      en: ['In-Memory Cache', 'Stores hot session tokens and temporary data for low-latency access.'],
+      ja: ['インメモリキャッシュ', 'セッショントークンや頻繁に参照されるデータを高速保持します。'],
+    },
+    secrets_manager: {
+      ko: ['시크릿 금고 (Vault)', 'DB 비밀번호·API 키·인증서 등 민감 자격 증명을 암호화 보관합니다.'],
+      en: ['Secrets Vault', 'Encrypts and manages DB credentials, API keys, and signing secrets.'],
+      ja: ['シークレット金庫', 'DBパスワードやAPIキー等の機密認証情報を暗号化管理します。'],
+    },
+    idp_sso: {
+      ko: ['통합 인증 (IdP/SSO)', '임직원 로그인·MFA(다중인증)·사내 앱 접근 권한을 총괄하는 인증 관문입니다.'],
+      en: ['Identity Provider (SSO)', 'Manages workforce login, MFA verification, and SaaS app access.'],
+      ja: ['統合認証 (IdP/SSO)', '社員ログイン・MFA・社内アプリへのSSO認証を統括します。'],
+    },
+    iam: {
+      ko: ['클라우드 권한 (IAM)', '클라우드 계정·역할(Role)·API 접근 권한을 통제하는 핵심 제어 평면입니다.'],
+      en: ['Cloud IAM', 'Controls cloud accounts, roles, policies, and API access tokens.'],
+      ja: ['クラウド権限 (IAM)', 'クラウドのアカウント・ロール・API権限を統制する制御基盤です。'],
+    },
+    active_directory: {
+      ko: ['사내 디렉터리 (AD)', '사내 Windows PC·사용자 계정·그룹 정책을 중앙 관리하는 도메인 컨트롤러입니다.'],
+      en: ['Active Directory (AD)', 'Central domain directory managing Windows accounts, groups, and policies.'],
+      ja: ['Active Directory', '社内Windows端末やユーザーアカウント・権限を中央管理します。'],
+    },
+    edr: {
+      ko: ['단말 보안 탐지 (EDR)', '임직원 PC·서버의 프로세스·파일·통신을 실시간 감시해 악성코드를 탐지합니다.'],
+      en: ['Endpoint Security (EDR)', 'Monitors endpoint processes, files, DNS, and network activity for threats.'],
+      ja: ['端末監視 (EDR)', 'PC・サーバのプロセスや通信をリアルタイム監視し脅威を検知します。'],
+    },
+    siem: {
+      ko: ['보안 관제 (SIEM)', '전사 모든 자산의 보안 로그를 중앙 수집·상관분석해 침해 사고를 탐지합니다.'],
+      en: ['Security SIEM', 'Collects and correlates security logs across the entire infrastructure.'],
+      ja: ['セキュリティ監視 (SIEM)', '全資産のセキュリティログを収集・相関分析して侵害を検知します。'],
+    },
+    dlp: {
+      ko: ['정보 유출 방지 (DLP)', '고객 개인정보나 기밀 문서가 외부로 무단 반출되는지 감시·차단합니다.'],
+      en: ['Data Loss Prevention (DLP)', 'Monitors and blocks unauthorized exfiltration of sensitive data.'],
+      ja: ['情報漏洩防止 (DLP)', '個人情報や機密文書の外部持ち出しを監視・遮断します。'],
+    },
+    cicd: {
+      ko: ['CI/CD 배포 파이프라인', '소스 코드를 자동 빌드·테스트해 운영 서버로 배포하는 자동화 시스템입니다.'],
+      en: ['CI/CD Pipeline', 'Automates code builds, testing, and production deployments.'],
+      ja: ['CI/CD パイプライン', 'コードの自動ビルド・テスト・本番デプロイを担う基盤です。'],
+    },
+    git_repo: {
+      ko: ['소스코드 저장소 (Git)', '애플리케이션 코드·인프라 설정(IaC)·배포 스크립트가 관리되는 저장소입니다.'],
+      en: ['Source Code Repo (Git)', 'Hosts application source code, IaC definitions, and CI workflows.'],
+      ja: ['ソースコード管理 (Git)', 'アプリコードやIaC定義・デプロイスクリプトを管理します。'],
+    },
+    container_registry: {
+      ko: ['컨테이너 이미지 저장소', '운영 환경에 배포할 Docker/OCI 컨테이너 이미지를 보관하는 레지스트리입니다.'],
+      en: ['Container Registry', 'Stores versioned Docker/OCI container images for cluster deployments.'],
+      ja: ['コンテナレジストリ', '本番展開用のDocker/OCIコンテナイメージを保管します。'],
+    },
+    external: {
+      ko: ['외부 인터넷 (공격자)', '사내 방화벽 바깥의 불특정 외부 인터넷 출발지입니다.'],
+      en: ['External Internet', 'Untrusted external network origin outside the corporate perimeter.'],
+      ja: ['外部インターネット', '社内境界の外側にある外部ネットワーク発信元です。'],
+    },
+  };
+
   global.ARCHSIM_DATA = {
     I18N,
     MITRE_TACTIC_LABELS,
     MITRE_TECHNIQUE_INFO,
     TOPO_GEN_TEMPLATES,
+    ASSET_TYPE_INFO,
   };
 })(window);
