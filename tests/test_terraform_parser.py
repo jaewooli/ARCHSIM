@@ -15,7 +15,7 @@ from archsim.simulator import simulate_telemetry
 
 
 def test_hcl_comments_heredocs_nested_blocks_and_json_strings():
-    tf_text = """
+    tf_text = r"""
     # resource "aws_s3_bucket" "commented_hash" { bucket = "should-not-exist" }
     // resource "aws_db_instance" "commented_slash" { identifier = "nope" }
     /*

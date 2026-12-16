@@ -1,3 +1,24 @@
+# archsim v1.2.1 Release Notes
+
+**Release Date:** `2026-12-16`  
+**Package Version:** `1.2.1`
+
+## Highlights (`v1.2.1`)
+
+- **Standard Library Adoption & Codebase Slimming (-2,100+ LOC in `src/`)**:
+  - Replaced the hand-rolled Terraform HCL2 lexer/block-splitter with `python-hcl2`, unifying `.tf` and `.tf.json` parsing into a single pipeline.
+  - Replaced the custom HTTP retry client in `llm.py` with the official `openai` Python SDK.
+  - Replaced hardcoded persona/MAC/User-Agent generators in `predictor/factory.py` with deterministic `Faker` seeding.
+  - Replaced manual graph adjacency/2-hop loops in `verifier.py` with `networkx`.
+  - Removed the obsolete Sigma benchmark engine (`evaluator.py`, `/api/v1/benchmark`, `archsim benchmark`, `examples/sigma_rules.yaml`) to keep the codebase focused strictly on security telemetry simulation.
+- **Structural Modularization**:
+  - Split `api/app.py` into focused `api/llm_routes.py` and `api/simulation_helpers.py` modules.
+  - Split `api/static/app.js` by extracting localization/MITRE glossary (`js/i18n.js`) and Help Tour steps (`js/tour.js`).
+- **Accurate LLM Fallback Warnings**:
+  - Filtered topology enrichment notes out of `llm_warnings` and surfaced clear reconnect prompts when in-memory LLM config resets after a server restart.
+
+---
+
 # archsim v1.2.0 Release Notes
 
 **Release Date:** `2026-12-16`  

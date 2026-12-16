@@ -166,16 +166,13 @@ def test_openai_compatible_client_retries_429_and_not_401():
             return httpx.Response(429, text="rate limited")
         return httpx.Response(200, json={"choices": [{"message": {"content": '{"components": []}'}}]})
 
-    sleeps: list[float] = []
     client_retry = OpenAICompatibleLLMClient(
         LLMConfig(api_key="test-key", max_retries=2),
         http_client=httpx.Client(transport=httpx.MockTransport(handler_429_then_200)),
-        sleep_fn=sleeps.append,
     )
     res = client_retry.complete_json("sys", "usr")
     assert res == {"components": []}
     assert attempts_429 == 2
-    assert sleeps == [0.5]
 
     attempts_401 = 0
 

@@ -1,0 +1,257 @@
+"""Runtime LLM provider configuration and Ollama discovery routes."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+from urllib.parse import urlparse, urlunparse
+
+import httpx
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field, SecretStr
+
+from archsim import __version__
+from archsim.llm import LLMConfig, LLMError, set_runtime_llm_config
+
+router = APIRouter(tags=["llm"])
+
+LLM_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
+    "gemini": {
+        "label": "Google Gemini",
+        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
+        "default_model": "gemini-2.5-flash",
+        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
+    },
+    "openai": {
+        "label": "OpenAI",
+        "base_url": "https://api.openai.com/v1",
+        "default_model": "gpt-4o-mini",
+        "models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
+    },
+    "deepseek": {
+        "label": "DeepSeek",
+        "base_url": "https://api.deepseek.com/v1",
+        "default_model": "deepseek-chat",
+        "models": ["deepseek-chat", "deepseek-reasoner"],
+    },
+    "kimi": {
+        "label": "Kimi (Moonshot AI)",
+        "base_url": "https://api.moonshot.ai/v1",
+        "default_model": "kimi-k2-0711-preview",
+        "models": ["kimi-k2-0711-preview", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
+    },
+    "anthropic": {
+        "label": "Anthropic Claude",
+        "base_url": "https://api.anthropic.com/v1",
+        "default_model": "claude-sonnet-4-20250514",
+        "models": ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
+    },
+    "qwen": {
+        "label": "Qwen (Alibaba DashScope)",
+        "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+        "default_model": "qwen-plus",
+        "models": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen2.5-72b-instruct"],
+    },
+    "xai": {
+        "label": "xAI Grok",
+        "base_url": "https://api.x.ai/v1",
+        "default_model": "grok-3-mini",
+        "models": ["grok-3-mini", "grok-3"],
+    },
+    "groq": {
+        "label": "Groq",
+        "base_url": "https://api.groq.com/openai/v1",
+        "default_model": "llama-3.3-70b-versatile",
+        "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "deepseek-r1-distill-llama-70b"],
+    },
+    "openrouter": {
+        "label": "OpenRouter (300+ Models)",
+        "base_url": "https://openrouter.ai/api/v1",
+        "default_model": "openai/gpt-4o-mini",
+        "models": [
+            "openai/gpt-4o-mini",
+            "anthropic/claude-3.5-sonnet",
+            "deepseek/deepseek-chat",
+            "moonshotai/kimi-k2",
+            "google/gemini-2.5-flash",
+        ],
+    },
+    "together": {
+        "label": "Together AI",
+        "base_url": "https://api.together.xyz/v1",
+        "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+        "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-V3"],
+    },
+    "mistral": {
+        "label": "Mistral AI",
+        "base_url": "https://api.mistral.ai/v1",
+        "default_model": "mistral-small-latest",
+        "models": ["mistral-small-latest", "mistral-large-latest"],
+    },
+}
+
+
+class LLMRuntimeConfigRequest(BaseModel):
+    mode: Literal[
+        "rule",
+        "ollama",
+        "gemini",
+        "openai",
+        "deepseek",
+        "kimi",
+        "anthropic",
+        "qwen",
+        "xai",
+        "groq",
+        "openrouter",
+        "together",
+        "mistral",
+        "custom",
+    ]
+    model: str | None = Field(default=None, max_length=120)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=300)
+
+
+def redact_url_for_health(url: str | None) -> str | None:
+    if not url:
+        return None
+    parsed = urlparse(url)
+    if not parsed.scheme or not parsed.hostname:
+        return None
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname and not parsed.hostname.startswith("[") else parsed.hostname
+    netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
+    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
+
+
+def probe_local_ollama_models(base_host: str = "http://127.0.0.1:11434") -> tuple[bool, list[str]]:
+    try:
+        resp = httpx.get(f"{base_host}/api/tags", timeout=0.8)
+        if resp.status_code != 200:
+            return False, []
+        data = resp.json()
+        models = [
+            str(m["name"])
+            for m in data.get("models", [])
+            if isinstance(m, dict) and m.get("name")
+        ]
+        return True, models
+    except Exception:
+        return False, []
+
+
+def infer_llm_mode(cfg: LLMConfig | None) -> str:
+    if cfg is None:
+        return "rule"
+    base = (cfg.base_url or "").lower()
+    if "11434" in base or "ollama" in base:
+        return "ollama"
+    if "generativelanguage.googleapis.com" in base:
+        return "gemini"
+    if "api.openai.com" in base:
+        return "openai"
+    if "api.deepseek.com" in base:
+        return "deepseek"
+    if "moonshot." in base:
+        return "kimi"
+    if "api.anthropic.com" in base:
+        return "anthropic"
+    if "dashscope" in base:
+        return "qwen"
+    if "api.x.ai" in base:
+        return "xai"
+    if "api.groq.com" in base:
+        return "groq"
+    if "openrouter.ai" in base:
+        return "openrouter"
+    if "together.xyz" in base:
+        return "together"
+    if "mistral.ai" in base:
+        return "mistral"
+    return "custom"
+
+
+@router.get("/api/v1/llm/status")
+def api_llm_status() -> dict[str, Any]:
+    try:
+        cfg = LLMConfig.from_env()
+    except (LLMError, ValueError, TypeError):
+        cfg = None
+    ollama_ok, ollama_models = probe_local_ollama_models()
+    return {
+        "version": __version__,
+        "mode": infer_llm_mode(cfg),
+        "llm_enabled": cfg is not None,
+        "llm_model": cfg.model if cfg else None,
+        "llm_base_url": redact_url_for_health(cfg.base_url) if cfg else None,
+        "ollama_available": ollama_ok,
+        "ollama_models": ollama_models,
+        "providers": LLM_PROVIDER_PRESETS,
+    }
+
+
+@router.post("/api/v1/llm/config")
+def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
+    if req.mode == "rule":
+        set_runtime_llm_config(None)
+    elif req.mode == "ollama":
+        ollama_ok, ollama_models = probe_local_ollama_models()
+        chosen_model = (req.model or "").strip() or (ollama_models[0] if ollama_models else "llama3.1:latest")
+        raw_url = (req.base_url or "").strip()
+        if raw_url and "://" not in raw_url:
+            raw_url = f"http://{raw_url}"
+        base_url = raw_url or "http://127.0.0.1:11434/v1"
+        set_runtime_llm_config(
+            LLMConfig(
+                api_key=SecretStr("ollama"),
+                base_url=base_url,
+                model=chosen_model,
+                timeout_seconds=90.0,
+            )
+        )
+        return {
+            "version": __version__,
+            "mode": "ollama",
+            "llm_enabled": True,
+            "llm_model": chosen_model,
+            "llm_base_url": redact_url_for_health(base_url),
+            "ollama_available": ollama_ok,
+            "ollama_models": ollama_models,
+        }
+    elif req.mode in LLM_PROVIDER_PRESETS:
+        preset = LLM_PROVIDER_PRESETS[req.mode]
+        key = (req.api_key or "").strip()
+        if not key:
+            raise HTTPException(status_code=422, detail=f"{preset['label']} requires an API key.")
+        model = (req.model or "").strip() or str(preset["default_model"])
+        raw_url = (req.base_url or "").strip()
+        if raw_url and "://" not in raw_url:
+            raw_url = f"https://{raw_url}"
+        base_url = raw_url or str(preset["base_url"])
+        set_runtime_llm_config(
+            LLMConfig(api_key=SecretStr(key), base_url=base_url, model=model, timeout_seconds=60.0)
+        )
+    else:
+        raw_url = (req.base_url or "").strip()
+        if raw_url and "://" not in raw_url:
+            raw_url = f"https://{raw_url}"
+        model = (req.model or "").strip()
+        if not raw_url or not model:
+            raise HTTPException(status_code=422, detail="Custom mode requires both base_url and model.")
+        key = (req.api_key or "").strip()
+        set_runtime_llm_config(
+            LLMConfig(
+                api_key=SecretStr(key) if key else None,
+                base_url=raw_url,
+                model=model,
+                timeout_seconds=60.0,
+            )
+        )
+
+    cfg = LLMConfig.from_env()
+    return {
+        "version": __version__,
+        "mode": infer_llm_mode(cfg),
+        "llm_enabled": cfg is not None,
+        "llm_model": cfg.model if cfg else None,
+        "llm_base_url": redact_url_for_health(cfg.base_url) if cfg else None,
+    }

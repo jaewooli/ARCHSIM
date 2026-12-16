@@ -13,9 +13,7 @@ from pydantic import ValidationError
 from typer.testing import CliRunner
 
 from archsim.api.app import _DASHBOARD_EXAMPLES, app
-from archsim.cli import _iter_json_or_ndjson_lines
 from archsim.cli import app as cli_app
-from archsim.evaluator import SigmaRule, load_sigma_rules_yaml, match_sigma_rule
 from archsim.exporters import event_to_record, export_events
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
 from archsim.guardrails import has_leak_marker, sanitize_actor_identity
@@ -170,19 +168,6 @@ def test_exporters_sinks_and_evaluator_regressions():
     with pytest.raises(SinkError):
         SyslogSink("127.0.0.1", port=514, protocol="sctp")  # type: ignore[arg-type]
 
-    # Sigma anti-cheat + ReDoS + unrecognized category rejection
-    with pytest.raises(ValueError, match="restricted"):
-        load_sigma_rules_yaml("title: Cheat2\ndetection:\n  s:\n    enrichments.data: 1\n  condition: s")
-    with pytest.raises(ValueError, match="Unsafe nested quantifier"):
-        load_sigma_rules_yaml("title: ReDoS\ndetection:\n  s:\n    action|re: '(a+)+'\n  condition: s")
-    unknown_cat_rule = SigmaRule(
-        id="unk-cat",
-        title="Unknown Cat",
-        logsource={"category": "unknown_category_xyz"},
-        detection={"s": {"action": "get"}, "condition": "s"},
-    )
-    assert match_sigma_rule(unknown_cat_rule, ev) is False
-
 
 def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: pytest.MonkeyPatch):
     # Every embedded _DASHBOARD_EXAMPLES fallback must parse and simulate cleanly
@@ -220,15 +205,7 @@ def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: 
 
 
 def test_second_pass_audit_regressions():
-    # 1. Sigma anti-cheat blocks actor_category, actor_id, and correlation_id
-    for forbidden_field in ("actor_category", "actor_id", "correlation_id"):
-        with pytest.raises(ValueError, match="restricted"):
-            load_sigma_rules_yaml(
-                f"title: Cheat {forbidden_field}\n"
-                f"detection:\n  sel:\n    {forbidden_field}: x\n  condition: sel"
-            )
-
-    # 2. strip_labels=True neutralizes actor_category and hashes atk-* correlation_id across formats
+    # strip_labels=True neutralizes actor_category and hashes atk-* correlation_id across formats
     atk_ev = SecurityEvent(
         event_id="evt-strip-corr-1",
         timestamp=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
@@ -264,24 +241,7 @@ def test_second_pass_audit_regressions():
     syslog_line = to_syslog_line(atk_ev, strip_labels=True)
     assert "external_attacker" not in syslog_line and "atk-" not in syslog_line
 
-    # 3. CLI _iter_json_or_ndjson_lines streams lazily in O(1) without draining ahead
-    ev_line = atk_ev.model_dump_json() + "\n"
-    consumed = 0
-
-    def _lazy_lines():
-        nonlocal consumed
-        yield "\n"
-        yield "\n"
-        for _ in range(5):
-            consumed += 1
-            yield ev_line
-
-    stream_it = _iter_json_or_ndjson_lines(_lazy_lines(), "lazy.ndjson", SecurityEvent)
-    first_ev = next(stream_it)
-    assert first_ev.event_id == "evt-strip-corr-1"
-    assert consumed == 1
-
-    # 4. /api/v1/simulate streams bounded events_slice while returning full summary counts
+    # 3. /api/v1/simulate streams bounded events_slice while returning full summary counts
     client = TestClient(app)
     r_sim = client.post(
         "/api/v1/simulate",

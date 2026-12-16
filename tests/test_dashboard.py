@@ -33,7 +33,13 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     r_js = client.get("/static/app.js")
     assert r_js.status_code == 200
     assert "javascript" in r_js.headers["content-type"]
-    js = r_js.text
+    js_chunks = [r_js.text]
+    for mod_path in ("/static/js/i18n.js", "/static/js/tour.js"):
+        r_mod = client.get(mod_path)
+        assert r_mod.status_code == 200
+        assert "javascript" in r_mod.headers["content-type"]
+        js_chunks.append(r_mod.text)
+    js = "\n".join(js_chunks)
 
     # No external CDN references (100% offline/air-gapped ready)
     assert "https://" not in html and "http://" not in html
@@ -46,7 +52,9 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     assert missing_ids == set(), f"app.js references missing HTML IDs: {missing_ids}"
 
     # Every API route called by app.js MUST be registered in FastAPI app
-    registered_paths = {getattr(r, "path", "") for r in app_mod.app.routes}
+    registered_paths = set(app_mod.app.openapi()["paths"].keys()) | {
+        getattr(r, "path", "") for r in app_mod.app.routes
+    }
     js_paths = set(re.findall(r"'(/(?:health|api/v1/[a-z0-9_/]+))'", js))
     missing_routes = js_paths - registered_paths
     assert missing_routes == set(), f"app.js calls unregistered API routes: {missing_routes}"
@@ -88,7 +96,6 @@ def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, mo
     assert len(data["examples"]) == 4
     ids = {ex["id"] for ex in data["examples"]}
     assert ids == {"enterprise_saas", "aws_infra", "k8s_workloads", "korean_nl"}
-    assert "title:" in data["sigma_rules_yaml"]
 
     # When examples/ directory does not exist (wheel install), embedded fallbacks still work
     monkeypatch.setattr(app_mod, "EXAMPLES_DIR", tmp_path / "missing_examples")
@@ -97,7 +104,6 @@ def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, mo
     fb_data = resp_fb.json()
     assert len(fb_data["examples"]) == 4
     assert all(ex["content"].strip() for ex in fb_data["examples"])
-    assert "title:" in fb_data["sigma_rules_yaml"]
 
     # Docker /app/examples layout resolution check via cwd
     docker_ex = tmp_path / "examples"
@@ -164,21 +170,6 @@ def test_dashboard_e2e_api_workflow_across_formats():
             assert "raw_output" in payload and payload["raw_output"].strip()
         else:
             assert len(payload["events"]) > 0
-
-    # 3. Benchmark tab flow with loaded example Sigma rules
-    r_bm = client.post(
-        "/api/v1/benchmark",
-        json={
-            "content": ent["content"],
-            "format": ent["format"],
-            "scale": {"total_actors": 30, "threat_ratio": 0.25, "events_per_actor": 3, "seed": 42},
-            "sigma_rules_yaml": examples["sigma_rules_yaml"],
-            "use_llm": False,
-        },
-    )
-    assert r_bm.status_code == 200, r_bm.text
-    bm = r_bm.json()
-    assert bm["rules_evaluated"] == 7 and bm["total_events"] > 0
 
 
 def test_topology_generate_endpoint_returns_valid_yaml_and_architecture():

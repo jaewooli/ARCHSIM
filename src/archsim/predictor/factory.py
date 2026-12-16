@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Literal
+
+from faker import Faker
 
 if TYPE_CHECKING:
     from archsim.simulator.dsl import CustomAttackScenario
@@ -24,20 +27,9 @@ from archsim.models import (
 )
 from archsim.parsers.base import ZONE_SUBNET_PREFIX
 
-FIRST_NAMES = (
-    "Minjun", "Seoyeon", "Jihoon", "Hayeon", "Doyun", "Sujin", "Hyunwoo", "Yujin",
-    "Alex", "Maya", "Liam", "Sophia", "Ethan", "Chloe", "Noah", "Hannah",
-    "Daniel", "Grace", "Kenji", "Aiko", "Lucas", "Elena", "Marcus", "Priya",
-)
-LAST_NAMES = (
-    "Kim", "Lee", "Park", "Choi", "Jung", "Kang", "Cho", "Yoon",
-    "Chen", "Patel", "Smith", "Garcia", "Miller", "Wilson", "Taylor", "Anderson",
-    "Tanaka", "Sato", "Muller", "Rossi", "Wright", "Lopez", "Hill", "Scott",
-)
 USER_AGENTS_HUMAN = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36",
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 14_5) AppleWebKit/605.1.15 Version/17.5 Safari/605.1.15",
-    "Mozilla/5.0 (iPhone; CPU iPhone OS 17_5 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148",
     "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36",
 )
 USER_AGENTS_BOT = (
@@ -90,10 +82,12 @@ def _unique_ip(rng: random.Random, prefix: str, used_ips: set[str]) -> str:
     return _random_ip(rng, prefix)
 
 
-def _random_mac(rng: random.Random) -> str:
-    first = (rng.randint(0, 255) & 0xFE) | 0x02
-    rest = [rng.randint(0, 255) for _ in range(5)]
-    return ":".join(f"{b:02x}" for b in (first, *rest))
+def _user_agent_for_os(os_type: Literal["windows", "macos", "linux"]) -> str:
+    if os_type == "windows":
+        return USER_AGENTS_HUMAN[0]
+    if os_type == "macos":
+        return USER_AGENTS_HUMAN[1]
+    return USER_AGENTS_HUMAN[2]
 
 
 def _unique_external_ip(rng: random.Random, first_octet: int, used_ips: set[str]) -> str:
@@ -106,14 +100,6 @@ def _unique_external_ip(rng: random.Random, first_octet: int, used_ips: set[str]
             used_ips.add(cand)
             return cand
     return _unique_ip(rng, f"{first_octet}.20", used_ips)
-
-
-def _user_agent_for_os(os_type: Literal["windows", "macos", "linux"]) -> str:
-    if os_type == "windows":
-        return USER_AGENTS_HUMAN[0]
-    if os_type == "macos":
-        return USER_AGENTS_HUMAN[1]
-    return USER_AGENTS_HUMAN[3]
 
 
 def _alloc_unique_handle(
@@ -176,6 +162,7 @@ def _make_endpoint(
     used_hostnames: set[str] | None = None,
     used_ips: set[str] | None = None,
     used_macs: set[str] | None = None,
+    faker: Faker | None = None,
 ) -> EndpointProfile:
     os_type, os_ver = rng.choice(os_choices)
     host_tag = "WKSTN" if os_type == "windows" else ("MBP" if os_type == "macos" else "LNX")
@@ -188,9 +175,10 @@ def _make_endpoint(
         used_hostnames.add(hostname)
 
     local_ip = _unique_ip(rng, ip_prefix, used_ips) if used_ips is not None else _random_ip(rng, ip_prefix)
-    mac = _random_mac(rng)
+    fk = faker or Faker()
+    mac = fk.mac_address()
     while used_macs is not None and mac in used_macs:
-        mac = _random_mac(rng)
+        mac = fk.mac_address()
     if used_macs is not None:
         used_macs.add(mac)
 
@@ -221,6 +209,8 @@ def materialize_actors(
     custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
 ) -> list[MockActor]:
     rng = random.Random(seed)
+    fake = Faker()
+    fake.seed_instance(seed)
     edr_vendor = _detect_edr_vendor(spec)
     actors: list[MockActor] = []
     ctx = domain_context or DomainContext()
@@ -255,10 +245,12 @@ def materialize_actors(
             else:
                 actor_mitre = list(cohort.mitre_techniques)
             actor_id = f"{cat.value}_{i:04d}"
-            first = rng.choice(FIRST_NAMES)
-            last = rng.choice(LAST_NAMES)
+            first = fake.first_name()
+            last = fake.last_name()
             full_name = f"{first} {last}"
-            short_user = f"{first[0].lower()}.{last.lower()}{i if i > 1 else ''}"
+            safe_first = re.sub(r"[^a-z0-9]", "", first.lower()) or "u"
+            safe_last = re.sub(r"[^a-z0-9]", "", last.lower()) or "user"
+            short_user = f"{safe_first[0]}.{safe_last}{i if i > 1 else ''}"
 
             if cat == ActorCategory.EXTERNAL_CUSTOMER:
                 cust_uname, cust_email = _alloc_unique_handle(
@@ -275,7 +267,7 @@ def materialize_actors(
                         role="Customer",
                         source_ip=_unique_external_ip(rng, rng.choice([52, 104, 121, 175, 211]), used_ips),
                         geo_country=rng.choice(EXTERNAL_COUNTRIES),
-                        user_agent=rng.choice(USER_AGENTS_HUMAN),
+                        user_agent=fake.user_agent(),
                         behavior=BehaviorProfile(
                             active_hours_utc=(0, 23),
                             activity_level="medium",
@@ -299,7 +291,7 @@ def materialize_actors(
                         role="Crawler" if is_bot else "Unauthenticated Visitor",
                         source_ip=_unique_external_ip(rng, rng.choice([34, 66, 157, 198]), used_ips),
                         geo_country=rng.choice(EXTERNAL_COUNTRIES),
-                        user_agent=rng.choice(USER_AGENTS_BOT if is_bot else USER_AGENTS_HUMAN),
+                        user_agent=rng.choice(USER_AGENTS_BOT) if is_bot else fake.user_agent(),
                         behavior=BehaviorProfile(
                             active_hours_utc=(0, 23),
                             activity_level="low" if not is_bot else "high",
@@ -324,6 +316,7 @@ def materialize_actors(
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
+                    faker=fake,
                 )
                 actors.append(
                     MockActor(
@@ -365,6 +358,7 @@ def materialize_actors(
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
+                    faker=fake,
                 )
                 actors.append(
                     MockActor(
@@ -406,6 +400,7 @@ def materialize_actors(
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
+                    faker=fake,
                 )
                 actors.append(
                     MockActor(
@@ -592,6 +587,7 @@ def materialize_actors(
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
+                    faker=fake,
                 )
                 ep_mitre = (
                     actor_mitre
@@ -656,6 +652,7 @@ def materialize_actors(
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
+                    faker=fake,
                 )
                 actors.append(
                     MockActor(

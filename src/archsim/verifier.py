@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Literal
 
+import networkx as nx
 from pydantic import BaseModel, Field
 
 from archsim.catalog import ASSET_CATALOG
@@ -226,7 +227,8 @@ def verify_topology(
         seen_ids.add(comp.id)
         comp_by_id[comp.id] = comp
 
-    degree: dict[str, int] = {cid: 0 for cid in comp_by_id}
+    topo_graph: nx.Graph = nx.Graph()
+    topo_graph.add_nodes_from(comp_by_id)
     for edge in spec.edges:
         if edge.source == edge.target:
             failed_checks.add("T-INV-1")
@@ -250,8 +252,7 @@ def verify_topology(
                 )
             )
             continue
-        degree[edge.source] += 1
-        degree[edge.target] += 1
+        topo_graph.add_edge(edge.source, edge.target)
 
     # T-INV-2: Physically/architecturally forbidden edge type pairs
     for edge in spec.edges:
@@ -303,7 +304,7 @@ def verify_topology(
 
     # T-INV-5: Connectivity check (isolated nodes when > 1 component exists)
     if len(spec.components) > 1:
-        isolated = [cid for cid, deg in degree.items() if deg == 0]
+        isolated = [str(cid) for cid in nx.isolates(topo_graph)]
         if isolated:
             failed_checks.add("T-INV-5")
             warnings.append(
@@ -453,7 +454,7 @@ def _is_reachable_step(
     comp: InfraComponent,
     spec: ArchitectureSpec,
     comp_by_id: dict[str, InfraComponent],
-    adj_undirected: dict[str, set[str]],
+    topo_graph: nx.Graph,
     foothold_set: set[str],
     cred_set: set[str],
     seen_types: set[AssetType],
@@ -462,7 +463,7 @@ def _is_reachable_step(
         return True, ""
     if comp.id in foothold_set:
         return True, ""
-    if any(comp.id in adj_undirected.get(fid, ()) for fid in foothold_set):
+    if any(topo_graph.has_edge(fid, comp.id) for fid in foothold_set):
         return True, ""
 
     # Semantic pivot 1: Email phishing delivery / user execution on corporate endpoints
@@ -525,10 +526,10 @@ def _is_reachable_step(
         return True, ""
 
     # Check 2-hop graph path if both ends are internal & we already hold a foothold
-    if foothold_set:
+    if foothold_set and comp.id in topo_graph:
         for fid in foothold_set:
-            for mid in adj_undirected.get(fid, ()):
-                if comp.id in adj_undirected.get(mid, ()):
+            if fid in topo_graph and nx.has_path(topo_graph, fid, comp.id):
+                if nx.shortest_path_length(topo_graph, fid, comp.id) <= 2:
                     return True, ""
 
     return False, (
@@ -559,7 +560,7 @@ def _verify_chain_records(
     records: list[_ChainStepRecord],
     spec: ArchitectureSpec,
     comp_by_id: dict[str, InfraComponent],
-    adj_undirected: dict[str, set[str]],
+    topo_graph: nx.Graph,
     waf_downstream_targets: set[str],
     errors: list[VerificationIssue],
     warnings: list[VerificationIssue],
@@ -636,7 +637,7 @@ def _verify_chain_records(
 
         # S-INV-3: State-machine reachability & blocked-outcome causality
         reachable, reason = _is_reachable_step(
-            rec, comp, spec, comp_by_id, adj_undirected, foothold_set, cred_set, seen_types
+            rec, comp, spec, comp_by_id, topo_graph, foothold_set, cred_set, seen_types
         )
         if not reachable:
             failed_checks.add("S-INV-3")
@@ -715,17 +716,17 @@ def _verify_chain_records(
 
 def _prepare_graph_maps(
     spec: ArchitectureSpec,
-) -> tuple[ArchitectureSpec, dict[str, InfraComponent], dict[str, set[str]], set[str]]:
+) -> tuple[ArchitectureSpec, dict[str, InfraComponent], nx.Graph, set[str]]:
     from archsim.parsers.base import enrich_architecture
 
     enriched = enrich_architecture(spec.model_copy(deep=True))
     comp_by_id = {c.id: c for c in enriched.components}
-    adj_undirected: dict[str, set[str]] = {c.id: set() for c in enriched.components}
+    topo_graph: nx.Graph = nx.Graph()
+    topo_graph.add_nodes_from(comp_by_id)
     waf_downstream: set[str] = set()
     for edge in enriched.edges:
         if edge.source in comp_by_id and edge.target in comp_by_id:
-            adj_undirected[edge.source].add(edge.target)
-            adj_undirected[edge.target].add(edge.source)
+            topo_graph.add_edge(edge.source, edge.target)
             src_c = comp_by_id[edge.source]
             dst_c = comp_by_id[edge.target]
             if src_c.type in (AssetType.WAF, AssetType.CDN) and dst_c.type in (
@@ -734,7 +735,7 @@ def _prepare_graph_maps(
                 AssetType.API_GATEWAY,
             ):
                 waf_downstream.add(dst_c.id)
-    return enriched, comp_by_id, adj_undirected, waf_downstream
+    return enriched, comp_by_id, topo_graph, waf_downstream
 
 
 def verify_custom_scenario(
@@ -742,7 +743,7 @@ def verify_custom_scenario(
     spec: ArchitectureSpec,
 ) -> VerificationReport:
     """Verify a CustomAttackScenario against target ArchitectureSpec using state-machine invariants."""
-    enriched, comp_by_id, adj_undirected, waf_downstream = _prepare_graph_maps(spec)
+    enriched, comp_by_id, topo_graph, waf_downstream = _prepare_graph_maps(spec)
     topo = TopologyContext(enriched)
     errors: list[VerificationIssue] = []
     warnings: list[VerificationIssue] = []
@@ -819,7 +820,7 @@ def verify_custom_scenario(
         records,
         enriched,
         comp_by_id,
-        adj_undirected,
+        topo_graph,
         waf_downstream,
         errors,
         warnings,
@@ -840,7 +841,7 @@ def verify_attack_events(
     events: Sequence[SecurityEvent],
 ) -> VerificationReport:
     """Verify all malicious attack chains (grouped by correlation_id) emitted by a simulation."""
-    enriched, comp_by_id, adj_undirected, waf_downstream = _prepare_graph_maps(spec)
+    enriched, comp_by_id, topo_graph, waf_downstream = _prepare_graph_maps(spec)
     errors: list[VerificationIssue] = []
     warnings: list[VerificationIssue] = []
     failed_checks: set[str] = set()
@@ -880,7 +881,7 @@ def verify_attack_events(
             records,
             enriched,
             comp_by_id,
-            adj_undirected,
+            topo_graph,
             waf_downstream,
             errors,
             warnings,

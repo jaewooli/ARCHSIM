@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import json
 import re
-from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+
+import hcl2
 
 from archsim.catalog import ASSET_CATALOG
 from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdge
@@ -84,44 +85,12 @@ TERRAFORM_RESOURCE_MAP: dict[str, tuple[AssetType, str]] = {
     "crowdstrike_host_group": (AssetType.EDR, "crowdstrike_falcon"),
 }
 
-_IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-_HEREDOC_MARKER_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_-]*)[ \t]*\r?\n")
-_BLOCK_KINDS = {"resource", "variable", "locals", "module"}
 _MAX_MODULE_DEPTH = 5
-
-
-@dataclass
-class _HclBlock:
-    kind: str
-    labels: list[str]
-    body: str
-
-
-def _is_heredoc_start(text: str, idx: int) -> tuple[str, bool, int] | None:
-    if text[idx : idx + 2] != "<<":
-        return None
-    strip_indent = text[idx + 2 : idx + 3] == "-"
-    pos = idx + (3 if strip_indent else 2)
-    m = _HEREDOC_MARKER_RE.match(text, pos)
-    if not m:
-        return None
-    return m.group(1), strip_indent, m.end()
-
-
-def _advance_heredoc(text: str, start_idx: int, marker: str, strip_indent: bool) -> int:
-    pos = start_idx
-    n = len(text)
-    while pos < n:
-        nl = text.find("\n", pos)
-        line_end = nl if nl != -1 else n
-        line = text[pos:line_end]
-        candidate = line.strip() if strip_indent else line.rstrip("\r")
-        if candidate == marker:
-            return line_end + 1 if nl != -1 else n
-        if nl == -1:
-            return n
-        pos = nl + 1
-    return n
+_HCL2_OPTS = hcl2.SerializationOptions(
+    strip_string_quotes=True,
+    explicit_blocks=False,
+    with_comments=False,
+)
 
 
 def _advance_quoted_string(text: str, start_idx: int) -> int:
@@ -155,10 +124,6 @@ def _find_matching_brace(text: str, open_idx: int) -> int:
         if ch == '"':
             i = _advance_quoted_string(text, i)
             continue
-        if ch == "<" and (hd := _is_heredoc_start(text, i)) is not None:
-            marker, strip_indent, body_start = hd
-            i = _advance_heredoc(text, body_start, marker, strip_indent)
-            continue
         if ch == "{":
             depth += 1
         elif ch == "}":
@@ -169,222 +134,27 @@ def _find_matching_brace(text: str, open_idx: int) -> int:
     return n
 
 
-def _strip_hcl_comments(text: str) -> str:
-    """Strip #, //, and /* ... */ HCL comments while preserving quoted strings and heredocs."""
-    out: list[str] = []
-    i = 0
-    n = len(text)
-    while i < n:
-        ch = text[i]
-        if ch == '"':
-            end = _advance_quoted_string(text, i)
-            out.append(text[i:end])
-            i = end
-        elif ch == "<" and (hd := _is_heredoc_start(text, i)) is not None:
-            marker, strip_indent, body_start = hd
-            end = _advance_heredoc(text, body_start, marker, strip_indent)
-            out.append(text[i:end])
-            i = end
-        elif ch == "#":
-            nl = text.find("\n", i)
-            end = nl if nl != -1 else n
-            out.append(" " * (end - i))
-            i = end
-        elif text[i : i + 2] == "//":
-            nl = text.find("\n", i)
-            end = nl if nl != -1 else n
-            out.append(" " * (end - i))
-            i = end
-        elif text[i : i + 2] == "/*":
-            end = text.find("*/", i + 2)
-            stop = end + 2 if end != -1 else n
-            for c in text[i:stop]:
-                out.append("\n" if c == "\n" else " ")
-            i = stop
-        else:
-            out.append(ch)
-            i += 1
-    return "".join(out)
+def _load_hcl2_text(text: str) -> dict[str, Any]:
+    """Parse Terraform HCL2 text into a canonical config dict via `python-hcl2`."""
+    if not text.strip():
+        return {}
+    # Guard against python-hcl2's lexer bug on unclosed escaped `$${` sequences.
+    safe_text = text.replace("$${", "__ARCHSIM_ESC_DOLLAR__").replace("%%{", "__ARCHSIM_ESC_PCT__")
+    parsed = hcl2.loads(safe_text, serialization_options=_HCL2_OPTS)
+    if not isinstance(parsed, dict):
+        return {}
 
+    def _restore(obj: Any) -> Any:
+        if isinstance(obj, str):
+            return obj.replace("__ARCHSIM_ESC_DOLLAR__", "$${").replace("__ARCHSIM_ESC_PCT__", "%%{")
+        if isinstance(obj, list):
+            return [_restore(item) for item in obj]
+        if isinstance(obj, dict):
+            return {k: _restore(v) for k, v in obj.items()}
+        return obj
 
-def _skip_ws(text: str, i: int) -> int:
-    n = len(text)
-    while i < n and text[i] in " \t\r\n":
-        i += 1
-    return i
-
-
-def _iter_hcl_blocks(clean_text: str) -> list[_HclBlock]:
-    """Scan only top-level (depth 0) HCL blocks so nested blocks are never misparsed."""
-    blocks: list[_HclBlock] = []
-    i = 0
-    n = len(clean_text)
-    while i < n:
-        i = _skip_ws(clean_text, i)
-        if i >= n:
-            break
-        m = _IDENT_RE.match(clean_text, i)
-        if not m:
-            if clean_text[i] == '"':
-                i = _advance_quoted_string(clean_text, i)
-            elif clean_text[i] == "{":
-                i = _find_matching_brace(clean_text, i) + 1
-            else:
-                i += 1
-            continue
-
-        kind = m.group(0)
-        i = m.end()
-        labels: list[str] = []
-        valid_block = False
-
-        while i < n:
-            while i < n and clean_text[i] in " \t":
-                i += 1
-            if i >= n:
-                break
-            ch = clean_text[i]
-            if ch == "{":
-                valid_block = True
-                break
-            if ch in "\r\n=":
-                break
-            if ch == '"':
-                end = _advance_quoted_string(clean_text, i)
-                labels.append(clean_text[i + 1 : end - 1])
-                i = end
-            else:
-                lm = _IDENT_RE.match(clean_text, i)
-                if lm:
-                    labels.append(lm.group(0))
-                    i = lm.end()
-                else:
-                    break
-
-        if not valid_block:
-            nl = clean_text.find("\n", i)
-            i = nl + 1 if nl != -1 else n
-            continue
-
-        close_idx = _find_matching_brace(clean_text, i)
-        if kind in _BLOCK_KINDS:
-            blocks.append(_HclBlock(kind=kind, labels=labels, body=clean_text[i + 1 : close_idx]))
-        i = close_idx + 1
-    return blocks
-
-
-def _capture_attr_expr(body: str, start_idx: int, stop_on_comma: bool = False) -> tuple[str, int]:
-    """Capture a depth-0 HCL expression value after '=' up to newline/semicolon (or comma) at depth 0."""
-    i = start_idx
-    n = len(body)
-    while i < n and body[i] in " \t":
-        i += 1
-
-    expr_start = i
-    paren_depth = 0
-    bracket_depth = 0
-    brace_depth = 0
-    last_sig_char = ""
-
-    while i < n:
-        ch = body[i]
-        if ch == '"':
-            i = _advance_quoted_string(body, i)
-            last_sig_char = '"'
-            continue
-        if ch == "<" and (hd := _is_heredoc_start(body, i)) is not None:
-            marker, strip_indent, body_start = hd
-            i = _advance_heredoc(body, body_start, marker, strip_indent)
-            if paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
-                return body[expr_start:i].strip(), i
-            last_sig_char = '"'
-            continue
-        if ch == "(":
-            paren_depth += 1
-            last_sig_char = ch
-        elif ch == ")":
-            paren_depth = max(0, paren_depth - 1)
-            last_sig_char = ch
-        elif ch == "[":
-            bracket_depth += 1
-            last_sig_char = ch
-        elif ch == "]":
-            bracket_depth = max(0, bracket_depth - 1)
-            last_sig_char = ch
-        elif ch == "{":
-            brace_depth += 1
-            last_sig_char = ch
-        elif ch == "}":
-            brace_depth = max(0, brace_depth - 1)
-            last_sig_char = ch
-        elif paren_depth == 0 and bracket_depth == 0 and brace_depth == 0:
-            if ch == ";" or (stop_on_comma and ch == ","):
-                return body[expr_start:i].strip(), i + 1
-            if ch == "\n":
-                # Keep consuming if trailing operator/punctuation continues the expression
-                if last_sig_char in ("", ",", "?", ":", "+", "-", "*", "/", "&", "|", "=", "!", "<", ">", "."):
-                    i += 1
-                    continue
-                k = i + 1
-                while k < n and body[k] in " \t\r\n":
-                    k += 1
-                if k < n and (body[k : k + 2] in ("&&", "||", "==", "!=") or body[k] in ("?", ":")):
-                    i += 1
-                    continue
-                return body[expr_start:i].strip(), i + 1
-            elif ch not in " \t\r":
-                last_sig_char = ch
-        elif ch not in " \t\r\n":
-            last_sig_char = ch
-        i += 1
-    return body[expr_start:n].strip(), n
-
-
-def _parse_top_level_attrs(body: str) -> dict[str, str]:
-    """Extract only depth-0 `key = expr` attributes from a block body, skipping nested blocks."""
-    attrs: dict[str, str] = {}
-    i = 0
-    n = len(body)
-    while i < n:
-        while i < n and body[i] in " \t\r\n,;":
-            i += 1
-        if i >= n:
-            break
-
-        if body[i] == '"':
-            end = _advance_quoted_string(body, i)
-            key = body[i + 1 : end - 1]
-            i = end
-        else:
-            m = _IDENT_RE.match(body, i)
-            if not m:
-                if body[i] == "{":
-                    i = _find_matching_brace(body, i) + 1
-                else:
-                    i += 1
-                continue
-            key = m.group(0)
-            i = m.end()
-
-        while i < n and body[i] in " \t":
-            i += 1
-
-        if i < n and body[i] == "=" and body[i : i + 2] not in ("==", "=>"):
-            expr, i = _capture_attr_expr(body, i + 1)
-            attrs[key] = expr
-            continue
-
-        # Otherwise it's a nested block header (e.g. `vpc_config { ... }`) — skip its brace body
-        while i < n and body[i] not in "{\n":
-            if body[i] == '"':
-                i = _advance_quoted_string(body, i)
-            else:
-                i += 1
-        if i < n and body[i] == "{":
-            i = _find_matching_brace(body, i) + 1
-        else:
-            i += 1
-    return attrs
+    restored = _restore(parsed)
+    return restored if isinstance(restored, dict) else {}
 
 
 def _strip_outer_parens(expr: str) -> str:
@@ -645,42 +415,20 @@ def _parse_hcl_map(expr: str, variables: dict[str, Any], locals_map: dict[str, A
     if not (s.startswith("{") and s.endswith("}")):
         return {}
 
-    inner = s[1:-1]
-    result: dict[str, str] = {}
-    i = 0
-    n = len(inner)
-    while i < n:
-        while i < n and inner[i] in " \t\r\n,":
-            i += 1
-        if i >= n:
-            break
-        if inner[i] == '"':
-            end = _advance_quoted_string(inner, i)
-            raw_key = inner[i + 1 : end - 1]
-            key = _interpolate_string(raw_key, variables, locals_map)
-            i = end
-        else:
-            km = _IDENT_RE.match(inner, i)
-            if not km:
-                i += 1
-                continue
-            key = km.group(0)
-            i = km.end()
-
-        while i < n and inner[i] in " \t":
-            i += 1
-        if i < n and (inner[i] == "=" or inner[i] == ":" or inner[i : i + 2] == "=>"):
-            sep_len = 2 if inner[i : i + 2] == "=>" else 1
-            val_expr, i = _capture_attr_expr(inner, i + sep_len, stop_on_comma=True)
-            if val_expr.endswith(","):
-                val_expr = val_expr[:-1].strip()
-            resolved = _resolve_expr(val_expr, variables, locals_map)
-            if (scalar := _format_scalar(resolved)) is not None:
-                result[key] = scalar
-        else:
-            nl = inner.find("\n", i)
-            i = nl + 1 if nl != -1 else n
-    return result
+    try:
+        raw_map = _load_hcl2_text(f"_m = {s}").get("_m")
+    except Exception:
+        return {}
+    if not isinstance(raw_map, dict):
+        return {}
+    resolved_map = _resolve_json_value(raw_map, variables, locals_map)
+    if not isinstance(resolved_map, dict):
+        return {}
+    return {
+        _interpolate_string(str(k), variables, locals_map): scalar
+        for k, v in resolved_map.items()
+        if (scalar := _format_scalar(v)) is not None
+    }
 
 
 def _resolve_expr(expr: str, variables: dict[str, Any], locals_map: dict[str, Any]) -> Any:
@@ -734,15 +482,6 @@ def _resolve_expr(expr: str, variables: dict[str, Any], locals_map: dict[str, An
 
     if s[0] == '"' and _advance_quoted_string(s, 0) == len(s):
         return _interpolate_string(s[1:-1], variables, locals_map)
-
-    if s.startswith("<<") and (hd := _is_heredoc_start(s, 0)) is not None:
-        marker, strip_indent, body_start = hd
-        end = _advance_heredoc(s, body_start, marker, strip_indent)
-        # Extract lines excluding terminator line
-        body_lines = s[body_start:end].splitlines()
-        if body_lines and (body_lines[-1].strip() if strip_indent else body_lines[-1].rstrip("\r")) == marker:
-            body_lines = body_lines[:-1]
-        return "\n".join(body_lines)
 
     if (s.startswith("{") and s.endswith("}")) or (s.startswith("merge(") and s.endswith(")")):
         return _parse_hcl_map(s, variables, locals_map)
@@ -956,7 +695,7 @@ def _body_references_tf_ref(body: str, tf_ref: str) -> bool:
 
 
 def _extract_reference_text(text: str) -> str:
-    """Keep code outside literal strings/heredocs and only `${...}` interpolations inside them."""
+    """Keep code outside literal strings and only `${...}` interpolations inside them."""
     out: list[str] = []
     i = 0
     n = len(text)
@@ -978,25 +717,6 @@ def _extract_reference_text(text: str) -> str:
                 if text[j : j + 2] == "${":
                     close = _find_matching_brace(text, j + 1)
                     if close < inner_end:
-                        out.append(_extract_reference_text(text[j + 2 : close]))
-                        out.append(" ")
-                        j = close + 1
-                        continue
-                j += 1
-            out.append(" ")
-            i = end
-        elif ch == "<" and (hd := _is_heredoc_start(text, i)) is not None:
-            marker, strip_indent, body_start = hd
-            end = _advance_heredoc(text, body_start, marker, strip_indent)
-            j = body_start
-            out.append(" ")
-            while j < end:
-                if text[j : j + 3] in ("$${", "%%{"):
-                    j += 3
-                    continue
-                if text[j : j + 2] == "${":
-                    close = _find_matching_brace(text, j + 1)
-                    if close < end:
                         out.append(_extract_reference_text(text[j + 2 : close]))
                         out.append(" ")
                         j = close + 1
@@ -1030,237 +750,19 @@ def _expand_local_refs(body_ref_text: str, local_ref_exprs: dict[str, str]) -> s
     return "\n".join(chunks)
 
 
-def _read_tf_dir(mod_dir: Path) -> str:
-    tf_files = sorted(mod_dir.glob("*.tf"))
-    return "\n\n".join(f.read_text(encoding="utf-8") for f in tf_files)
-
-
-def _is_count_zero(attrs: dict[str, str], variables: dict[str, Any], locals_map: dict[str, Any]) -> bool:
-    if "count" not in attrs:
-        return False
-    val = _resolve_expr(attrs["count"], variables, locals_map)
-    return isinstance(val, (int, float)) and not isinstance(val, bool) and val == 0
-
-
-def _parse_hcl_unit(
-    text: str,
-    *,
-    base_dir: Path | None,
-    variable_overrides: dict[str, Any],
-    module_prefix: str,
-    used_ids: set[str],
-    visited_dirs: set[Path],
-    depth: int,
-) -> tuple[list[InfraComponent], list[InfraEdge], list[str], list[str]]:
-    clean = _strip_hcl_comments(text)
-    blocks = _iter_hcl_blocks(clean)
-
-    # 1. Resolve variables (defaults + parent overrides)
-    variables: dict[str, Any] = {}
-    for blk in blocks:
-        if blk.kind == "variable" and blk.labels:
-            vname = blk.labels[0]
-            vattrs = _parse_top_level_attrs(blk.body)
-            if "default" in vattrs:
-                variables[vname] = _resolve_expr(vattrs["default"], variables, {})
-    variables.update(variable_overrides)
-
-    # 2. Collect and iteratively resolve locals
-    local_raw_exprs: dict[str, str] = {}
-    for blk in blocks:
-        if blk.kind == "locals":
-            local_raw_exprs.update(_parse_top_level_attrs(blk.body))
-
-    local_ref_exprs = {k: _extract_reference_text(v) for k, v in local_raw_exprs.items()}
-
-    locals_map: dict[str, Any] = {}
-    for _ in range(5):
-        changed = False
-        for lname, lexpr in local_raw_exprs.items():
-            resolved = _resolve_expr(lexpr, variables, locals_map)
-            if locals_map.get(lname) != resolved:
-                locals_map[lname] = resolved
-                changed = True
-        if not changed:
-            break
-
-    components: list[InfraComponent] = []
-    edges: list[InfraEdge] = []
-    seen_edges: set[tuple[str, str]] = set()
-    warnings: list[str] = []
-    envs: list[str] = []
-    ref_map: dict[str, list[str]] = {}
-    block_bodies: dict[str, str] = {}
-
-    def _record_env(env_val: str | None) -> None:
-        if env_val and env_val not in envs:
-            envs.append(env_val)
-
-    def _add_edge(src: str, dst: str) -> None:
-        if src != dst and (src, dst) not in seen_edges:
-            seen_edges.add((src, dst))
-            edges.append(InfraEdge(source=src, target=dst, protocol="iac_ref"))
-
-    # 3. Parse resources
-    for blk in blocks:
-        if blk.kind != "resource" or len(blk.labels) < 2:
-            continue
-        rtype, rname = blk.labels[0], blk.labels[1]
-        attrs = _parse_top_level_attrs(blk.body)
-        if _is_count_zero(attrs, variables, locals_map):
-            continue
-
-        mapping = _resolve_asset_mapping(rtype, rname)
-        if not mapping:
-            continue
-        asset_type, vendor = mapping
-        meta = ASSET_CATALOG[asset_type]
-
-        comp_id = _make_component_id(rtype, rname, used_ids, module_prefix=module_prefix)
-        internal_val = _resolve_expr(attrs["internal"], variables, locals_map) if "internal" in attrs else None
-        public_val = (
-            _resolve_expr(attrs["publicly_accessible"], variables, locals_map)
-            if "publicly_accessible" in attrs
-            else None
-        )
-        exposure = _resolve_exposure(meta.default_exposure, internal_val, public_val)
-
-        raw_tags: dict[str, Any] = {}
-        if "tags" in attrs:
-            resolved_tags = _resolve_expr(attrs["tags"], variables, locals_map)
-            if isinstance(resolved_tags, dict):
-                raw_tags = resolved_tags
-        tags, env_val = _extract_tags_and_env(raw_tags)
-        _record_env(env_val)
-
-        display_name: str | None = None
-        for attr_key in ("name", "bucket", "identifier", "label", "cluster_name"):
-            if attr_key in attrs:
-                val = _format_scalar(_resolve_expr(attrs[attr_key], variables, locals_map))
-                if val:
-                    display_name = val
-                    break
-
-        comp = InfraComponent(
-            id=comp_id,
-            name=f"{display_name or rname} ({rtype})",
-            type=asset_type,
-            zone=meta.default_zone,
-            vendor=vendor,
-            exposure=exposure,
-            tags=tags,
-            metadata={"terraform_type": rtype, "terraform_name": rname},
-        )
-        components.append(comp)
-        tf_ref = f"{rtype}.{rname}"
-        _add_tf_ref(ref_map, tf_ref, comp.id)
-        block_bodies[comp.id] = _expand_local_refs(_extract_reference_text(blk.body), local_ref_exprs)
-
-    # 4. Parse module blocks (local directory expansion + remote module inference)
-    local_mod_children: list[tuple[list[str], str]] = []
-    for blk in blocks:
-        if blk.kind != "module" or not blk.labels:
-            continue
-        mname = blk.labels[0]
-        attrs = _parse_top_level_attrs(blk.body)
-        if _is_count_zero(attrs, variables, locals_map):
-            continue
-
-        raw_source = _resolve_expr(attrs["source"], variables, locals_map) if "source" in attrs else ""
-        source = str(raw_source) if raw_source else ""
-        mod_ref = f"module.{mname}"
-        expanded_body = _expand_local_refs(_extract_reference_text(blk.body), local_ref_exprs)
-
-        if base_dir is not None and (source.startswith("./") or source.startswith("../")):
-            mod_dir = (base_dir / source).resolve()
-            if mod_dir in visited_dirs or depth >= _MAX_MODULE_DEPTH:
-                warnings.append(f"Skipped local module '{mname}' ({source}): cycle or max depth reached.")
-                continue
-            if mod_dir.is_dir():
-                tf_text = _read_tf_dir(mod_dir)
-                if tf_text.strip():
-                    mod_overrides: dict[str, Any] = {}
-                    for k, vexpr in attrs.items():
-                        if k not in ("source", "version", "count", "for_each", "providers", "depends_on"):
-                            mod_overrides[k] = _resolve_expr(vexpr, variables, locals_map)
-                    child_prefix = f"{module_prefix}_{mname}" if module_prefix else mname
-                    c_comps, c_edges, c_warns, c_envs = _parse_hcl_unit(
-                        tf_text,
-                        base_dir=mod_dir,
-                        variable_overrides=mod_overrides,
-                        module_prefix=child_prefix,
-                        used_ids=used_ids,
-                        visited_dirs=visited_dirs | {mod_dir},
-                        depth=depth + 1,
-                    )
-                    components.extend(c_comps)
-                    edges.extend(c_edges)
-                    for e in c_edges:
-                        seen_edges.add((e.source, e.target))
-                    warnings.extend(c_warns)
-                    for e_val in c_envs:
-                        _record_env(e_val)
-                    child_ids = [c.id for c in c_comps]
-                    for cid in child_ids:
-                        _add_tf_ref(ref_map, mod_ref, cid)
-                    local_mod_children.append((child_ids, expanded_body))
-                    continue
-                warnings.append(f"Local module '{mname}' directory '{source}' contains no .tf files.")
-            else:
-                warnings.append(f"Local module '{mname}' path '{source}' not found; falling back to heuristic.")
-
-        mod_mapping = _resolve_module_mapping(source, mname)
-        if not mod_mapping:
-            continue
-        asset_type, vendor = mod_mapping
-        meta = ASSET_CATALOG[asset_type]
-        comp_id = _make_component_id("module", mname, used_ids, module_prefix=module_prefix)
-
-        internal_val = _resolve_expr(attrs["internal"], variables, locals_map) if "internal" in attrs else None
-        public_val = (
-            _resolve_expr(attrs["publicly_accessible"], variables, locals_map)
-            if "publicly_accessible" in attrs
-            else None
-        )
-        exposure = _resolve_exposure(meta.default_exposure, internal_val, public_val)
-
-        raw_tags = {}
-        if "tags" in attrs:
-            resolved_tags = _resolve_expr(attrs["tags"], variables, locals_map)
-            if isinstance(resolved_tags, dict):
-                raw_tags = resolved_tags
-        tags, env_val = _extract_tags_and_env(raw_tags)
-        _record_env(env_val)
-
-        comp = InfraComponent(
-            id=comp_id,
-            name=f"{mname} (module)",
-            type=asset_type,
-            zone=meta.default_zone,
-            vendor=vendor,
-            exposure=exposure,
-            tags=tags,
-            metadata={"terraform_type": "module", "terraform_name": mname, "module_source": source},
-        )
-        components.append(comp)
-        _add_tf_ref(ref_map, mod_ref, comp.id)
-        block_bodies[comp.id] = expanded_body
-
-    # 5. Infer edges from boundary-safe cross-resource & module references
-    for comp_id, body in block_bodies.items():
-        for tf_ref, target_ids in ref_map.items():
-            if _body_references_tf_ref(body, tf_ref):
-                for target_id in target_ids:
-                    _add_edge(comp_id, target_id)
-
-    for child_ids, mod_body in local_mod_children:
-        for tf_ref, target_ids in ref_map.items():
-            if _body_references_tf_ref(mod_body, tf_ref):
-                for cid in child_ids:
-                    for target_id in target_ids:
-                        _add_edge(cid, target_id)
-
-    return components, edges, warnings, envs
+def _read_tf_dir(mod_dir: Path) -> dict[str, Any]:
+    """Load and merge all `.tf` and `.tf.json` files in a local module directory."""
+    merged: dict[str, list[Any]] = {}
+    for tf_file in sorted(mod_dir.glob("*.tf")):
+        parsed = _load_hcl2_text(tf_file.read_text(encoding="utf-8"))
+        for k, v in parsed.items():
+            merged.setdefault(k, []).extend(v if isinstance(v, list) else [v])
+    for json_file in sorted(mod_dir.glob("*.tf.json")):
+        parsed = json.loads(json_file.read_text(encoding="utf-8"))
+        if isinstance(parsed, dict):
+            for k, v in parsed.items():
+                merged.setdefault(k, []).extend(v if isinstance(v, list) else [v])
+    return merged
 
 
 def is_terraform_json(data: Any) -> bool:
@@ -1611,17 +1113,23 @@ def _extract_json_ref_text(val: Any) -> str:
     return "\n".join(chunks)
 
 
-def parse_terraform_json_config(
+def _parse_config_unit(
     data: dict[str, Any],
-    name: str = "Terraform JSON",
-    base_dir: Path | None = None,
-) -> ArchitectureSpec:
-    """Parse Terraform JSON Configuration (`.tf.json`) into an ArchitectureSpec."""
+    *,
+    base_dir: Path | None,
+    variable_overrides: dict[str, Any],
+    module_prefix: str,
+    used_ids: set[str],
+    visited_dirs: set[Path],
+    depth: int,
+) -> tuple[list[InfraComponent], list[InfraEdge], list[str], list[str]]:
+    """Unified parser for both HCL2 (via `python-hcl2`) and `.tf.json` config dicts."""
     variables: dict[str, Any] = {}
     for var_sec in _iter_json_sections(data.get("variable")):
         for vname, vcfg in var_sec.items():
             if isinstance(vcfg, dict) and "default" in vcfg:
                 variables[str(vname)] = _resolve_json_value(vcfg["default"], variables, {})
+    variables.update(variable_overrides)
 
     local_raw: dict[str, Any] = {}
     for loc_sec in _iter_json_sections(data.get("locals")):
@@ -1642,7 +1150,6 @@ def parse_terraform_json_config(
     components: list[InfraComponent] = []
     edges: list[InfraEdge] = []
     seen_edges: set[tuple[str, str]] = set()
-    used_ids: set[str] = set()
     ref_map: dict[str, list[str]] = {}
     block_bodies: dict[str, str] = {}
     envs: list[str] = []
@@ -1674,7 +1181,7 @@ def parse_terraform_json_config(
                     continue
                 asset_type, vendor = mapping
                 meta = ASSET_CATALOG[asset_type]
-                comp_id = _make_component_id(str(rtype), str(rname), used_ids)
+                comp_id = _make_component_id(str(rtype), str(rname), used_ids, module_prefix=module_prefix)
 
                 exposure = _resolve_exposure(
                     meta.default_exposure,
@@ -1721,22 +1228,26 @@ def parse_terraform_json_config(
 
             if base_dir is not None and (source.startswith("./") or source.startswith("../")):
                 mod_dir = (base_dir / source).resolve()
+                if mod_dir in visited_dirs or depth >= _MAX_MODULE_DEPTH:
+                    warnings.append(f"Skipped local module '{mname}' ({source}): cycle or max depth reached.")
+                    continue
                 if mod_dir.is_dir():
-                    tf_text = _read_tf_dir(mod_dir)
-                    if tf_text.strip():
+                    mod_data = _read_tf_dir(mod_dir)
+                    if mod_data:
                         mod_overrides = {
                             k: v
                             for k, v in cfg.items()
                             if k not in ("source", "version", "count", "for_each", "providers", "depends_on")
                         }
-                        c_comps, c_edges, c_warns, c_envs = _parse_hcl_unit(
-                            tf_text,
+                        child_prefix = f"{module_prefix}_{mname}" if module_prefix else str(mname)
+                        c_comps, c_edges, c_warns, c_envs = _parse_config_unit(
+                            mod_data,
                             base_dir=mod_dir,
                             variable_overrides=mod_overrides,
-                            module_prefix=str(mname),
+                            module_prefix=child_prefix,
                             used_ids=used_ids,
-                            visited_dirs={base_dir.resolve(), mod_dir},
-                            depth=1,
+                            visited_dirs=visited_dirs | {mod_dir},
+                            depth=depth + 1,
                         )
                         components.extend(c_comps)
                         edges.extend(c_edges)
@@ -1750,13 +1261,16 @@ def parse_terraform_json_config(
                             _add_tf_ref(ref_map, mod_ref, cid)
                         local_mod_children.append((child_ids, expanded_body))
                         continue
+                    warnings.append(f"Local module '{mname}' directory '{source}' contains no .tf files.")
+                else:
+                    warnings.append(f"Local module '{mname}' path '{source}' not found; falling back to heuristic.")
 
             mod_mapping = _resolve_module_mapping(source, str(mname))
             if not mod_mapping:
                 continue
             asset_type, vendor = mod_mapping
             meta = ASSET_CATALOG[asset_type]
-            comp_id = _make_component_id("module", str(mname), used_ids)
+            comp_id = _make_component_id("module", str(mname), used_ids, module_prefix=module_prefix)
             exposure = _resolve_exposure(meta.default_exposure, cfg.get("internal"), cfg.get("publicly_accessible"))
             raw_tags = cfg.get("tags") if isinstance(cfg.get("tags"), dict) else {}
             tags, env_val = _extract_tags_and_env(raw_tags)
@@ -1789,9 +1303,27 @@ def parse_terraform_json_config(
                     for target_id in target_ids:
                         _add_edge(cid, target_id)
 
+    return components, edges, warnings, envs
+
+
+def parse_terraform_json_config(
+    data: dict[str, Any],
+    name: str = "Terraform JSON",
+    base_dir: Path | None = None,
+) -> ArchitectureSpec:
+    """Parse Terraform JSON Configuration (`.tf.json`) into an ArchitectureSpec."""
+    visited_dirs: set[Path] = {base_dir.resolve()} if base_dir is not None else set()
+    components, edges, warnings, envs = _parse_config_unit(
+        data,
+        base_dir=base_dir,
+        variable_overrides={},
+        module_prefix="",
+        used_ids=set(),
+        visited_dirs=visited_dirs,
+        depth=0,
+    )
     if not components:
         warnings.append("No recognized security-relevant Terraform resources were found in .tf.json.")
-
     spec = ArchitectureSpec(
         name=name,
         description="Parsed from Terraform JSON configuration (.tf.json).",
@@ -1821,18 +1353,17 @@ def parse_terraform_text(
             return parse_terraform_json_config(data, name=name, base_dir=base_dir)
         raise ValueError("JSON input is not a recognized Terraform plan/state or .tf.json configuration.")
 
-    used_ids: set[str] = set()
+    data = _load_hcl2_text(text)
     visited_dirs: set[Path] = {base_dir.resolve()} if base_dir is not None else set()
-    components, edges, warnings, envs = _parse_hcl_unit(
-        text,
+    components, edges, warnings, envs = _parse_config_unit(
+        data,
         base_dir=base_dir,
         variable_overrides={},
         module_prefix="",
-        used_ids=used_ids,
+        used_ids=set(),
         visited_dirs=visited_dirs,
         depth=0,
     )
-
     if not components:
         warnings.append("No recognized security-relevant Terraform resource blocks were found.")
 

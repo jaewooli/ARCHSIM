@@ -12,7 +12,6 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from archsim.evaluator import evaluate_sigma_rules, load_sigma_rules_path
 from archsim.exporters import export_events, write_events_stream
 from archsim.models import ActorCategory, ScaleConfig, ScalePreset
 from archsim.parsers import parse_architecture_path, parse_architecture_text
@@ -104,15 +103,9 @@ def test_5000_actor_enterprise_benchmark_uniqueness_memory_and_determinism(tmp_p
             seen_event_ids.add(obj["event_id"])
     assert len(seen_event_ids) == count
 
-    # Unsorted O(1) stream + 7-rule Sigma benchmark matches event total cleanly
-    rules = load_sigma_rules_path(EXAMPLES / "sigma_rules.yaml")
+    # Unsorted O(1) stream matches event total cleanly
     stream_unsorted = stream_telemetry(spec, cfg, prediction=pred, use_llm=False, sort_events=False)
-    rep = evaluate_sigma_rules(stream_unsorted, rules)
-    assert rep.total_events == count
-    assert rep.true_positives + rep.false_negatives == rep.malicious_events
-    assert rep.false_positives + rep.true_negatives == rep.benign_events
-    assert rep.precision >= 0.9
-    assert rep.mttd_seconds is not None and rep.mttd_seconds >= 0.0
+    assert sum(1 for _ in stream_unsorted) == count
 
 
 def test_extreme_scale_boundaries_and_seed_determinism():
@@ -163,9 +156,6 @@ def test_extreme_scale_boundaries_and_seed_determinism():
     assert run_a.summary.model_dump() == run_b.summary.model_dump()
     for fmt in ("json", "ocsf", "native", "syslog", "cef"):
         assert export_events(run_a.events, fmt=fmt) == export_events(run_b.events, fmt=fmt)
-
-    rules = load_sigma_rules_path(EXAMPLES / "sigma_rules.yaml")
-    assert evaluate_sigma_rules(run_a.events, rules).model_dump() == evaluate_sigma_rules(run_b.events, rules).model_dump()
 
 
 def test_all_parsers_all_nine_formats_and_boundary_rejections():

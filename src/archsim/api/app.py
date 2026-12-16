@@ -5,28 +5,22 @@ from __future__ import annotations
 import os
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any, Literal
-from urllib.parse import urlparse, urlunparse
+from typing import Any
 
-import httpx
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field, SecretStr
+from pydantic import BaseModel, Field
 
 from archsim import __version__
+from archsim.api.llm_routes import redact_url_for_health
+from archsim.api.llm_routes import router as llm_router
+from archsim.api.simulation_helpers import build_simulation_campaigns, compute_fleet_sizing
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
-from archsim.evaluator import (
-    BenchmarkReport,
-    DetectionAlert,
-    evaluate_detections,
-    evaluate_sigma_rules,
-    load_sigma_rules_yaml,
-)
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
-from archsim.llm import LLMConfig, LLMError, set_runtime_llm_config
-from archsim.models import ActorCategory, ArchitectureSpec, AssetType, PredictionResult, ScaleConfig, SecurityEvent
+from archsim.llm import LLMConfig, LLMError
+from archsim.models import ArchitectureSpec, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.natural_language import generate_topology_with_harness
@@ -65,6 +59,7 @@ def _find_default_examples_dir() -> Path:
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 EXAMPLES_DIR = _find_default_examples_dir()
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
+app.include_router(llm_router)
 
 
 @app.middleware("http")
@@ -108,23 +103,6 @@ _DASHBOARD_EXAMPLES: tuple[tuple[str, str, str, InputFormat, str], ...] = (
         "AWS EKS 클러스터, WAF, RDS PostgreSQL, Okta SSO, 사내 CrowdStrike EDR 기반 핀테크 서비스",
     ),
 )
-_FALLBACK_SIGMA_YAML = """title: EDR Credential Dumping & Keychain Extraction
-id: archsim-edr-cred-dump
-level: critical
-logsource:
-  category: process_creation
-tags:
-  - attack.credential_access
-  - attack.t1003.001
-detection:
-  sel:
-    CommandLine|contains:
-      - sekurlsa
-      - lsass
-      - /etc/shadow
-      - dump-keychain
-  condition: sel
-"""
 
 
 class ParseRequest(BaseModel):
@@ -189,19 +167,6 @@ class ScenarioCompileRequest(BaseModel):
     strict_llm: bool = False
 
 
-class BenchmarkRequest(BaseModel):
-    content: str | None = Field(default=None, max_length=512_000)
-    format: InputFormat = "auto"
-    architecture: ArchitectureSpec | None = None
-    scale: ScaleConfig = Field(default_factory=ScaleConfig)
-    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
-    custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
-    sigma_rules_yaml: str | None = Field(default=None, max_length=256_000)
-    alerts: list[DetectionAlert] | None = None
-    use_llm: bool = True
-    strict_llm: bool = False
-
-
 def _resolve_custom_scenarios(
     spec: ArchitectureSpec,
     yaml_text: str | None,
@@ -229,7 +194,7 @@ def _resolve_custom_scenarios(
     return merged
 
 
-def _resolve_spec(req: PredictRequest | _BaseSimulateRequest | BenchmarkRequest) -> ArchitectureSpec:
+def _resolve_spec(req: PredictRequest | _BaseSimulateRequest) -> ArchitectureSpec:
     if req.architecture is not None:
         return enrich_architecture(req.architecture.model_copy(deep=True))
     if req.content:
@@ -245,17 +210,6 @@ def _resolve_spec(req: PredictRequest | _BaseSimulateRequest | BenchmarkRequest)
         except (ValueError, yaml.YAMLError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     raise HTTPException(status_code=400, detail="Provide either 'content' or 'architecture'.")
-
-
-def _redact_url_for_health(url: str | None) -> str | None:
-    if not url:
-        return None
-    parsed = urlparse(url)
-    if not parsed.scheme or not parsed.hostname:
-        return None
-    host = f"[{parsed.hostname}]" if ":" in parsed.hostname and not parsed.hostname.startswith("[") else parsed.hostname
-    netloc = f"{host}:{parsed.port}" if parsed.port is not None else host
-    return urlunparse((parsed.scheme, netloc, parsed.path, "", "", ""))
 
 
 @app.get("/", include_in_schema=False)
@@ -274,239 +228,7 @@ def health() -> dict[str, Any]:
         "version": __version__,
         "llm_enabled": cfg is not None,
         "llm_model": cfg.model if cfg else None,
-        "llm_base_url": _redact_url_for_health(cfg.base_url) if cfg else None,
-    }
-
-
-LLM_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
-    "gemini": {
-        "label": "Google Gemini",
-        "base_url": "https://generativelanguage.googleapis.com/v1beta/openai",
-        "default_model": "gemini-2.5-flash",
-        "models": ["gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash"],
-    },
-    "openai": {
-        "label": "OpenAI",
-        "base_url": "https://api.openai.com/v1",
-        "default_model": "gpt-4o-mini",
-        "models": ["gpt-4o-mini", "gpt-4o", "gpt-4.1-mini", "gpt-4.1"],
-    },
-    "deepseek": {
-        "label": "DeepSeek",
-        "base_url": "https://api.deepseek.com/v1",
-        "default_model": "deepseek-chat",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
-    },
-    "kimi": {
-        "label": "Kimi (Moonshot AI)",
-        "base_url": "https://api.moonshot.ai/v1",
-        "default_model": "kimi-k2-0711-preview",
-        "models": ["kimi-k2-0711-preview", "moonshot-v1-8k", "moonshot-v1-32k", "moonshot-v1-128k"],
-    },
-    "anthropic": {
-        "label": "Anthropic Claude",
-        "base_url": "https://api.anthropic.com/v1",
-        "default_model": "claude-sonnet-4-20250514",
-        "models": ["claude-sonnet-4-20250514", "claude-3-5-haiku-latest"],
-    },
-    "qwen": {
-        "label": "Qwen (Alibaba DashScope)",
-        "base_url": "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
-        "default_model": "qwen-plus",
-        "models": ["qwen-plus", "qwen-max", "qwen-turbo", "qwen2.5-72b-instruct"],
-    },
-    "xai": {
-        "label": "xAI Grok",
-        "base_url": "https://api.x.ai/v1",
-        "default_model": "grok-3-mini",
-        "models": ["grok-3-mini", "grok-3"],
-    },
-    "groq": {
-        "label": "Groq",
-        "base_url": "https://api.groq.com/openai/v1",
-        "default_model": "llama-3.3-70b-versatile",
-        "models": ["llama-3.3-70b-versatile", "llama-3.1-8b-instant", "deepseek-r1-distill-llama-70b"],
-    },
-    "openrouter": {
-        "label": "OpenRouter (300+ Models)",
-        "base_url": "https://openrouter.ai/api/v1",
-        "default_model": "openai/gpt-4o-mini",
-        "models": [
-            "openai/gpt-4o-mini",
-            "anthropic/claude-3.5-sonnet",
-            "deepseek/deepseek-chat",
-            "moonshotai/kimi-k2",
-            "google/gemini-2.5-flash",
-        ],
-    },
-    "together": {
-        "label": "Together AI",
-        "base_url": "https://api.together.xyz/v1",
-        "default_model": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
-        "models": ["meta-llama/Llama-3.3-70B-Instruct-Turbo", "deepseek-ai/DeepSeek-V3"],
-    },
-    "mistral": {
-        "label": "Mistral AI",
-        "base_url": "https://api.mistral.ai/v1",
-        "default_model": "mistral-small-latest",
-        "models": ["mistral-small-latest", "mistral-large-latest"],
-    },
-}
-
-
-class LLMRuntimeConfigRequest(BaseModel):
-    mode: Literal[
-        "rule",
-        "ollama",
-        "gemini",
-        "openai",
-        "deepseek",
-        "kimi",
-        "anthropic",
-        "qwen",
-        "xai",
-        "groq",
-        "openrouter",
-        "together",
-        "mistral",
-        "custom",
-    ]
-    model: str | None = Field(default=None, max_length=120)
-    base_url: str | None = Field(default=None, max_length=300)
-    api_key: str | None = Field(default=None, max_length=300)
-
-
-def _probe_local_ollama_models(base_host: str = "http://127.0.0.1:11434") -> tuple[bool, list[str]]:
-    try:
-        resp = httpx.get(f"{base_host}/api/tags", timeout=0.8)
-        if resp.status_code != 200:
-            return False, []
-        data = resp.json()
-        models = [
-            str(m["name"])
-            for m in data.get("models", [])
-            if isinstance(m, dict) and m.get("name")
-        ]
-        return True, models
-    except Exception:
-        return False, []
-
-
-def _infer_llm_mode(cfg: LLMConfig | None) -> str:
-    if cfg is None:
-        return "rule"
-    base = (cfg.base_url or "").lower()
-    if "11434" in base or "ollama" in base:
-        return "ollama"
-    if "generativelanguage.googleapis.com" in base:
-        return "gemini"
-    if "api.openai.com" in base:
-        return "openai"
-    if "api.deepseek.com" in base:
-        return "deepseek"
-    if "moonshot." in base:
-        return "kimi"
-    if "api.anthropic.com" in base:
-        return "anthropic"
-    if "dashscope" in base:
-        return "qwen"
-    if "api.x.ai" in base:
-        return "xai"
-    if "api.groq.com" in base:
-        return "groq"
-    if "openrouter.ai" in base:
-        return "openrouter"
-    if "together.xyz" in base:
-        return "together"
-    if "mistral.ai" in base:
-        return "mistral"
-    return "custom"
-
-
-@app.get("/api/v1/llm/status")
-def api_llm_status() -> dict[str, Any]:
-    try:
-        cfg = LLMConfig.from_env()
-    except (LLMError, ValueError, TypeError):
-        cfg = None
-    ollama_ok, ollama_models = _probe_local_ollama_models()
-    return {
-        "version": __version__,
-        "mode": _infer_llm_mode(cfg),
-        "llm_enabled": cfg is not None,
-        "llm_model": cfg.model if cfg else None,
-        "llm_base_url": _redact_url_for_health(cfg.base_url) if cfg else None,
-        "ollama_available": ollama_ok,
-        "ollama_models": ollama_models,
-        "providers": LLM_PROVIDER_PRESETS,
-    }
-
-
-@app.post("/api/v1/llm/config")
-def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
-    if req.mode == "rule":
-        set_runtime_llm_config(None)
-    elif req.mode == "ollama":
-        ollama_ok, ollama_models = _probe_local_ollama_models()
-        chosen_model = (req.model or "").strip() or (ollama_models[0] if ollama_models else "llama3.1:latest")
-        raw_url = (req.base_url or "").strip()
-        if raw_url and "://" not in raw_url:
-            raw_url = f"http://{raw_url}"
-        base_url = raw_url or "http://127.0.0.1:11434/v1"
-        set_runtime_llm_config(
-            LLMConfig(
-                api_key=SecretStr("ollama"),
-                base_url=base_url,
-                model=chosen_model,
-                timeout_seconds=90.0,
-            )
-        )
-        return {
-            "version": __version__,
-            "mode": "ollama",
-            "llm_enabled": True,
-            "llm_model": chosen_model,
-            "llm_base_url": _redact_url_for_health(base_url),
-            "ollama_available": ollama_ok,
-            "ollama_models": ollama_models,
-        }
-    elif req.mode in LLM_PROVIDER_PRESETS:
-        preset = LLM_PROVIDER_PRESETS[req.mode]
-        key = (req.api_key or "").strip()
-        if not key:
-            raise HTTPException(status_code=422, detail=f"{preset['label']} requires an API key.")
-        model = (req.model or "").strip() or str(preset["default_model"])
-        raw_url = (req.base_url or "").strip()
-        if raw_url and "://" not in raw_url:
-            raw_url = f"https://{raw_url}"
-        base_url = raw_url or str(preset["base_url"])
-        set_runtime_llm_config(
-            LLMConfig(api_key=SecretStr(key), base_url=base_url, model=model, timeout_seconds=60.0)
-        )
-    else:
-        raw_url = (req.base_url or "").strip()
-        if raw_url and "://" not in raw_url:
-            raw_url = f"https://{raw_url}"
-        model = (req.model or "").strip()
-        if not raw_url or not model:
-            raise HTTPException(status_code=422, detail="Custom mode requires both base_url and model.")
-        key = (req.api_key or "").strip()
-        set_runtime_llm_config(
-            LLMConfig(
-                api_key=SecretStr(key) if key else None,
-                base_url=raw_url,
-                model=model,
-                timeout_seconds=60.0,
-            )
-        )
-
-    cfg = LLMConfig.from_env()
-    return {
-        "version": __version__,
-        "mode": _infer_llm_mode(cfg),
-        "llm_enabled": cfg is not None,
-        "llm_model": cfg.model if cfg else None,
-        "llm_base_url": _redact_url_for_health(cfg.base_url) if cfg else None,
+        "llm_base_url": redact_url_for_health(cfg.base_url) if cfg else None,
     }
 
 
@@ -549,9 +271,7 @@ def get_examples() -> dict[str, Any]:
         content = file_path.read_text(encoding="utf-8") if file_path.is_file() else fallback
         examples_payload.append({"id": ex_id, "label": label, "format": fmt, "content": content})
 
-    sigma_path = EXAMPLES_DIR / "sigma_rules.yaml"
-    sigma_yaml = sigma_path.read_text(encoding="utf-8") if sigma_path.is_file() else _FALLBACK_SIGMA_YAML
-    return {"examples": examples_payload, "sigma_rules_yaml": sigma_yaml}
+    return {"examples": examples_payload}
 
 
 @app.post("/api/v1/parse", response_model=ArchitectureSpec)
@@ -609,11 +329,20 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
         ],
     }
     yaml_text = yaml.safe_dump(yaml_doc, sort_keys=False, allow_unicode=True)
+    try:
+        llm_configured = LLMConfig.from_env() is not None
+    except (LLMError, ValueError, TypeError):
+        llm_configured = False
+    llm_warnings = [
+        w for w in (spec.warnings or [])
+        if "llm" in w.lower() or "fell back" in w.lower()
+    ]
     return {
         "yaml": yaml_text,
         "architecture": spec.model_dump(mode="json"),
         "used_llm": spec.source_format == "natural_language_llm",
-        "llm_warnings": list(spec.warnings or []),
+        "llm_configured": llm_configured,
+        "llm_warnings": llm_warnings,
         "component_count": len(spec.components),
         "edge_count": len(spec.edges),
         "verification": topo_report.model_dump(mode="json"),
@@ -676,262 +405,6 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
     return out
 
 
-_ASSET_ROLE_BY_TYPE: dict[AssetType, str] = {
-    AssetType.WAF: "network",
-    AssetType.CDN: "network",
-    AssetType.LOAD_BALANCER: "network",
-    AssetType.API_GATEWAY: "network",
-    AssetType.FIREWALL: "network",
-    AssetType.VPN: "network",
-    AssetType.DNS: "network",
-    AssetType.EMAIL_GATEWAY: "network",
-    AssetType.WORKSTATION: "endpoint",
-    AssetType.WEB_APP: "workload",
-    AssetType.KUBERNETES: "workload",
-    AssetType.VM_SERVER: "workload",
-    AssetType.SERVERLESS: "workload",
-    AssetType.MICROSERVICE: "workload",
-    AssetType.BASTION: "workload",
-    AssetType.DATABASE: "data",
-    AssetType.OBJECT_STORAGE: "data",
-    AssetType.DATA_WAREHOUSE: "data",
-    AssetType.CACHE: "data",
-    AssetType.SECRETS_MANAGER: "data",
-    AssetType.IDP_SSO: "security_identity",
-    AssetType.IAM: "security_identity",
-    AssetType.ACTIVE_DIRECTORY: "security_identity",
-    AssetType.EDR: "security_identity",
-    AssetType.SIEM: "security_identity",
-    AssetType.DLP: "security_identity",
-    AssetType.CICD: "security_identity",
-    AssetType.GIT_REPO: "security_identity",
-    AssetType.CONTAINER_REGISTRY: "security_identity",
-}
-
-_ENDPOINT_COHORT_CATS = {
-    ActorCategory.INTERNAL_EMPLOYEE,
-    ActorCategory.INTERNAL_DEVELOPER,
-    ActorCategory.PRIVILEGED_ADMIN,
-    ActorCategory.COMPROMISED_ENDPOINT,
-    ActorCategory.INSIDER_THREAT,
-}
-
-
-def _compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -> dict[str, Any]:
-    """Compute realistic provisioned instance counts per logical component from scale & actors."""
-    total_actors = max(1, prediction.total_actors)
-    preset = prediction.scale_config.preset.value
-
-    human_endpoints = sum(c.count for c in prediction.cohorts if c.category in _ENDPOINT_COHORT_CATS)
-    ws_comps = [c for c in spec.components if c.type == AssetType.WORKSTATION]
-    ws_count = max(1, len(ws_comps))
-
-    by_component: dict[str, dict[str, Any]] = {}
-    by_role: dict[str, int] = {
-        "network": 0,
-        "workload": 0,
-        "endpoint": 0,
-        "data": 0,
-        "security_identity": 0,
-    }
-
-    for comp in spec.components:
-        role = _ASSET_ROLE_BY_TYPE.get(comp.type, "workload")
-        if comp.type == AssetType.WORKSTATION:
-            base_ep = human_endpoints if human_endpoints > 0 else max(2, round(total_actors * 0.4))
-            count = max(1, round(base_ep / ws_count))
-        elif comp.type in (AssetType.KUBERNETES, AssetType.MICROSERVICE, AssetType.SERVERLESS):
-            if total_actors <= 35:
-                count = 1
-            elif total_actors <= 120:
-                count = 3
-            elif total_actors <= 400:
-                count = 6
-            elif total_actors <= 1500:
-                count = 16
-            else:
-                count = min(120, max(24, round(total_actors / 80)))
-        elif comp.type in (AssetType.WEB_APP, AssetType.VM_SERVER):
-            if total_actors <= 35:
-                count = 1
-            elif total_actors <= 120:
-                count = 2
-            elif total_actors <= 400:
-                count = 4
-            elif total_actors <= 1500:
-                count = 12
-            else:
-                count = min(100, max(20, round(total_actors / 100)))
-        elif comp.type in (
-            AssetType.LOAD_BALANCER,
-            AssetType.API_GATEWAY,
-            AssetType.WAF,
-            AssetType.FIREWALL,
-            AssetType.VPN,
-            AssetType.DNS,
-            AssetType.BASTION,
-            AssetType.CICD,
-        ):
-            if total_actors <= 35:
-                count = 1
-            elif total_actors <= 400:
-                count = 2
-            elif total_actors <= 1500:
-                count = 3
-            else:
-                count = 4
-        elif comp.type in (AssetType.DATABASE, AssetType.CACHE, AssetType.DATA_WAREHOUSE):
-            if total_actors <= 35:
-                count = 1
-            elif total_actors <= 400:
-                count = 2
-            elif total_actors <= 1500:
-                count = 4
-            else:
-                count = 8
-        elif comp.type in (AssetType.OBJECT_STORAGE, AssetType.SECRETS_MANAGER, AssetType.ACTIVE_DIRECTORY):
-            count = 1 if total_actors <= 120 else (2 if total_actors <= 1500 else 3)
-        else:
-            # Managed control-plane / SaaS services (IdP, IAM, SIEM, EDR, CDN, Email GW, Git, Registry)
-            count = 1 if total_actors <= 1500 else 2
-
-        by_component[comp.id] = {
-            "count": count,
-            "role": role,
-            "type": comp.type.value,
-            "zone": comp.zone.value,
-        }
-        by_role[role] = by_role.get(role, 0) + count
-
-    return {
-        "preset": preset,
-        "total_actors": total_actors,
-        "logical_components": len(spec.components),
-        "total_instances": sum(v["count"] for v in by_component.values()),
-        "by_role": by_role,
-        "by_component": by_component,
-    }
-
-
-def _extract_step_snippet(ev: SecurityEvent) -> str:
-    d = ev.details or {}
-    for key in (
-        "command_line",
-        "command",
-        "http_path",
-        "uri",
-        "url",
-        "sql_query",
-        "query",
-        "dns_query",
-        "file_path",
-        "target_resource",
-        "rule_name",
-        "reason",
-    ):
-        val = d.get(key)
-        if val:
-            return str(val)[:180]
-    return ""
-
-
-def _build_simulation_campaigns(
-    spec: ArchitectureSpec,
-    malicious_events: list[SecurityEvent],
-    *,
-    strip_labels: bool = False,
-) -> list[dict[str, Any]]:
-    """Build ordered, campaign-grouped kill-chain storyboards for the Simulation view."""
-    if strip_labels or not malicious_events:
-        return []
-
-    comp_map = {c.id: c for c in spec.components}
-    grouped: dict[str, list[SecurityEvent]] = {}
-    for ev in malicious_events:
-        sc_id = str(ev.labels.get("scenario_id") or "custom_threat")
-        key = ev.correlation_id or f"{sc_id}:{ev.actor_id}"
-        grouped.setdefault(key, []).append(ev)
-
-    campaigns: list[dict[str, Any]] = []
-    for cid, evs in grouped.items():
-        evs_sorted = sorted(
-            evs,
-            key=lambda e: (e.timestamp, int(e.labels.get("kill_chain_step") or 0)),
-        )
-        first = evs_sorted[0]
-        sc_id = str(first.labels.get("scenario_id") or "custom_threat")
-        sc_meta = ATTACK_SCENARIOS.get(sc_id)
-        sc_name = str(getattr(sc_meta, "name", None) or sc_id.replace("_", " ").title())
-        tactics: list[str] = []
-        techniques: list[str] = []
-        targets: list[str] = []
-        steps: list[dict[str, Any]] = []
-
-        prev_comp: str | None = None
-        for idx, ev in enumerate(evs_sorted, start=1):
-            tactic = str(ev.labels.get("mitre_tactic") or "")
-            tech = str(ev.labels.get("mitre_technique") or "")
-            if tactic and tactic not in tactics:
-                tactics.append(tactic)
-            if tech and tech not in techniques:
-                techniques.append(tech)
-            if ev.dst_component and ev.dst_component not in targets:
-                targets.append(ev.dst_component)
-
-            dst_comp_obj = comp_map.get(ev.dst_component)
-            src_comp = prev_comp or (
-                "external" if ev.actor_category == ActorCategory.EXTERNAL_ATTACKER else (ev.hostname or "endpoint")
-            )
-            steps.append(
-                {
-                    "step": idx,
-                    "event_id": ev.event_id,
-                    "timestamp": ev.timestamp.isoformat(),
-                    "src_component": src_comp,
-                    "dst_component": ev.dst_component,
-                    "dst_role": _ASSET_ROLE_BY_TYPE.get(dst_comp_obj.type, "workload") if dst_comp_obj else "workload",
-                    "dst_type": dst_comp_obj.type.value if dst_comp_obj else "",
-                    "src_ip": ev.src_ip,
-                    "dst_ip": ev.dst_ip or "",
-                    "log_source": ev.log_source.value,
-                    "vendor": ev.vendor,
-                    "action": ev.action,
-                    "event_type": ev.event_type,
-                    "outcome": ev.outcome,
-                    "severity": ev.severity.value,
-                    "mitre_tactic": tactic,
-                    "mitre_technique": tech,
-                    "snippet": _extract_step_snippet(ev),
-                    "is_blind_probe": bool(ev.labels.get("is_blind_probe")),
-                    "details": ev.details,
-                }
-            )
-            if ev.dst_component:
-                prev_comp = ev.dst_component
-
-        campaigns.append(
-            {
-                "campaign_id": cid,
-                "scenario_id": sc_id,
-                "scenario_name": sc_name,
-                "actor_id": first.actor_id,
-                "username": first.username,
-                "actor_category": first.actor_category.value,
-                "src_ip": first.src_ip,
-                "start_time": evs_sorted[0].timestamp.isoformat(),
-                "end_time": evs_sorted[-1].timestamp.isoformat(),
-                "step_count": len(steps),
-                "tactics": tactics,
-                "techniques": techniques,
-                "target_components": targets,
-                "steps": steps,
-            }
-        )
-
-    campaigns.sort(key=lambda c: c["start_time"])
-    return campaigns
-
-
 @app.post("/api/v1/predict")
 def api_predict(req: PredictRequest) -> dict[str, Any]:
     spec = _resolve_spec(req)
@@ -957,7 +430,7 @@ def api_predict(req: PredictRequest) -> dict[str, Any]:
     truncated = req.include_actors and len(result.actors) > req.actor_limit
     sliced_actors = [] if not req.include_actors else result.actors[: req.actor_limit]
     payload = result.model_copy(update={"actors": sliced_actors}).model_dump(mode="json")
-    payload["fleet"] = _compute_fleet_sizing(spec, result)
+    payload["fleet"] = compute_fleet_sizing(spec, result)
     if truncated:
         payload["actors_truncated"] = True
     return payload
@@ -990,7 +463,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
                     malicious_for_verify.append(ev)
         summary = stream.summary or stream.current_summary()
         cohorts = stream.prediction.cohorts
-        fleet = _compute_fleet_sizing(spec, stream.prediction)
+        fleet = compute_fleet_sizing(spec, stream.prediction)
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
@@ -998,7 +471,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
 
     topo_verify = verify_topology(spec)
     attack_verify = verify_attack_events(spec, malicious_for_verify)
-    campaigns = _build_simulation_campaigns(spec, malicious_for_verify, strip_labels=req.strip_labels)
+    campaigns = build_simulation_campaigns(spec, malicious_for_verify, strip_labels=req.strip_labels)
     response: dict[str, Any] = {
         "summary": summary.model_dump(mode="json"),
         "cohorts": [c.model_dump(mode="json") for c in cohorts],
@@ -1100,42 +573,3 @@ def api_simulate_stream(req: StreamSimulateRequest) -> StreamingResponse:
         _stream_lines(),
         media_type=media_types[req.export_format],
     )
-
-
-@app.post("/api/v1/benchmark", response_model=BenchmarkReport)
-def api_benchmark(req: BenchmarkRequest) -> BenchmarkReport:
-    has_rules = req.sigma_rules_yaml is not None
-    has_alerts = req.alerts is not None
-    if not has_rules and not has_alerts:
-        raise HTTPException(status_code=400, detail="Provide either 'sigma_rules_yaml' or 'alerts'.")
-    if has_rules and has_alerts:
-        raise HTTPException(status_code=400, detail="Provide either 'sigma_rules_yaml' or 'alerts', not both.")
-
-    spec = _resolve_spec(req)
-    custom_map = _resolve_custom_scenarios(
-        spec,
-        req.custom_scenarios_yaml,
-        req.custom_scenario_prompt,
-        use_llm=req.use_llm,
-        strict_llm=req.strict_llm,
-    )
-    try:
-        if has_rules:
-            assert req.sigma_rules_yaml is not None
-            compiled_rules = load_sigma_rules_yaml(req.sigma_rules_yaml)
-        with stream_telemetry(
-            spec,
-            req.scale,
-            use_llm=req.use_llm,
-            allow_fallback=not req.strict_llm,
-            custom_scenarios=custom_map or None,
-            sort_events=False,
-        ) as stream:
-            if has_rules:
-                return evaluate_sigma_rules(stream, compiled_rules)
-            assert req.alerts is not None
-            return evaluate_detections(stream, req.alerts)
-    except LLMError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
-    except (ValueError, yaml.YAMLError) as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc

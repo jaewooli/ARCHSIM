@@ -1,8 +1,8 @@
-# archsim (`v1.2.0`)
+# archsim (`v1.2.1`)
 
-**Infrastructure-Driven Mock Security Actor Predictor, Multi-Format Security Telemetry Simulator & Detection Benchmark Engine**
+**Infrastructure-Driven Mock Security Actor Predictor & Multi-Format Security Telemetry Simulator**
 
-Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.tf.json`/Plan JSON, Kubernetes manifests (Service/Ingress/RBAC/PodSecurity), Docker Compose, or Korean/English natural language — `archsim` deterministically predicts every security-log-producing actor (human, machine, and threat) and generates high-fidelity, Ground-Truth-labeled security telemetry ready for SIEM ingestion, streaming replay, Sigma rule benchmarking, and SOC analytics.
+Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.tf.json`/Plan JSON, Kubernetes manifests (Service/Ingress/RBAC/PodSecurity), Docker Compose, or Korean/English natural language — `archsim` deterministically predicts every security-log-producing actor (human, machine, and threat) and generates high-fidelity, Ground-Truth-labeled security telemetry ready for SIEM ingestion, streaming replay, and SOC analytics.
 
 ---
 
@@ -15,8 +15,7 @@ Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.t
 | **Threat Chains & Custom DSL** | 10 built-in MITRE ATT&CK scenarios (Phishing+C2, Web Exploit/Bruteforce, K8s Secrets/IMDS, Insider Exfil, Ransomware, CI/CD Supply Chain, Cloud IMDS/SSRF, DNS Tunneling, Impossible Travel, Container Escape) + YAML/NL Custom Attack Scenario DSL (`examples/custom_scenario.yaml`) + blind-probing resilience |
 | **Streaming & 9 Export Formats** | Bounded-memory 64-way external merge sort (`O(chunk_size)` RAM, ~9.1 MiB at 5,000 actors / 35k+ events) or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), and `native` auto-router (`--strip-labels` supported across all 9) |
 | **SIEM Sinks & Timed Replay** | Direct streaming into Syslog UDP/TCP (IPv4/IPv6), Splunk HEC (`SecretStr` scrubbing, retry/code validation), and OpenSearch `_bulk` with configurable burst (`--speed 0`) or accelerated (`--speed 10.0`) pacing |
-| **Detection Benchmark Engine** | Anti-cheating, zero-`eval()` Sigma YAML compiler & streaming evaluator (`Precision`, `Recall`, `F1`, `FPR`, `MTTD`, `Median TTD`, `Kill-Chain Step Coverage`, MITRE ATT&CK technique/tactic coverage) + curated 7-rule pack (`examples/sigma_rules.yaml`) |
-| **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` (`GET /` + `/static/*`) with zone-layered SVG topology graph, actor cohort & log source charts, interactive event timeline & payload inspector, MITRE heatmap, and live Sigma benchmark runner |
+| **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` (`GET /` + `/static/*`) with dedicated Simulation Replay Studio, device-role & fleet-scaled SVG topology graph, actor cohort & log source charts, interactive event timeline & payload inspector, MITRE heatmap, and multi-provider runtime LLM switcher |
 
 ---
 
@@ -58,7 +57,6 @@ docker compose exec archsim archsim replay /app/examples/enterprise_saas.yaml \
 | `archsim predict` | Predict 13 actor cohorts & scale distribution | `.venv/bin/archsim predict examples/enterprise_saas.yaml --scale medium --threat-ratio 0.05 --override internal_employee=300` |
 | `archsim generate` | Stream & export telemetry dataset (`architecture.json`, `actors.json`, `summary.json`, `events.*`) | `.venv/bin/archsim generate examples/enterprise_saas.yaml --scale small --format ocsf --chunk-size 5000 --out ./archsim_output` |
 | `archsim replay` | Stream/replay simulated logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
-| `archsim benchmark` | Benchmark Sigma YAML rules or external SIEM alerts against Ground-Truth labels | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --rules examples/sigma_rules.yaml --scale small --threat-ratio 0.25` |
 | `archsim catalog` | List scale presets (`tiny`–`enterprise`) and 10 built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
 | `archsim serve` | Launch FastAPI server + SOC Web Dashboard (`/`) + OpenAPI Docs (`/docs`) | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |
 
@@ -71,15 +69,14 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /` | Interactive ArchSim SOC Studio Web Dashboard |
-| `GET /health` | Health, release version (`1.2.0`), and LLM configuration status |
+| `GET /health` | Health, release version (`1.2.1`), and LLM configuration status |
 | `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
-| `GET /api/v1/examples` | Built-in example topologies and sample Sigma detection rule YAML |
+| `GET /api/v1/examples` | Built-in example topologies (YAML, Terraform, K8s, Korean NL) |
 | `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |
 | `POST /api/v1/scenarios/compile` | Validate YAML custom attack DSL or compile NL attack prompt |
 | `POST /api/v1/predict` | Predict actor cohorts and sampled `MockActor` profiles |
 | `POST /api/v1/simulate` | Run simulation and return summary, cohorts, formatted events (and optional `architecture`) |
 | `POST /api/v1/simulate/stream` | Bounded-memory streaming NDJSON/OCSF/Native/Syslog/CEF/JSON response |
-| `POST /api/v1/benchmark` | Evaluate Sigma YAML rules or external `DetectionAlert` list against Ground-Truth |
 
 Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 

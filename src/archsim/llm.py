@@ -6,13 +6,11 @@ import json
 import math
 import os
 import re
-import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import urlparse
 
-import httpx
+import openai
 from pydantic import BaseModel, Field, SecretStr
 
 
@@ -188,60 +186,27 @@ def _strip_markdown_fences(raw: str) -> str:
     return text
 
 
-_RETRYABLE_STATUS_CODES = {429, 502, 503, 504}
-
-
 class OpenAICompatibleLLMClient:
-    """HTTP client for OpenAI, Gemini OpenAI-compat, Ollama, vLLM, and LiteLLM endpoints."""
+    """Official OpenAI SDK client supporting OpenAI, Gemini, DeepSeek, Kimi, Ollama, vLLM, and LiteLLM."""
 
     def __init__(
         self,
         config: LLMConfig,
-        http_client: httpx.Client | None = None,
-        sleep_fn: Callable[[float], None] = time.sleep,
+        http_client: Any = None,
+        sleep_fn: Any = None,
     ) -> None:
         self.config = config
-        self._http_client = http_client
-        self._sleep_fn = sleep_fn
-
-    def _post_with_retries(
-        self,
-        endpoint: str,
-        headers: dict[str, str],
-        payload: dict[str, Any],
-    ) -> httpx.Response:
-        max_attempts = 1 + self.config.max_retries
-        for attempt in range(max_attempts):
-            try:
-                if self._http_client is not None:
-                    resp = self._http_client.post(endpoint, headers=headers, json=payload)
-                else:
-                    with httpx.Client(timeout=self.config.timeout_seconds) as client:
-                        resp = client.post(endpoint, headers=headers, json=payload)
-            except httpx.HTTPError as exc:
-                if attempt + 1 < max_attempts:
-                    self._sleep_fn(0.5 * (2**attempt))
-                    continue
-                raise LLMError(f"LLM request failed: {exc}") from exc
-
-            if resp.status_code in _RETRYABLE_STATUS_CODES and attempt + 1 < max_attempts:
-                self._sleep_fn(0.5 * (2**attempt))
-                continue
-
-            if resp.status_code >= 400:
-                raise LLMError(f"LLM HTTP {resp.status_code}: {resp.text[:300]}")
-            return resp
-
-        raise LLMError("LLM request exhausted retries.")
+        self._sdk = openai.OpenAI(
+            api_key=config.api_key.get_secret_value() if config.api_key is not None else "no-key",
+            base_url=config.base_url.rstrip("/"),
+            timeout=config.timeout_seconds,
+            max_retries=config.max_retries,
+            http_client=http_client,
+        )
 
     def complete_json(self, system_prompt: str, user_prompt: str) -> dict[str, Any]:
         """Send a chat completion request expecting a JSON object response."""
-        endpoint = f"{self.config.base_url.rstrip('/')}/chat/completions"
-        headers: dict[str, str] = {"Content-Type": "application/json"}
-        if self.config.api_key is not None:
-            headers["Authorization"] = f"Bearer {self.config.api_key.get_secret_value()}"
-
-        payload: dict[str, Any] = {
+        kwargs: dict[str, Any] = {
             "model": self.config.model,
             "temperature": self.config.temperature,
             "response_format": {"type": "json_object"},
@@ -251,14 +216,18 @@ class OpenAICompatibleLLMClient:
             ],
         }
         if self.config.max_tokens is not None:
-            payload["max_tokens"] = self.config.max_tokens
-
-        resp = self._post_with_retries(endpoint, headers, payload)
+            kwargs["max_tokens"] = self.config.max_tokens
 
         try:
-            body = resp.json()
-            content = body["choices"][0]["message"]["content"]
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            resp = self._sdk.chat.completions.create(**kwargs)
+        except openai.APIStatusError as exc:
+            raise LLMError(f"LLM HTTP {exc.status_code}: {str(exc)[:300]}") from exc
+        except openai.OpenAIError as exc:
+            raise LLMError(f"LLM request failed: {exc}") from exc
+
+        try:
+            content = resp.choices[0].message.content
+        except (AttributeError, IndexError, TypeError) as exc:
             raise LLMError(f"Unexpected LLM response envelope: {exc}") from exc
 
         if not isinstance(content, str) or not content.strip():
