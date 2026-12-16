@@ -223,3 +223,57 @@ def test_runtime_llm_config_switch_without_restart_and_no_key_leak():
     assert r_rule.status_code == 200
     assert r_rule.json()["llm_enabled"] is False
     assert client.get("/health").json()["llm_enabled"] is False
+
+
+def test_fleet_sizing_scales_with_preset_and_campaigns_storyboard():
+    client = TestClient(app_mod.app)
+    examples = client.get("/api/v1/examples").json()
+    ent = next(ex for ex in examples["examples"] if ex["id"] == "enterprise_saas")
+
+    r_tiny = client.post(
+        "/api/v1/simulate",
+        json={
+            "content": ent["content"],
+            "format": ent["format"],
+            "scale": {"preset": "tiny", "threat_ratio": 0.1, "events_per_actor": 2, "seed": 42},
+            "include_architecture": True,
+            "use_llm": False,
+        },
+    )
+    assert r_tiny.status_code == 200
+    d_tiny = r_tiny.json()
+
+    r_startup = client.post(
+        "/api/v1/simulate",
+        json={
+            "content": ent["content"],
+            "format": ent["format"],
+            "scale": {"preset": "startup", "threat_ratio": 0.1, "events_per_actor": 2, "seed": 42},
+            "include_architecture": True,
+            "use_llm": False,
+        },
+    )
+    assert r_startup.status_code == 200
+    d_startup = r_startup.json()
+
+    assert d_tiny["fleet"]["total_instances"] < d_startup["fleet"]["total_instances"]
+    assert d_startup["fleet"]["by_role"]["network"] >= d_tiny["fleet"]["by_role"]["network"]
+    assert d_startup["fleet"]["by_role"]["workload"] > d_tiny["fleet"]["by_role"]["workload"]
+    assert len(d_tiny["campaigns"]) >= 1
+    first_camp = d_tiny["campaigns"][0]
+    assert first_camp["step_count"] == len(first_camp["steps"]) >= 1
+    assert first_camp["steps"][0]["dst_component"]
+
+    r_stripped = client.post(
+        "/api/v1/simulate",
+        json={
+            "content": ent["content"],
+            "format": ent["format"],
+            "scale": {"preset": "tiny", "threat_ratio": 0.1, "events_per_actor": 2, "seed": 42},
+            "strip_labels": True,
+            "use_llm": False,
+        },
+    )
+    assert r_stripped.status_code == 200
+    assert r_stripped.json()["campaigns"] == []
+    assert r_stripped.json()["campaigns_stripped"] is True

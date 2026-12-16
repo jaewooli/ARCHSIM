@@ -39,6 +39,7 @@
 
   const VIEW_BREADCRUMBS = {
     dashboard: 'Operations / <strong>Dashboard</strong>',
+    simulation: 'Operations / <strong>Simulation</strong>',
     graph: 'Operations / <strong>Asset Graph</strong>',
     events: 'Operations / <strong>Events &amp; Traffic</strong>',
     mitre: 'Operations / <strong>MITRE Matrix</strong>',
@@ -51,6 +52,7 @@
       'nav.group.ops': 'OPERATIONS',
       'nav.group.workspace': 'WORKSPACE',
       'nav.dashboard': 'Dashboard',
+      'nav.simulation': 'Simulation',
       'nav.graph': 'Asset Graph',
       'nav.events': 'Events & Traffic',
       'nav.mitre': 'MITRE Matrix',
@@ -107,8 +109,8 @@
       'kpi.actors_sub': 'Threat: {threat} | Baseline: {base}',
       'kpi.events': 'Simulated Events',
       'kpi.events_sub': 'Malicious: {mal} | Benign: {ben}',
-      'kpi.sources': 'Asset Surface & Sources',
-      'kpi.sources_sub': 'Components: {comps} | Zones: {zones}',
+      'kpi.sources': 'Provisioned Assets',
+      'kpi.sources_sub': '{comps} logical types | {zones} zones | {sources} log sources',
       'kpi.mitre': 'MITRE ATT&CK',
       'kpi.mitre_observed': 'Observed in simulation',
       'kpi.mitre_covered': 'Covered: {cov}/{tot}',
@@ -133,14 +135,40 @@
       'graph.pb_same_host': '(in-host stage)',
       'graph.pb_no_attack': 'No malicious events in this run (0% threat).',
       'graph.all_zones': 'All Zones',
-      'graph.lane.external': 'External / Outbound',
-      'graph.lane.dmz': 'DMZ / Boundary',
-      'graph.lane.internal_app': 'Internal · App & Ops',
+      'graph.lane.external': 'Perimeter · Network Edge',
+      'graph.lane.dmz': 'DMZ · Public Services',
+      'graph.lane.internal_app': 'Internal · App & Endpoints',
       'graph.lane.internal_data': 'Internal · Data & Control',
+      'graph.role.net': 'NET Network/Edge',
+      'graph.role.srv': 'SRV Workload',
+      'graph.role.end': 'END Endpoint',
+      'graph.role.data': 'DATA Storage',
+      'graph.role.sec': 'SEC Identity/Ops',
+      'graph.role.atk': 'Attack Hit',
       'graph.inspector': 'Asset Inspector',
-      'graph.inspector_empty': 'Click any node on the dot-grid canvas to inspect zone, IP, FQDN, exposure, log sources, and attack hits.',
+      'graph.inspector_empty': 'Click any node on the dot-grid canvas to inspect role, fleet size, zone, IP, FQDN, log sources, and attack hits.',
       'insp.comp_id': 'Component ID',
+      'insp.role': 'Device Role',
+      'insp.fleet': 'Provisioned Fleet',
+      'insp.fleet_val': '{n} instances ({preset})',
       'insp.type': 'Asset Type',
+      'simv.scale': 'Scale & Window',
+      'simv.fleet': 'Provisioned Assets',
+      'simv.campaigns': 'Attack Campaigns',
+      'simv.verify': 'Verification',
+      'simv.play': '▶ Play Replay',
+      'simv.pause': '⏸ Pause',
+      'simv.campaign_label': 'Campaign:',
+      'simv.empty_hint': 'Run a simulation to inspect chronological attack chains and step-by-step telemetry.',
+      'simv.no_campaigns': 'No attack campaigns were generated in this run (Threat Ratio is 0% or labels were stripped).',
+      'simv.stripped_note': 'Ground-truth labels are stripped (Strip Labels = ON), so campaign replay is hidden. Uncheck Strip Labels to inspect step-by-step attack replay.',
+      'simv.storyboard_title': 'Chronological Kill-Chain Storyboard',
+      'simv.inspector_title': 'Step Telemetry & Forensic Detail',
+      'simv.goto_graph': 'Locate in Graph',
+      'simv.goto_events': 'Open Raw Logs',
+      'simv.select_step': 'Select any step in the storyboard or press Play Replay to inspect how each attack event unfolded.',
+      'simv.steps_badge': '{n} steps',
+      'simv.narrative_fmt': '[{time} UTC] {actor} ({cat}) ran {action} on {dst} ({tactic} · {tech}) → outcome: {outcome}',
       'insp.zone': 'Network Zone',
       'insp.ip': 'IP Address',
       'insp.fqdn': 'FQDN',
@@ -220,6 +248,10 @@
       'scope.tpl_fintech': 'Fintech Payment',
       'scope.tpl_hospital': 'Hospital EMR',
       'scope.tpl_startup': 'K8s SaaS Startup',
+      'scope.next_steps_label': '✓ Step 1 (Topology) complete! Choose your next step:',
+      'scope.next_ai_sc': 'Step 2: ✨ Create AI Scenario',
+      'scope.next_auto_sc': 'Step 2: Auto-Select Built-in',
+      'scope.next_run_sim': '▶ Run Simulation Now',
       'scope.new_sc_btn': '✨ AI Scenario',
       'scope.sc_gen_title': '✨ Create Custom Attack Scenario with AI (LLM)',
       'scope.sc_gen_hint': 'Describe an attack scenario against your current topology. Verified against entry-point, reachability, and OS invariants.',
@@ -239,6 +271,9 @@
       'llm.modal_hint': 'Switch between offline Rule Mode, free local Ollama, or Gemini/OpenAI API immediately without restarting.',
       'llm.mode_rule': 'Rule Mode',
       'llm.mode_ollama': 'Local Ollama',
+      'llm.mode_api': 'Cloud / External API',
+      'llm.provider': 'LLM Provider',
+      'llm.endpoint_url': 'API Endpoint URL',
       'llm.rule_desc': '100% offline deterministic engine. Zero latency and zero API cost.',
       'llm.select_model': 'Local Model (pick or edit)',
       'llm.base_url': 'Local Endpoint URL',
@@ -290,6 +325,7 @@
       'nav.group.ops': '운영 현황',
       'nav.group.workspace': '워크스페이스',
       'nav.dashboard': '대시보드',
+      'nav.simulation': '시뮬레이션',
       'nav.graph': '자산 그래프',
       'nav.events': '이벤트 · 트래픽',
       'nav.mitre': 'MITRE 매트릭스',
@@ -346,8 +382,8 @@
       'kpi.actors_sub': '위협: {threat} | 정상: {base}',
       'kpi.events': '시뮬레이션 이벤트',
       'kpi.events_sub': '악성: {mal} | 정상: {ben}',
-      'kpi.sources': '자산 · 로그 소스',
-      'kpi.sources_sub': '컴포넌트: {comps} | 존: {zones}',
+      'kpi.sources': '프로비저닝 자산 규모',
+      'kpi.sources_sub': '논리 구성 {comps}종 · 존 {zones}개 · 로그소스 {sources}개',
       'kpi.mitre': 'MITRE ATT&CK',
       'kpi.mitre_observed': '시뮬레이션에서 관측됨',
       'kpi.mitre_covered': '탐지 커버리지: {cov}/{tot}',
@@ -372,14 +408,40 @@
       'graph.pb_same_host': '(동일 자산 내 단계)',
       'graph.pb_no_attack': '이번 시뮬레이션에는 공격 이벤트가 없습니다 (위협 비율 0%).',
       'graph.all_zones': '전체 존',
-      'graph.lane.external': '외부 공개 · Outbound',
-      'graph.lane.dmz': 'DMZ · 경계 계층',
-      'graph.lane.internal_app': '내부 자산 · 앱/운영',
-      'graph.lane.internal_data': '내부 자산 · 데이터/제어',
+      'graph.lane.external': '외부 경계 · 네트워크 장비',
+      'graph.lane.dmz': 'DMZ · 공개 서비스',
+      'graph.lane.internal_app': '내부 · 앱/워크로드/단말',
+      'graph.lane.internal_data': '내부 · 데이터/제어',
+      'graph.role.net': 'NET 네트워크/경계',
+      'graph.role.srv': 'SRV 서버/워크로드',
+      'graph.role.end': 'END 단말(PC)',
+      'graph.role.data': 'DATA 저장소',
+      'graph.role.sec': 'SEC 보안/인증',
+      'graph.role.atk': '공격 탐지',
       'graph.inspector': '자산 상세 정보',
-      'graph.inspector_empty': '그래프의 노드를 클릭하면 존, IP, FQDN, 노출 여부, 로그 소스 및 공격 탐지 횟수를 볼 수 있습니다.',
+      'graph.inspector_empty': '그래프의 노드를 클릭하면 장비 역할, 프로비저닝 수량, 존, IP, FQDN, 로그 소스 및 공격 탐지 횟수를 볼 수 있습니다.',
       'insp.comp_id': '컴포넌트 ID',
+      'insp.role': '장비 역할',
+      'insp.fleet': '프로비저닝 수량',
+      'insp.fleet_val': '{n}대 ({preset} 규모)',
       'insp.type': '자산 유형',
+      'simv.scale': '규모 · 시뮬레이션 시간',
+      'simv.fleet': '프로비저닝 자산 수',
+      'simv.campaigns': '실행된 공격 캠페인',
+      'simv.verify': '불변식 검증 결과',
+      'simv.play': '▶ 리플레이 재생',
+      'simv.pause': '⏸ 일시정지',
+      'simv.campaign_label': '공격 캠페인:',
+      'simv.empty_hint': '시뮬레이션을 실행하면 시간순 공격 스토리보드와 단계별 상세 로그를 여기에서 재생·분석할 수 있습니다.',
+      'simv.no_campaigns': '이번 실행에는 공격 캠페인이 없습니다 (위협 비율 0% 또는 라벨 제거 상태).',
+      'simv.stripped_note': '정답 라벨 제거(Strip Labels)가 켜져 있어 공격 캠페인 리플레이가 숨겨져 있습니다. 단계별 리플레이를 보려면 라벨 제거를 해제하고 다시 실행하세요.',
+      'simv.storyboard_title': '시간순 공격 킬체인 스토리보드',
+      'simv.inspector_title': '단계별 상세 · 포렌식 로그',
+      'simv.goto_graph': '자산 그래프에서 보기',
+      'simv.goto_events': '원본 로그로 이동',
+      'simv.select_step': '왼쪽 스토리보드에서 단계를 클릭하거나 "▶ 리플레이 재생"을 누르면 공격이 어떻게 전개되었는지 상세히 확인할 수 있습니다.',
+      'simv.steps_badge': '{n}단계',
+      'simv.narrative_fmt': '[{time} UTC] {actor} ({cat}) → {dst} 대상 {action} 수행 ({tactic} · {tech}) · 결과: {outcome}',
       'insp.zone': '네트워크 존',
       'insp.ip': 'IP 주소',
       'insp.fqdn': 'FQDN',
@@ -459,6 +521,10 @@
       'scope.tpl_fintech': '핀테크 결제 SaaS',
       'scope.tpl_hospital': '병원 EMR 인프라',
       'scope.tpl_startup': 'K8s 스타트업 웹',
+      'scope.next_steps_label': '✓ 1단계(토폴로지 생성) 완료! 다음 단계를 선택하세요:',
+      'scope.next_ai_sc': '2단계: ✨ AI 공격 시나리오 만들기',
+      'scope.next_auto_sc': '2단계: 내장 시나리오 자동 선택',
+      'scope.next_run_sim': '▶ 바로 시뮬레이션 실행',
       'scope.new_sc_btn': '✨ AI 공격 시나리오',
       'scope.sc_gen_title': '✨ AI(LLM)로 맞춤형 공격 시나리오 만들기',
       'scope.sc_gen_hint': '현재 토폴로지를 대상으로 실행할 공격 흐름을 자연어로 설명하세요. 진입점·경로 도달성·OS 불변식 검증을 통과한 체인만 적용됩니다.',
@@ -478,6 +544,9 @@
       'llm.modal_hint': '서버 재시작 없이 오프라인 규칙 모드, 무료 로컬 Ollama, 또는 Gemini/OpenAI API로 즉시 전환합니다.',
       'llm.mode_rule': '규칙 모드',
       'llm.mode_ollama': '로컬 Ollama',
+      'llm.mode_api': '외부 API (전체 지원)',
+      'llm.provider': 'LLM 서비스 제공자',
+      'llm.endpoint_url': 'API 엔드포인트 URL',
       'llm.rule_desc': '100% 오프라인 결정론적 엔진입니다. 지연 시간 0, API 비용 0원.',
       'llm.select_model': '로컬 모델 (선택 또는 직접 입력)',
       'llm.base_url': '로컬 엔드포인트 URL',
@@ -529,6 +598,7 @@
       'nav.group.ops': 'オペレーション',
       'nav.group.workspace': 'ワークスペース',
       'nav.dashboard': 'ダッシュボード',
+      'nav.simulation': 'シミュレーション',
       'nav.graph': '資産グラフ',
       'nav.events': 'イベント・通信',
       'nav.mitre': 'MITRE マトリクス',
@@ -611,14 +681,40 @@
       'graph.pb_same_host': '(同一資産内)',
       'graph.pb_no_attack': 'このシミュレーションに攻撃イベントはありません。',
       'graph.all_zones': '全ゾーン',
-      'graph.lane.external': '外部公開 · Outbound',
-      'graph.lane.dmz': 'DMZ · 境界層',
-      'graph.lane.internal_app': '内部資産 · アプリ/運用',
-      'graph.lane.internal_data': '内部資産 · データ/制御',
+      'graph.lane.external': '外部境界 · ネットワーク機器',
+      'graph.lane.dmz': 'DMZ · 公開サービス',
+      'graph.lane.internal_app': '内部 · アプリ/端末',
+      'graph.lane.internal_data': '内部 · データ/制御',
+      'graph.role.net': 'NET ネットワーク機器',
+      'graph.role.srv': 'SRV サーバ/基盤',
+      'graph.role.end': 'END 端末',
+      'graph.role.data': 'DATA データ',
+      'graph.role.sec': 'SEC 認証/運用',
+      'graph.role.atk': '攻撃検知',
       'graph.inspector': '資産インスペクタ',
-      'graph.inspector_empty': 'ノードをクリックするとゾーン、IP、FQDN、公開状態、ログソース、攻撃ヒット数を確認できます。',
+      'graph.inspector_empty': 'ノードをクリックすると機器種別、規模台数、ゾーン、IP、FQDN、ログソース、攻撃ヒット数を確認できます。',
       'insp.comp_id': 'コンポーネントID',
+      'insp.role': '機器ロール',
+      'insp.fleet': 'プロビジョニング台数',
+      'insp.fleet_val': '{n}台 ({preset})',
       'insp.type': '資産タイプ',
+      'simv.scale': '規模・期間',
+      'simv.fleet': 'プロビジョニング資産数',
+      'simv.campaigns': '攻撃キャンペーン',
+      'simv.verify': '不変条件検証',
+      'simv.play': '▶ リプレイ再生',
+      'simv.pause': '⏸ 一時停止',
+      'simv.campaign_label': 'キャンペーン:',
+      'simv.empty_hint': 'シミュレーションを実行すると、時系列の攻撃ストーリーボードと詳細ログを確認できます。',
+      'simv.no_campaigns': '今回の実行には攻撃キャンペーンがありません（脅威比率0%またはラベル除去）。',
+      'simv.stripped_note': '正解ラベル除去が有効なため、キャンペーンリプレイは非表示です。',
+      'simv.storyboard_title': '時系列キルチェーン・ストーリーボード',
+      'simv.inspector_title': 'ステップ詳細・テレメトリ',
+      'simv.goto_graph': '資産グラフで表示',
+      'simv.goto_events': '生ログを開く',
+      'simv.select_step': '左のステップを選択するか「▶ リプレイ再生」を押して詳細を確認してください。',
+      'simv.steps_badge': '{n}ステップ',
+      'simv.narrative_fmt': '[{time} UTC] {actor} ({cat}) → {dst} に対し {action} ({tactic} · {tech}) · 結果: {outcome}',
       'insp.zone': 'ネットワークゾーン',
       'insp.ip': 'IPアドレス',
       'insp.fqdn': 'FQDN',
@@ -698,6 +794,10 @@
       'scope.tpl_fintech': 'フィンテック決済',
       'scope.tpl_hospital': '病院 EMR 基盤',
       'scope.tpl_startup': 'K8s スタートアップ',
+      'scope.next_steps_label': '✓ ステップ1（トポロジ作成）完了！次のステップを選択してください:',
+      'scope.next_ai_sc': 'ステップ2: ✨ AI シナリオ作成',
+      'scope.next_auto_sc': 'ステップ2: 内蔵シナリオ自動選択',
+      'scope.next_run_sim': '▶ 今すぐシミュレーション実行',
       'ratio.benign': '0% 正常のみ',
       'ratio.prod': '2% 本番運用基準',
       'ratio.drill': '5% 検知訓練',
@@ -748,6 +848,9 @@
       'llm.modal_hint': 'サーバー再起動なしでルールモード、ローカル Ollama、Gemini/OpenAI API を即時切替できます。',
       'llm.mode_rule': 'ルールモード',
       'llm.mode_ollama': 'Ollama',
+      'llm.mode_api': '外部 API (全対応)',
+      'llm.provider': 'LLM プロバイダー',
+      'llm.endpoint_url': 'API エンドポイント URL',
       'llm.rule_desc': '100% オフライン決定論エンジン。待機時間・APIコスト 0。',
       'llm.select_model': 'ローカルモデル (選択または直接入力)',
       'llm.base_url': 'ローカルエンドポイント URL',
@@ -782,6 +885,13 @@
     examples: [],
     selectedScenarios: new Set(),
     architecture: null,
+    fleet: null,
+    campaigns: [],
+    campaignsStripped: false,
+    simCampaignIdx: 0,
+    simStepIdx: 0,
+    simPlaying: false,
+    simPlayTimer: null,
     cohorts: [],
     summary: null,
     events: [],
@@ -888,6 +998,7 @@
     renderSeverityStrip();
     renderActivityFeed();
     renderCohortAndSourceBars();
+    renderSimulationStudio();
     renderZoneFilters();
     renderTopology({ resetLayout: false, fit: false });
     renderNodeInspector();
@@ -1428,17 +1539,19 @@
       });
       const srcCount = Object.keys(sum.events_by_log_source || {}).length;
       const techCount = Object.keys(sum.mitre_technique_counts || {}).length;
+      const totalInstances = (state.fleet && state.fleet.total_instances) || (arch && (arch.components || []).length) || srcCount;
       if (animate) {
-        animateCountUp($('kpi-sources'), srcCount, 460);
+        animateCountUp($('kpi-sources'), totalInstances, 460);
         animateCountUp($('kpi-mitre'), techCount, 540);
       } else {
-        $('kpi-sources').textContent = String(srcCount);
+        $('kpi-sources').textContent = String(totalInstances);
         $('kpi-mitre').textContent = String(techCount);
       }
       $('kpi-mitre-sub').textContent = t('kpi.mitre_observed');
 
       $('nav-badge-events').textContent = String(sum.total_events);
       $('nav-badge-mitre').textContent = String(techCount);
+      $('nav-badge-campaigns').textContent = String((state.campaigns || []).length);
 
       if (animate) {
         document.querySelectorAll('#view-dashboard .kpi-card').forEach((card, i) => {
@@ -1452,8 +1565,17 @@
     if (arch) {
       const comps = arch.components || [];
       const zones = new Set(comps.map((c) => c.zone));
-      $('kpi-sources-sub').textContent = t('kpi.sources_sub', { comps: comps.length, zones: zones.size });
-      $('nav-badge-assets').textContent = String(comps.length);
+      const srcCount = sum ? Object.keys(sum.events_by_log_source || {}).length : (arch.detected_log_sources || []).length;
+      const totalInstances = (state.fleet && state.fleet.total_instances) || comps.length;
+      if (!sum) {
+        $('kpi-sources').textContent = String(totalInstances);
+      }
+      $('kpi-sources-sub').textContent = t('kpi.sources_sub', {
+        comps: comps.length,
+        zones: zones.size,
+        sources: srcCount,
+      });
+      $('nav-badge-assets').textContent = String(totalInstances);
       $('active-context-pill').textContent = t('context.pill', {
         name: arch.name || 'Target',
         scale: scaleLabel,
@@ -1602,15 +1724,67 @@
       : arch.components.filter((c) => c.zone === state.selectedZoneFilter);
   }
 
+  const DEVICE_ROLE_BY_TYPE = {
+    waf: 'network',
+    cdn: 'network',
+    load_balancer: 'network',
+    api_gateway: 'network',
+    firewall: 'network',
+    vpn: 'network',
+    dns: 'network',
+    email_gateway: 'network',
+    workstation: 'endpoint',
+    web_app: 'workload',
+    kubernetes: 'workload',
+    vm_server: 'workload',
+    serverless: 'workload',
+    microservice: 'workload',
+    bastion: 'workload',
+    database: 'data',
+    object_storage: 'data',
+    data_warehouse: 'data',
+    cache: 'data',
+    secrets_manager: 'data',
+    idp_sso: 'security_identity',
+    iam: 'security_identity',
+    active_directory: 'security_identity',
+    edr: 'security_identity',
+    siem: 'security_identity',
+    dlp: 'security_identity',
+    cicd: 'security_identity',
+    git_repo: 'security_identity',
+    container_registry: 'security_identity',
+  };
+
+  const DEVICE_ROLE_STYLE = {
+    network: { tag: 'NET', glyph: 'N', color: 'var(--amber)', bg: 'var(--amber-bg)', label: { ko: '네트워크 · 경계 장비', en: 'Network / Edge Appliance', ja: 'ネットワーク・境界機器' } },
+    workload: { tag: 'SRV', glyph: 'S', color: 'var(--accent)', bg: 'var(--accent-soft)', label: { ko: '서버 · 워크로드', en: 'Server / Workload', ja: 'サーバ・ワークロード' } },
+    endpoint: { tag: 'END', glyph: 'E', color: 'var(--emerald)', bg: 'var(--emerald-bg)', label: { ko: '단말 · 엔드포인트', en: 'Endpoint / Workstation', ja: '端末・エンドポイント' } },
+    data: { tag: 'DATA', glyph: 'D', color: 'var(--violet)', bg: 'var(--violet-bg)', label: { ko: '데이터 · 저장소', en: 'Data / Storage', ja: 'データ・ストレージ' } },
+    security_identity: { tag: 'SEC', glyph: 'K', color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.14)', label: { ko: '보안 · 인증 · 운영', en: 'Security / Identity / Ops', ja: 'セキュリティ・認証・運用' } },
+  };
+
+  function getDeviceRole(comp) {
+    const fleetEntry = state.fleet && state.fleet.by_component && state.fleet.by_component[comp.id];
+    if (fleetEntry && fleetEntry.role) return fleetEntry.role;
+    return DEVICE_ROLE_BY_TYPE[comp.type] || 'workload';
+  }
+
+  function getComponentFleetCount(compId) {
+    const fleetEntry = state.fleet && state.fleet.by_component && state.fleet.by_component[compId];
+    return (fleetEntry && fleetEntry.count) || 1;
+  }
+
   const TIER_ORDER = ['external', 'dmz', 'internal_app', 'internal_data'];
   const EXTERNAL_EDGE_TYPES = new Set(['waf', 'cdn', 'dns', 'email_gateway', 'idp_sso', 'vpn', 'firewall']);
-  const DATA_CONTROL_TYPES = new Set(['database', 'object_storage', 'cache', 'secrets_manager', 'siem', 'iam']);
+  const DATA_CONTROL_TYPES = new Set(['database', 'object_storage', 'data_warehouse', 'cache', 'secrets_manager', 'siem', 'iam']);
 
   function classifySecurityTier(comp, inDegreeMap) {
-    const inDeg = inDegreeMap.get(comp.id) || 0;
-    if (comp.zone === 'internet') return 'external';
-    if (comp.exposure === 'public' && (EXTERNAL_EDGE_TYPES.has(comp.type) || inDeg === 0)) {
-      return 'external';
+    const inDeg = inDegreeMap ? (inDegreeMap.get(comp.id) || 0) : 0;
+    if (comp.zone === 'internet' || EXTERNAL_EDGE_TYPES.has(comp.type)) {
+      if (comp.exposure === 'public' || comp.zone === 'internet' || comp.zone === 'dmz' || inDeg === 0) {
+        return 'external';
+      }
     }
     if (comp.zone === 'dmz' || comp.type === 'bastion' || comp.exposure === 'public') {
       return 'dmz';
@@ -2015,11 +2189,19 @@
       const hits = malHitsByComp[comp.id] || 0;
       const isSelected = state.selectedNodeId === comp.id;
       const isPublic = comp.exposure === 'public';
-      const st = ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app;
+      const role = getDeviceRole(comp);
+      const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
+      const isAppliance = role === 'network';
+      const fleetCount = getComponentFleetCount(comp.id);
+      const tier = classifySecurityTier(comp, null);
+      const tagText = isAppliance
+        ? (tier === 'external' ? 'NET · EDGE' : 'NET · DMZ')
+        : `${roleSt.tag} · ${(ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app).tag}`;
       const zoneCls = comp.zone ? `zone-${escapeHtml(comp.zone)}` : '';
       const cls = [
         'topo-node',
         zoneCls,
+        isAppliance ? 'topo-node-appliance' : '',
         isPublic ? 'exposed' : '',
         hits > 0 ? 'threatened' : '',
         isSelected ? 'selected' : '',
@@ -2027,28 +2209,33 @@
         .filter(Boolean)
         .join(' ');
       const rawName = comp.name || comp.id;
-      const label = rawName.length > 24 ? `${rawName.slice(0, 23)}…` : rawName;
+      const label = rawName.length > 21 ? `${rawName.slice(0, 20)}…` : rawName;
       const rawSub = `${comp.type} · ${comp.ip_address || '-'}`;
       const sub = rawSub.length > 29 ? `${rawSub.slice(0, 28)}…` : rawSub;
 
       nodeParts.push(`<g class="${cls}" data-node-id="${escapeHtml(comp.id)}" transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)})">`);
-      nodeParts.push(`<title>${escapeHtml(rawName)} (${escapeHtml(comp.zone)} / ${escapeHtml(comp.exposure)}) — Drag to reposition</title>`);
-      nodeParts.push(`<rect class="node-box" x="0" y="0" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="10" filter="url(#node-shadow)"/>`);
-      // Header row: colored icon box + zone tag + PUBLIC / ATK pills
-      nodeParts.push(`<rect x="12" y="10" width="22" height="22" rx="6" fill="${st.bg}" stroke="${st.color}" stroke-width="1"/>`);
-      nodeParts.push(`<text x="23" y="24.5" fill="${st.color}" font-size="11" font-weight="800" text-anchor="middle">${escapeHtml(st.glyph)}</text>`);
-      nodeParts.push(`<text class="node-zone-tag" x="42" y="24.5" fill="${st.color}">${escapeHtml(st.tag)}</text>`);
-      if (isPublic && hits > 0) {
-        nodeParts.push(`<rect class="topo-badge-public" x="${TOPO_NODE_W - 108}" y="13" width="46" height="16" rx="5"/>`);
-        nodeParts.push(`<text class="topo-badge-public-text" x="${TOPO_NODE_W - 85}" y="24" text-anchor="middle">PUBLIC</text>`);
-        nodeParts.push(`<rect class="topo-badge-atk" x="${TOPO_NODE_W - 56}" y="13" width="46" height="16" rx="5"/>`);
-        nodeParts.push(`<text class="topo-badge-atk-text" x="${TOPO_NODE_W - 33}" y="24" text-anchor="middle">${hits} ATK</text>`);
-      } else if (isPublic) {
-        nodeParts.push(`<rect class="topo-badge-public" x="${TOPO_NODE_W - 58}" y="13" width="48" height="16" rx="5"/>`);
-        nodeParts.push(`<text class="topo-badge-public-text" x="${TOPO_NODE_W - 34}" y="24" text-anchor="middle">PUBLIC</text>`);
-      } else if (hits > 0) {
-        nodeParts.push(`<rect class="topo-badge-atk" x="${TOPO_NODE_W - 58}" y="13" width="48" height="16" rx="5"/>`);
-        nodeParts.push(`<text class="topo-badge-atk-text" x="${TOPO_NODE_W - 34}" y="24" text-anchor="middle">${hits} ATK</text>`);
+      nodeParts.push(`<title>${escapeHtml(rawName)} (${escapeHtml(roleSt.tag)} ×${fleetCount} · ${escapeHtml(comp.zone)} / ${escapeHtml(comp.exposure)}) — Drag to reposition</title>`);
+      if (fleetCount > 1) {
+        nodeParts.push(`<rect class="topo-node-stack" x="5" y="5" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="10"/>`);
+      }
+      nodeParts.push(`<rect class="node-box topo-node-bg" x="0" y="0" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="${isAppliance ? '4' : '10'}" filter="url(#node-shadow)"/>`);
+      // Header row: device-role icon box + role/zone tag + fleet count & ATK pills
+      nodeParts.push(`<rect x="10" y="10" width="22" height="22" rx="${isAppliance ? '3' : '6'}" fill="${roleSt.bg}" stroke="${roleSt.color}" stroke-width="1.2"/>`);
+      nodeParts.push(`<text x="21" y="24.5" fill="${roleSt.color}" font-size="11" font-weight="800" text-anchor="middle">${escapeHtml(roleSt.glyph)}</text>`);
+      nodeParts.push(`<text class="node-zone-tag" x="38" y="24.5" fill="${roleSt.color}">${escapeHtml(tagText)}</text>`);
+
+      const fleetStr = `×${fleetCount}`;
+      const fleetW = Math.max(28, fleetStr.length * 6.5 + 10);
+      const fleetX = TOPO_NODE_W - fleetW - 10;
+      const scaledCls = fleetCount > 1 ? ' is-scaled' : '';
+      nodeParts.push(`<rect class="topo-fleet-pill${scaledCls}" x="${fleetX.toFixed(1)}" y="12" width="${fleetW.toFixed(1)}" height="17" rx="5"/>`);
+      nodeParts.push(`<text class="topo-fleet-text${scaledCls}" x="${(fleetX + fleetW / 2).toFixed(1)}" y="23.5" text-anchor="middle">${escapeHtml(fleetStr)}</text>`);
+
+      if (hits > 0) {
+        const atkW = 46;
+        const atkX = TOPO_NODE_W - atkW - 10;
+        nodeParts.push(`<rect class="topo-badge-atk" x="${atkX}" y="38" width="${atkW}" height="16" rx="5"/>`);
+        nodeParts.push(`<text class="topo-badge-atk-text" x="${atkX + atkW / 2}" y="49" text-anchor="middle">${hits} ATK</text>`);
       }
       // Body row: Title + subtitle
       nodeParts.push(`<text class="topo-title" x="12" y="51">${escapeHtml(label)}</text>`);
@@ -2406,9 +2593,16 @@
     const outbound = (arch.edges || []).filter((e) => e.source === comp.id).map((e) => `${e.target} (${e.protocol})`);
     const malHits = getMalHitsByComponent();
     const malCount = malHits[comp.id] || 0;
+    const role = getDeviceRole(comp);
+    const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
+    const roleLabel = (roleSt.label && (roleSt.label[state.lang] || roleSt.label.en)) || roleSt.tag;
+    const fleetCount = getComponentFleetCount(comp.id);
+    const presetName = (state.fleet && state.fleet.preset) || $('scale-preset').value || 'tiny';
 
     pane.innerHTML = `
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fleet'))}</span><strong class="mono">${escapeHtml(t('insp.fleet_val', { n: fleetCount, preset: presetName }))}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(comp.type)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
@@ -2980,18 +3174,28 @@
         {
           view: 'scope',
           selector: '#scope-arch-card',
-          title: '토폴로지 · 설정 — 내 인프라 입력',
-          body: '여기에 본인의 인프라 명세를 넣으면 내 환경에 딱 맞는 보안 로그를 생성합니다.',
+          title: '1단계: 토폴로지 만들기 (직접 입력 · ✨ AI 생성)',
+          body: '내 인프라 명세를 직접 넣거나, 상단 "✨ 새 토폴로지 만들기 (AI)"로 자연어 설명에서 검증된 YAML을 자동 생성합니다.',
           bullets: [
-            'YAML, Terraform(.tf), Kubernetes, Docker Compose, 한국어 자연어 모두 지원합니다.',
-            '우측 상단 드롭다운에서 AWS/K8s/한국어 예제도 바로 불러와볼 수 있습니다.',
+            '좌측 하단 "규칙 모드 ⚙" 버튼에서 무료 로컬 Ollama나 Gemini/OpenAI API 키를 즉시 연결할 수 있습니다.',
+            'YAML 생성이 끝나면 바로 화면을 넘기지 않고 다음 단계(AI 시나리오 / 내장 시나리오 / 바로 실행)를 선택할 수 있습니다.',
+          ],
+        },
+        {
+          view: 'scope',
+          selector: '#scope-scenarios-card',
+          title: '2단계: 공격 시나리오 선택 (내장 10종 · ✨ AI 생성)',
+          body: '만든 토폴로지에 어떤 공격을 실행할지 정하는 단계입니다.',
+          bullets: [
+            '내장 MITRE ATT&CK 시나리오 10종을 "자동 선택"하거나 원하는 시나리오만 클릭해서 고를 수 있습니다.',
+            '또는 "✨ AI 공격 시나리오" 버튼으로 현재 토폴로지에 맞는 새 공격 시나리오를 AI로 만들고 불변식 검증까지 통과시킬 수 있습니다.',
           ],
         },
         {
           view: 'scope',
           selector: '#scope-params-card',
-          title: '시뮬레이션 파라미터 & ? 도움말',
-          body: '규모(액터 수), 위협 비율(%), 시간 범위, 난수 시드, 로그 출력 포맷(OCSF/Syslog/CloudTrail 등)을 조절합니다.',
+          title: '3단계: 시뮬레이션 파라미터 & ? 도움말',
+          body: '규모(액터 수), 위협 비율(%), 시간 범위, 난수 시드, 로그 출력 포맷(OCSF/Syslog/CloudTrail 등)을 조절한 뒤 "시뮬레이션 실행"을 누릅니다.',
           bullets: [
             '각 옵션 옆의 (?) 아이콘에 마우스를 올리면 정확한 뜻이 바로 표시됩니다.',
             '정답 라벨 제거를 체크하면 실제 운영 환경처럼 공격자 표시가 없는 로그가 생성됩니다.',
@@ -3017,8 +3221,9 @@
         { view: 'graph', selector: '#topology-container', title: '資産グラフ (外部 → DMZ → 内部)', body: '左から右へ 外部公開 → DMZ → 内部アプリ/データ の順に自動配置されます。', bullets: ['赤枠は攻撃検知資産、ドラッグ移動・ズーム・「▶ フロー再生」に対応しています。'] },
         { view: 'events', selector: '#view-events', title: 'イベント・通信ログ探索', body: '生成された全イベントを時間帯・ソース・深刻度で絞り込み、生ペイロードを確認できます。', bullets: ['タイムライン棒グラフをクリックすると時間帯フィルタが掛かります。'] },
         { view: 'mitre', selector: '#view-mitre', title: 'MITRE ATT&CK マトリクス', body: '攻撃者の戦術(列)と具体的手法(カード)をヒートマップ表示します。', bullets: ['カードをクリックすると解説と該当攻撃ログへのショートカットが表示されます。'] },
-        { view: 'scope', selector: '#scope-arch-card', title: 'トポロジ・インフラ入力', body: 'ご自身のインフラ仕様や自然言語を貼り付けてシミュレーションできます。', bullets: ['右上ドロップダウンから組み込みサンプルも選択可能です。'] },
-        { view: 'scope', selector: '#scope-params-card', title: 'シミュレーション設定と (?) ヒント', body: '規模、脅威比率(%)、期間、シード値、出力形式(OCSF/Syslog/CloudTrail等)を調整します。', bullets: ['各項目の (?) にカーソルを合わせると詳しい説明が表示されます。'] },
+        { view: 'scope', selector: '#scope-arch-card', title: 'ステップ1: トポロジ作成 (直接入力 · ✨ AI生成)', body: 'インフラ仕様を貼り付けるか、「✨ 新規トポロジ作成 (AI)」で自然言語から検証済みYAMLを自動生成します。', bullets: ['左下の「ルールモード ⚙」からローカルOllamaやGemini/OpenAI APIを即時切替できます。', '生成後は画面遷移せず、次のステップ（AIシナリオ・内蔵シナリオ・即実行）を選べます。'] },
+        { view: 'scope', selector: '#scope-scenarios-card', title: 'ステップ2: 攻撃シナリオ選択 (内蔵10種 · ✨ AI生成)', body: '作成したトポロジに対して実行する攻撃チェーンを選びます。', bullets: ['内蔵シナリオの「自動選択」や手動選択のほか、「✨ AI シナリオ」で新しい攻撃チェーンを作成・検証できます。'] },
+        { view: 'scope', selector: '#scope-params-card', title: 'ステップ3: シミュレーション設定と (?) ヒント', body: '規模、脅威比率(%)、期間、シード値、出力形式を調整して「シミュレーション実行」を押します。', bullets: ['各項目の (?) にカーソルを合わせると詳しい説明が表示されます。'] },
         { view: 'scope', selector: '#btn-help-tour', title: '準備完了！', body: '右上の「? ヘルプ」からいつでもこのガイドを再表示できます。', bullets: ['⌘K / Ctrl+K でコマンドパレットも利用できます。'] },
       ];
     }
@@ -3029,8 +3234,9 @@
       { view: 'graph', selector: '#topology-container', title: 'Asset Graph (External → DMZ → Internal)', body: 'Assets flow left-to-right from External/Outbound → DMZ/Boundary → Internal App & Data tiers.', bullets: ['Red outlines/edges indicate observed attacks; amber indicates internet-exposed assets.', 'Drag nodes, pan/zoom canvas, or click "▶ Replay Flow" to watch live packet paths.'] },
       { view: 'events', selector: '#view-events', title: 'Events & Traffic Explorer', body: 'Filter simulated security logs by time bucket, log source, severity, or keyword search.', bullets: ['Click any bar in the timeline to filter that time window, and click rows to inspect raw payloads.'] },
       { view: 'mitre', selector: '#view-mitre', title: 'MITRE ATT&CK Matrix', body: 'Columns represent attacker goals (Tactics) and cards represent concrete methods (Techniques).', bullets: ['Darker heat colors mean more attack events.', 'Click any technique card to read its plain-language explanation and jump to its attack logs.'] },
-      { view: 'scope', selector: '#scope-arch-card', title: 'Topology & Scope — Target Input', body: 'Paste your own YAML, Terraform, Kubernetes, Docker Compose, or natural language architecture here.', bullets: ['Use the top-right dropdown to try built-in AWS, K8s, or Korean NL examples.'] },
-      { view: 'scope', selector: '#scope-params-card', title: 'Simulation Parameters & (?) Tooltips', body: 'Tune actor scale, threat ratio, time window, deterministic seed, and export log format.', bullets: ['Hover or focus any (?) icon next to an option to see what it controls.', 'Check "Strip Ground-Truth Labels" for realistic unlabeled production-style logs.'] },
+      { view: 'scope', selector: '#scope-arch-card', title: 'Step 1: Create Topology (Paste or ✨ AI)', body: 'Paste YAML/Terraform/K8s/Docker Compose, or click "✨ New Topology (AI)" to generate verified YAML from plain language.', bullets: ['Click the bottom-left "Rule Mode ⚙" pill anytime to switch to local Ollama or Gemini/OpenAI API.', 'After generation, you stay here to pick Step 2 (AI Scenario, Auto-Select Built-in, or Run Simulation).'] },
+      { view: 'scope', selector: '#scope-scenarios-card', title: 'Step 2: Choose Attack Scenarios (Built-in or ✨ AI)', body: 'Select which attack chains to run against your topology.', bullets: ['Use "Auto Select" or pick from 10 built-in MITRE ATT&CK scenarios.', 'Or click "✨ AI Scenario" to generate & verify a custom attack chain tailored to your new topology.'] },
+      { view: 'scope', selector: '#scope-params-card', title: 'Step 3: Simulation Parameters & (?) Tooltips', body: 'Tune actor scale, threat ratio, time window, deterministic seed, and export log format, then click Run Simulation.', bullets: ['Hover or focus any (?) icon next to an option to see what it controls.', 'Check "Strip Ground-Truth Labels" for realistic unlabeled production-style logs.'] },
       { view: 'scope', selector: '#btn-help-tour', title: 'You Are Ready!', body: 'Edit your topology and click "Run Simulation" to start generating security telemetry.', bullets: ['Click "? Help" anytime to replay this interactive guide.', 'Press ⌘K (or Ctrl+K) to quickly jump to views, assets, or languages.'] },
     ];
   }
@@ -3147,11 +3353,281 @@
     }
   }
 
+  function stopSimReplay() {
+    state.simPlaying = false;
+    if (state.simPlayTimer !== null) {
+      clearTimeout(state.simPlayTimer);
+      state.simPlayTimer = null;
+    }
+    const playBtn = $('btn-sim-play');
+    if (playBtn) playBtn.textContent = t('simv.play');
+  }
+
+  function getActiveSimCampaign() {
+    const camps = state.campaigns || [];
+    if (camps.length === 0) return null;
+    const idx = Math.max(0, Math.min(camps.length - 1, state.simCampaignIdx || 0));
+    state.simCampaignIdx = idx;
+    return camps[idx];
+  }
+
+  function renderSimStepInspector(camp, step) {
+    const insp = $('sim-step-inspector');
+    if (!insp) return;
+    if (!camp || !step) {
+      insp.innerHTML = `<p class="muted">${escapeHtml(t('simv.select_step'))}</p>`;
+      return;
+    }
+    const techInfo = MITRE_TECHNIQUE_INFO[step.mitre_technique];
+    const techNote = techInfo ? (techInfo[state.lang] || techInfo.en || []) : null;
+    const tacticMap = MITRE_TACTIC_LABELS[step.mitre_tactic];
+    const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (step.mitre_tactic || '-');
+    const shortTs = step.timestamp ? step.timestamp.replace('T', ' ').slice(0, 19) : '-';
+
+    insp.innerHTML = `
+      <div class="sim-insp-kv">
+        <span class="muted">Timestamp</span><strong class="mono">${escapeHtml(shortTs)} UTC</strong>
+        <span class="muted">Scenario</span><strong>${escapeHtml(camp.scenario_name)} (${escapeHtml(camp.scenario_id)})</strong>
+        <span class="muted">Actor</span><span class="mono">${escapeHtml(camp.username)} (${escapeHtml(camp.actor_category)})</span>
+        <span class="muted">Route</span><strong class="mono">${escapeHtml(step.src_component)} (${escapeHtml(step.src_ip)}) → ${escapeHtml(step.dst_component)} (${escapeHtml(step.dst_ip || '-')})</strong>
+        <span class="muted">MITRE</span><span><strong>${escapeHtml(tacticName)}</strong> · <span class="badge mono">${escapeHtml(step.mitre_technique || '-')}</span></span>
+        <span class="muted">Action</span><span class="mono">${escapeHtml(step.action)} · <span class="pill pill-sev-${escapeHtml(step.severity)}">${escapeHtml(step.severity)}</span> · ${escapeHtml(step.outcome)}</span>
+        <span class="muted">Log Source</span><span class="mono">${escapeHtml(step.log_source)} (${escapeHtml(step.vendor)})</span>
+      </div>
+      ${techNote ? `<div class="sim-narrative"><strong>${escapeHtml(techNote[0])}</strong> — ${escapeHtml(techNote[1])}</div>` : ''}
+      ${step.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(step.snippet)}</div>` : ''}
+      <pre class="sim-insp-pre mono">${escapeHtml(JSON.stringify(step.details || {}, null, 2))}</pre>
+    `;
+  }
+
+  function renderSimActiveState() {
+    const camp = getActiveSimCampaign();
+    const narrativeEl = $('sim-narrative');
+    const pathEl = $('sim-path-strip');
+    const progressEl = $('sim-play-progress');
+    const counterEl = $('sim-step-counter');
+    if (!camp || !camp.steps || camp.steps.length === 0) {
+      if (progressEl) progressEl.style.width = '0%';
+      if (counterEl) counterEl.textContent = '0 / 0';
+      if (pathEl) pathEl.innerHTML = '';
+      if (narrativeEl) {
+        const msg = state.campaignsStripped ? t('simv.stripped_note') : t('simv.no_campaigns');
+        narrativeEl.innerHTML = `<span class="muted">${escapeHtml(msg)}</span>`;
+      }
+      renderSimStepInspector(null, null);
+      return;
+    }
+
+    const total = camp.steps.length;
+    const idx = Math.max(0, Math.min(total - 1, state.simStepIdx || 0));
+    state.simStepIdx = idx;
+    const step = camp.steps[idx];
+
+    if (counterEl) counterEl.textContent = `${idx + 1} / ${total}`;
+    if (progressEl) progressEl.style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
+
+    const shortTime = step.timestamp ? step.timestamp.slice(11, 19) : '--:--:--';
+    const tacticMap = MITRE_TACTIC_LABELS[step.mitre_tactic];
+    const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (step.mitre_tactic || '-');
+    if (narrativeEl) {
+      narrativeEl.innerHTML = `<strong>STEP ${idx + 1}/${total}</strong> · ${escapeHtml(
+        t('simv.narrative_fmt', {
+          time: shortTime,
+          actor: camp.username,
+          cat: camp.actor_category,
+          action: step.action,
+          dst: step.dst_component,
+          tactic: tacticName,
+          tech: step.mitre_technique || '-',
+          outcome: step.outcome,
+        })
+      )}`;
+    }
+
+    // Build ordered unique hop chain for this campaign
+    const hops = [];
+    const seen = new Set();
+    const firstSrc = camp.steps[0].src_component || 'external';
+    hops.push({ id: firstSrc, role: firstSrc === 'external' ? 'network' : 'endpoint' });
+    seen.add(firstSrc);
+    for (const s of camp.steps) {
+      if (s.dst_component && !seen.has(s.dst_component)) {
+        seen.add(s.dst_component);
+        hops.push({ id: s.dst_component, role: s.dst_role || 'workload' });
+      }
+    }
+    const visited = new Set([firstSrc]);
+    for (let i = 0; i <= idx; i += 1) {
+      if (camp.steps[i].dst_component) visited.add(camp.steps[i].dst_component);
+    }
+    if (pathEl) {
+      pathEl.innerHTML = hops
+        .map((h, hIdx) => {
+          const roleTag = (DEVICE_ROLE_STYLE[h.role] || DEVICE_ROLE_STYLE.workload).tag;
+          const isAct = h.id === step.dst_component;
+          const isVis = visited.has(h.id);
+          const cls = `sim-hop-node${isAct ? ' is-active' : (isVis ? ' is-visited' : '')}`;
+          const arrow = hIdx > 0 ? '<span class="sim-hop-arrow">&rarr;</span>' : '';
+          return `${arrow}<span class="${cls}">[${escapeHtml(roleTag)}] ${escapeHtml(h.id)}</span>`;
+        })
+        .join('');
+    }
+
+    document.querySelectorAll('#sim-storyboard-list .sim-step-card').forEach((card, i) => {
+      card.classList.toggle('is-active', i === idx);
+      if (i === idx && state.simPlaying) {
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    });
+
+    renderSimStepInspector(camp, step);
+  }
+
+  function renderSimulationStudio() {
+    const sum = state.summary;
+    const fleet = state.fleet;
+    const camps = state.campaigns || [];
+    const preset = (fleet && fleet.preset) || $('scale-preset').value || 'tiny';
+    const durMin = $('duration-min').value || '60';
+
+    if ($('sim-kpi-scale')) {
+      $('sim-kpi-scale').textContent = `${preset.toUpperCase()} · ${durMin}m`;
+      $('sim-kpi-scale-sub').textContent = sum
+        ? `${sum.total_actors} actors (${sum.threat_actors} threat) · seed ${$('seed-input').value || 42}`
+        : '—';
+    }
+    if ($('sim-kpi-fleet')) {
+      const totalInst = (fleet && fleet.total_instances) || (state.architecture && state.architecture.components ? state.architecture.components.length : 0);
+      const roles = (fleet && fleet.by_role) || {};
+      $('sim-kpi-fleet').textContent = `${totalInst}`;
+      $('sim-kpi-fleet-sub').textContent = `NET ${roles.network || 0} · SRV ${roles.workload || 0} · END ${roles.endpoint || 0} · DATA ${roles.data || 0}`;
+    }
+    if ($('sim-kpi-campaigns')) {
+      const totalSteps = camps.reduce((acc, c) => acc + (c.step_count || 0), 0);
+      $('sim-kpi-campaigns').textContent = String(camps.length);
+      $('sim-kpi-campaigns-sub').textContent = sum
+        ? `${totalSteps} steps · ${sum.malicious_events} mal / ${sum.benign_events} ben`
+        : '—';
+    }
+    if ($('sim-kpi-verify')) {
+      const v = state.lastSimVerify;
+      if (v && v.topology && v.attack_chains) {
+        const ok = v.topology.passed && v.attack_chains.passed;
+        $('sim-kpi-verify').textContent = ok ? 'PASS' : 'WARN';
+        $('sim-kpi-verify-sub').textContent = `Topo ${v.topology.checks_passed}/${v.topology.checks_total} · Attack ${v.attack_chains.checks_passed}/${v.attack_chains.checks_total}`;
+      } else {
+        $('sim-kpi-verify').textContent = '—';
+        $('sim-kpi-verify-sub').textContent = '—';
+      }
+    }
+
+    const sel = $('sim-campaign-select');
+    const chipsEl = $('sim-campaign-chips');
+    const listEl = $('sim-storyboard-list');
+    const badgeEl = $('sim-storyboard-badge');
+    if (!sel || !listEl) return;
+
+    if (camps.length === 0) {
+      sel.innerHTML = '<option value="0">—</option>';
+      if (chipsEl) chipsEl.innerHTML = '';
+      if (badgeEl) badgeEl.textContent = t('simv.steps_badge', { n: 0 });
+      listEl.innerHTML = `<p class="muted">${escapeHtml(state.campaignsStripped ? t('simv.stripped_note') : t('simv.no_campaigns'))}</p>`;
+      renderSimActiveState();
+      return;
+    }
+
+    if (state.simCampaignIdx >= camps.length) state.simCampaignIdx = 0;
+    sel.innerHTML = camps
+      .map((c, i) => `<option value="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} · ${escapeHtml(c.username)} (${c.step_count})</option>`)
+      .join('');
+    sel.value = String(state.simCampaignIdx);
+
+    if (chipsEl) {
+      chipsEl.innerHTML = camps
+        .map((c, i) => `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} (${c.step_count})</button>`)
+        .join('');
+      chipsEl.querySelectorAll('.sim-campaign-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stopSimReplay();
+          state.simCampaignIdx = parseInt(btn.getAttribute('data-camp-idx'), 10) || 0;
+          state.simStepIdx = 0;
+          renderSimulationStudio();
+        });
+      });
+    }
+
+    const camp = getActiveSimCampaign();
+    if (badgeEl) badgeEl.textContent = t('simv.steps_badge', { n: camp.steps.length });
+
+    listEl.innerHTML = camp.steps
+      .map((s, i) => {
+        const shortTime = s.timestamp ? s.timestamp.slice(11, 19) : '--:--:--';
+        const tacticMap = MITRE_TACTIC_LABELS[s.mitre_tactic];
+        const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (s.mitre_tactic || '-');
+        return `
+          <div class="sim-step-card sev-${escapeHtml(s.severity)}${i === state.simStepIdx ? ' is-active' : ''}" data-step-idx="${i}">
+            <div class="sim-step-head">
+              <span class="mono"><strong>#${s.step}</strong> · ${escapeHtml(shortTime)} UTC · ${escapeHtml(s.log_source)}</span>
+              <span><span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
+            </div>
+            <div class="sim-step-route mono">${escapeHtml(s.src_component)} &rarr; ${escapeHtml(s.dst_component)} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
+            ${s.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(s.snippet)}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.sim-step-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        stopSimReplay();
+        state.simStepIdx = parseInt(card.getAttribute('data-step-idx'), 10) || 0;
+        renderSimActiveState();
+      });
+    });
+
+    renderSimActiveState();
+  }
+
+  function scheduleSimReplayTick() {
+    if (!state.simPlaying) return;
+    const camp = getActiveSimCampaign();
+    if (!camp || state.simStepIdx >= camp.steps.length - 1) {
+      stopSimReplay();
+      return;
+    }
+    const speedMs = parseInt(($('sim-speed-select') && $('sim-speed-select').value) || '950', 10) || 950;
+    state.simPlayTimer = setTimeout(() => {
+      state.simPlayTimer = null;
+      if (!state.simPlaying) return;
+      state.simStepIdx += 1;
+      renderSimActiveState();
+      scheduleSimReplayTick();
+    }, speedMs);
+  }
+
+  function toggleSimReplay() {
+    const camp = getActiveSimCampaign();
+    if (!camp || !camp.steps || camp.steps.length === 0) return;
+    if (state.simPlaying) {
+      stopSimReplay();
+      return;
+    }
+    if (state.simStepIdx >= camp.steps.length - 1) {
+      state.simStepIdx = 0;
+    }
+    state.simPlaying = true;
+    const playBtn = $('btn-sim-play');
+    if (playBtn) playBtn.textContent = t('simv.pause');
+    renderSimActiveState();
+    scheduleSimReplayTick();
+  }
+
   function renderAllViews(animate = false) {
     updateKPIs(animate);
     renderSeverityStrip();
     renderActivityFeed(animate);
     renderCohortAndSourceBars(animate);
+    renderSimulationStudio();
     renderZoneFilters();
     renderTopology();
     renderTimeline();
@@ -3306,6 +3782,12 @@
       });
       if (state.runSeq !== run.seq) return;
       state.architecture = parsedSpec;
+      state.fleet = pred.fleet || null;
+      state.campaigns = [];
+      state.campaignsStripped = false;
+      state.simCampaignIdx = 0;
+      state.simStepIdx = 0;
+      stopSimReplay();
       state.cohorts = pred.cohorts || [];
       state.summary = {
         total_actors: pred.total_actors,
@@ -3461,6 +3943,12 @@
 
       state.lastRunConfig = runConfig;
       state.architecture = resp.architecture || null;
+      state.fleet = resp.fleet || null;
+      state.campaigns = resp.campaigns || [];
+      state.campaignsStripped = Boolean(resp.campaigns_stripped);
+      state.simCampaignIdx = 0;
+      state.simStepIdx = 0;
+      stopSimReplay();
       state.cohorts = resp.cohorts || [];
       state.summary = resp.summary || null;
       state.lastSimVerify = resp.verification || null;
@@ -3477,7 +3965,7 @@
       $('event-detail-pre').textContent = t('events.select_row');
 
       if (animate && state.activeView === 'scope') {
-        switchView('dashboard');
+        switchView('simulation');
       }
 
       renderAllViews(animate);
@@ -3673,6 +4161,8 @@
     }
     const genBtn = $('btn-gen-topology');
     const statusEl = $('topo-gen-status');
+    const nextBar = $('topo-next-steps');
+    if (nextBar) nextBar.classList.add('hidden');
     genBtn.disabled = true;
     genBtn.textContent = t('scope.gen_running');
     statusEl.textContent = t('scope.gen_running');
@@ -3686,14 +4176,26 @@
       });
       $('input-format').value = 'topology';
       $('arch-input').value = resp.yaml || '';
+      if (resp.architecture) {
+        state.architecture = resp.architecture;
+        renderZoneFilters();
+        renderTopology({ resetLayout: true, fit: false });
+      }
       state.lastTopoVerify = resp.verification || null;
       renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
       statusEl.textContent = resp.used_llm
         ? t('scope.gen_done_llm', { comps: resp.component_count, edges: resp.edge_count })
         : t('scope.gen_done_rule', { comps: resp.component_count, edges: resp.edge_count });
-      await runSimulation({ animate: true });
+      if (!resp.used_llm && $('use-llm').checked && state.health && state.health.llm_enabled) {
+        const reason = (resp.llm_warnings && resp.llm_warnings.length > 0)
+          ? resp.llm_warnings.join(' | ')
+          : 'LLM API call failed or returned invalid JSON; check API Endpoint URL, API Key, and Model Name.';
+        showError(`LLM fallback → Rule Engine: ${reason}`);
+      }
+      if (nextBar) nextBar.classList.remove('hidden');
     } catch (err) {
       statusEl.textContent = '';
+      if (nextBar) nextBar.classList.add('hidden');
       showError(`Topology generation failed: ${err.message}`);
     } finally {
       genBtn.disabled = false;
@@ -3743,24 +4245,53 @@
     }
   }
 
+  function applyApiProviderPreset(providerKey, forceOverwrite = true) {
+    const presets = state.llmProviders || {};
+    const p = presets[providerKey];
+    const modelEl = $('llm-api-model');
+    const urlEl = $('llm-api-base-url');
+    const listEl = $('llm-api-models-list');
+    if (p) {
+      if (listEl) {
+        listEl.innerHTML = (p.models || []).map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+      }
+      if (forceOverwrite || !modelEl.value.trim()) {
+        modelEl.value = p.default_model || '';
+      }
+      if (forceOverwrite || !urlEl.value.trim()) {
+        urlEl.value = p.base_url || '';
+      }
+    } else {
+      if (listEl) listEl.innerHTML = '';
+      if (forceOverwrite) {
+        modelEl.value = '';
+        urlEl.value = '';
+      }
+    }
+  }
+
   function selectLlmModalMode(mode) {
-    state.llmModalMode = mode;
+    const tabMode = (mode === 'rule' || mode === 'ollama') ? mode : 'api';
+    state.llmModalMode = tabMode;
     document.querySelectorAll('.llm-mode-tab[data-llm-mode]').forEach((btn) => {
-      btn.classList.toggle('active', btn.getAttribute('data-llm-mode') === mode);
+      btn.classList.toggle('active', btn.getAttribute('data-llm-mode') === tabMode);
     });
-    $('llm-pane-rule').classList.toggle('hidden', mode !== 'rule');
-    $('llm-pane-ollama').classList.toggle('hidden', mode !== 'ollama');
-    $('llm-pane-api').classList.toggle('hidden', mode !== 'gemini' && mode !== 'openai');
-    if (mode === 'gemini' && !$('llm-api-model').value.trim()) {
-      $('llm-api-model').value = 'gemini-2.5-flash';
-    } else if (mode === 'openai' && (!$('llm-api-model').value.trim() || $('llm-api-model').value === 'gemini-2.5-flash')) {
-      $('llm-api-model').value = 'gpt-4o-mini';
+    $('llm-pane-rule').classList.toggle('hidden', tabMode !== 'rule');
+    $('llm-pane-ollama').classList.toggle('hidden', tabMode !== 'ollama');
+    $('llm-pane-api').classList.toggle('hidden', tabMode !== 'api');
+    if (tabMode === 'api') {
+      const provSel = $('llm-api-provider');
+      if (mode !== 'api' && provSel && Array.from(provSel.options).some((o) => o.value === mode)) {
+        provSel.value = mode;
+      }
+      applyApiProviderPreset(provSel ? provSel.value : 'gemini', false);
     }
     $('llm-modal-msg').classList.add('hidden');
   }
 
   async function refreshOllamaModelsList(currentModel = null) {
     const st = await apiJson('/api/v1/llm/status');
+    state.llmProviders = st.providers || {};
     const models = st.ollama_models || [];
     const listEl = $('llm-ollama-models-list');
     const inputEl = $('llm-ollama-model');
@@ -3790,9 +4321,12 @@
       const st = await refreshOllamaModelsList();
       if (st.llm_model && st.mode === 'ollama') {
         $('llm-ollama-model').value = st.llm_model;
+      } else if (st.mode && st.mode !== 'rule' && st.mode !== 'ollama') {
+        if ($('llm-api-provider')) $('llm-api-provider').value = st.mode;
+        if (st.llm_model) $('llm-api-model').value = st.llm_model;
+        if (st.llm_base_url) $('llm-api-base-url').value = st.llm_base_url;
       }
-      const mode = st.mode === 'custom' ? 'openai' : (st.mode || 'rule');
-      selectLlmModalMode(mode);
+      selectLlmModalMode(st.mode || 'rule');
     } catch (_) {
       selectLlmModalMode('rule');
     }
@@ -3803,21 +4337,24 @@
   }
 
   async function applyLlmModalConfig() {
-    const mode = state.llmModalMode || 'rule';
+    const tabMode = state.llmModalMode || 'rule';
     const applyBtn = $('btn-llm-apply');
     const msgEl = $('llm-modal-msg');
     msgEl.classList.add('hidden');
     applyBtn.disabled = true;
     applyBtn.textContent = t('llm.applying');
     try {
-      const payload = { mode };
-      if (mode === 'ollama') {
+      const payload = { mode: tabMode };
+      if (tabMode === 'ollama') {
         payload.model = $('llm-ollama-model').value.trim();
         const rawUrl = $('llm-ollama-base-url').value.trim();
         if (rawUrl) payload.base_url = rawUrl;
-      } else if (mode === 'gemini' || mode === 'openai') {
+      } else if (tabMode === 'api') {
+        payload.mode = ($('llm-api-provider') && $('llm-api-provider').value) || 'custom';
         payload.api_key = $('llm-api-key').value.trim();
         payload.model = $('llm-api-model').value.trim();
+        const apiUrl = $('llm-api-base-url').value.trim();
+        if (apiUrl) payload.base_url = apiUrl;
       }
       const res = await apiJson('/api/v1/llm/config', {
         method: 'POST',
@@ -3825,7 +4362,7 @@
       });
       state.health = {
         ...(state.health || {}),
-        version: res.version || (state.health && state.health.version) || '1.1.1',
+        version: res.version || (state.health && state.health.version) || '1.2.0',
         llm_enabled: Boolean(res.llm_enabled),
         llm_model: res.llm_model || null,
         llm_base_url: res.llm_base_url || null,
@@ -3851,12 +4388,72 @@
     });
   }
 
+  function wireBackdropClose(backdropEl, onClose) {
+    if (!backdropEl) return;
+    let downOnBackdrop = false;
+    backdropEl.addEventListener('pointerdown', (e) => {
+      downOnBackdrop = e.target === backdropEl;
+    });
+    backdropEl.addEventListener('click', (e) => {
+      if (downOnBackdrop && e.target === backdropEl) {
+        onClose();
+      }
+      downOnBackdrop = false;
+    });
+  }
+
   function wireEvents() {
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.getAttribute('data-view')));
     });
 
     $('btn-view-all-events').addEventListener('click', () => switchView('events'));
+    $('btn-sim-play').addEventListener('click', toggleSimReplay);
+    $('btn-sim-prev').addEventListener('click', () => {
+      stopSimReplay();
+      const camp = getActiveSimCampaign();
+      if (!camp) return;
+      state.simStepIdx = Math.max(0, state.simStepIdx - 1);
+      renderSimActiveState();
+    });
+    $('btn-sim-next').addEventListener('click', () => {
+      stopSimReplay();
+      const camp = getActiveSimCampaign();
+      if (!camp) return;
+      state.simStepIdx = Math.min(camp.steps.length - 1, state.simStepIdx + 1);
+      renderSimActiveState();
+    });
+    $('sim-campaign-select').addEventListener('change', (e) => {
+      stopSimReplay();
+      state.simCampaignIdx = parseInt(e.target.value, 10) || 0;
+      state.simStepIdx = 0;
+      renderSimulationStudio();
+    });
+    $('btn-sim-goto-graph').addEventListener('click', () => {
+      const camp = getActiveSimCampaign();
+      const step = camp && camp.steps[state.simStepIdx];
+      if (!step || !step.dst_component) return;
+      state.selectedZoneFilter = 'all';
+      state.selectedNodeId = step.dst_component;
+      switchView('graph');
+      renderZoneFilters();
+      renderTopology({ resetLayout: false, fit: false });
+      requestAnimationFrame(() => focusTopologyNode(step.dst_component));
+    });
+    $('btn-sim-goto-events').addEventListener('click', () => {
+      const camp = getActiveSimCampaign();
+      const step = camp && camp.steps[state.simStepIdx];
+      if (!step) return;
+      $('filter-nature').value = 'malicious';
+      $('filter-source').value = 'all';
+      $('filter-severity').value = 'all';
+      $('filter-search').value = step.mitre_technique || step.dst_component || '';
+      state.selectedBucketIdx = null;
+      $('btn-clear-bucket').classList.add('hidden');
+      switchView('events');
+      renderTimeline();
+      renderEventTable();
+    });
     $('btn-theme-toggle').addEventListener('click', toggleTheme);
     $('health-pill').addEventListener('click', openLlmModal);
     $('btn-llm-close').addEventListener('click', closeLlmModal);
@@ -3865,11 +4462,12 @@
     $('btn-ollama-refresh').addEventListener('click', () => {
       refreshOllamaModelsList().catch(() => {});
     });
-    $('llm-config-modal').addEventListener('click', (e) => {
-      if (e.target === $('llm-config-modal')) closeLlmModal();
-    });
+    wireBackdropClose($('llm-config-modal'), closeLlmModal);
     document.querySelectorAll('.llm-mode-tab[data-llm-mode]').forEach((btn) => {
       btn.addEventListener('click', () => selectLlmModalMode(btn.getAttribute('data-llm-mode')));
+    });
+    $('llm-api-provider').addEventListener('change', (e) => {
+      applyApiProviderPreset(e.target.value, true);
     });
     document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
       btn.addEventListener('click', () => applyLanguage(btn.getAttribute('data-lang'), true));
@@ -3933,9 +4531,7 @@
         renderTourStep();
       }
     });
-    $('tour-overlay').addEventListener('click', (e) => {
-      if (e.target === $('tour-overlay')) closeTour(true);
-    });
+    wireBackdropClose($('tour-overlay'), () => closeTour(true));
     $('btn-mitre-inspect').addEventListener('click', () => {
       if (!state.selectedMitreTech) return;
       $('filter-nature').value = 'malicious';
@@ -3957,9 +4553,7 @@
     });
 
     $('btn-cmd-palette').addEventListener('click', openCommandPalette);
-    $('cmd-palette-modal').addEventListener('click', (e) => {
-      if (e.target === $('cmd-palette-modal')) closeCommandPalette();
-    });
+    wireBackdropClose($('cmd-palette-modal'), closeCommandPalette);
     $('cmd-palette-input').addEventListener('input', (e) => renderCommandList(e.target.value));
     $('cmd-palette-input').addEventListener('keydown', (e) => {
       const listEl = $('cmd-palette-list');
@@ -4030,6 +4624,18 @@
       });
     });
     $('btn-gen-topology').addEventListener('click', generateNewTopology);
+    $('btn-next-ai-scenario').addEventListener('click', () => {
+      const panel = $('sc-gen-panel');
+      panel.classList.remove('hidden');
+      panel.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      $('sc-gen-prompt').focus();
+    });
+    $('btn-next-auto-scenarios').addEventListener('click', () => {
+      $('btn-auto-scenarios').click();
+      const card = $('scope-scenarios-card');
+      if (card) card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    });
+    $('btn-next-run-sim').addEventListener('click', () => runSimulation({ animate: true }));
     $('btn-open-sc-gen').addEventListener('click', () => {
       const panel = $('sc-gen-panel');
       panel.classList.toggle('hidden');

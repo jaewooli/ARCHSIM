@@ -1,3 +1,24 @@
+# archsim v1.2.0 Release Notes
+
+**Release Date:** `2026-12-16`  
+**Package Version:** `1.2.0`
+
+## Highlights (`v1.2.0`)
+
+1. **Dedicated Simulation Replay Studio (`Simulation` View)**
+   - Added a dedicated `Simulation` tab with campaign-grouped chronological kill-chain storyboards, an interactive replay player (`Play / Pause / Prev / Next / 1x·2x·4x`), live attack-path hop strip, and forensic step inspector with one-click jumps to Asset Graph and Raw Logs.
+   - `/api/v1/simulate` now returns structured `campaigns` storyboards (respecting `strip_labels`) alongside `fleet` sizing metadata.
+
+2. **Asset Fleet Scaling & Device-Role Visualization**
+   - Added scale-aware provisioned fleet sizing (`tiny` → `startup` → `small` → `medium` → `enterprise`) across `/api/v1/predict`, `/api/v1/simulate`, Dashboard KPIs, Asset Graph stacked cards (`×N` badges), and Asset Inspector.
+   - Resolved Perimeter vs DMZ label mismatch by distinguishing 5 device roles (`NET`, `SRV`, `END`, `DATA`, `SEC`) with appliance styling and aligned 4-tier lane titles.
+
+3. **Universal Multi-Provider LLM Engine Switcher & Guided AI Workflow**
+   - Expanded the runtime LLM modal to support 11+ major cloud providers (Google Gemini, OpenAI, DeepSeek, Kimi/Moonshot, Anthropic Claude, Qwen/DashScope, xAI Grok, Groq, OpenRouter, Together AI, Mistral AI), any Custom OpenAI-compatible endpoint, and Local Ollama — with transparent fallback error reporting.
+   - Added a post-generation Next-Steps guide bar (`Create AI Scenario` / `Auto-Select Built-in` / `Run Simulation Now`), updated `? Help` tour, and fixed modal backdrop drag-close behavior.
+
+---
+
 # archsim v1.1.1 Release Notes
 
 **Release Date:** `2026-12-15`  

@@ -19,7 +19,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.1.1</span></div>
+          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.2.0</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
@@ -32,6 +32,14 @@
             <rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/>
           </svg>
           <span data-i18n="nav.dashboard">Dashboard</span>
+        </button>
+
+        <button class="nav-item" data-view="simulation" type="button">
+          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="5 3 19 12 5 21 5 3"/>
+          </svg>
+          <span data-i18n="nav.simulation">Simulation</span>
+          <span id="nav-badge-campaigns" class="nav-badge">0</span>
         </button>
 
         <button class="nav-item" data-view="graph" type="button">
@@ -205,6 +213,86 @@
           </div>
         </section>
 
+        <!-- VIEW 1.5: Dedicated Simulation Replay & Kill-Chain Storyboard -->
+        <section id="view-simulation" class="view-pane">
+          <section class="sim-summary-strip">
+            <div class="sim-stat-card">
+              <span class="kpi-label" data-i18n="simv.scale">Scale &amp; Window</span>
+              <strong id="sim-kpi-scale" class="sim-stat-val">—</strong>
+              <span id="sim-kpi-scale-sub" class="kpi-sub">—</span>
+            </div>
+            <div class="sim-stat-card">
+              <span class="kpi-label" data-i18n="simv.fleet">Provisioned Assets</span>
+              <strong id="sim-kpi-fleet" class="sim-stat-val">—</strong>
+              <span id="sim-kpi-fleet-sub" class="kpi-sub">—</span>
+            </div>
+            <div class="sim-stat-card">
+              <span class="kpi-label" data-i18n="simv.campaigns">Attack Campaigns</span>
+              <strong id="sim-kpi-campaigns" class="sim-stat-val">—</strong>
+              <span id="sim-kpi-campaigns-sub" class="kpi-sub">—</span>
+            </div>
+            <div class="sim-stat-card">
+              <span class="kpi-label" data-i18n="simv.verify">Verification</span>
+              <strong id="sim-kpi-verify" class="sim-stat-val">—</strong>
+              <span id="sim-kpi-verify-sub" class="kpi-sub">—</span>
+            </div>
+          </section>
+
+          <section class="card sim-player-card">
+            <div class="sim-player-top">
+              <div class="sim-player-controls">
+                <button id="btn-sim-play" class="btn btn-primary btn-mini" type="button" data-i18n="simv.play">&#9654; Play Replay</button>
+                <button id="btn-sim-prev" class="btn btn-secondary btn-mini" type="button" title="Previous step">&#9198;</button>
+                <button id="btn-sim-next" class="btn btn-secondary btn-mini" type="button" title="Next step">&#9197;</button>
+                <select id="sim-speed-select" class="input input-sm sim-speed-select" aria-label="Playback speed">
+                  <option value="1800">1x</option>
+                  <option value="950" selected>2x</option>
+                  <option value="450">4x</option>
+                </select>
+              </div>
+              <div class="sim-campaign-picker">
+                <label class="muted" for="sim-campaign-select" data-i18n="simv.campaign_label">Campaign:</label>
+                <select id="sim-campaign-select" class="input input-sm"></select>
+              </div>
+              <span id="sim-step-counter" class="mono muted">0 / 0</span>
+            </div>
+
+            <div class="sim-progress-track">
+              <div id="sim-play-progress" class="sim-progress-bar"></div>
+            </div>
+
+            <div id="sim-narrative" class="sim-narrative">
+              <span class="muted" data-i18n="simv.empty_hint">Run a simulation to inspect chronological attack chains and step-by-step telemetry.</span>
+            </div>
+
+            <div id="sim-path-strip" class="sim-path-strip"></div>
+          </section>
+
+          <div class="sim-studio-split">
+            <section class="card sim-storyboard-card">
+              <div class="card-header">
+                <h2 data-i18n="simv.storyboard_title">Chronological Kill-Chain Storyboard</h2>
+                <span id="sim-storyboard-badge" class="badge mono">0 steps</span>
+              </div>
+              <div id="sim-campaign-chips" class="sim-campaign-chips"></div>
+              <div id="sim-storyboard-list" class="sim-storyboard-list"></div>
+            </section>
+
+            <section class="card sim-inspector-card">
+              <div class="card-header">
+                <h2 data-i18n="simv.inspector_title">Step Telemetry &amp; Forensic Detail</h2>
+                <div class="btn-group">
+                  <button id="btn-sim-goto-graph" class="btn btn-mini btn-secondary" type="button" data-i18n="simv.goto_graph">Locate in Graph</button>
+                  <button id="btn-sim-goto-events" class="btn btn-mini btn-secondary" type="button" data-i18n="simv.goto_events">Open Raw Logs</button>
+                </div>
+              </div>
+              <div id="sim-step-inspector" class="sim-step-inspector">
+                <p class="muted" data-i18n="simv.select_step">Select any step in the storyboard or press Play Replay to inspect how each attack event unfolded.</p>
+              </div>
+            </section>
+          </div>
+        </section>
+
         <!-- VIEW 2: Full-Bleed Dot-Grid Asset Graph -->
         <section id="view-graph" class="view-pane">
           <div class="topology-grid">
@@ -224,13 +312,12 @@
                 <svg id="topology-svg"></svg>
 
                 <div id="topo-legend" class="topo-legend" aria-hidden="true">
-                  <span class="legend-item"><span class="legend-chip chip-dmz"></span>DMZ</span>
-                  <span class="legend-item"><span class="legend-chip chip-app"></span>App</span>
-                  <span class="legend-item"><span class="legend-chip chip-data"></span>Data</span>
-                  <span class="legend-item"><span class="legend-chip chip-corp"></span>Corp</span>
-                  <span class="legend-item"><span class="legend-chip chip-mgmt"></span>Mgmt</span>
-                  <span class="legend-item"><span class="legend-chip chip-cloud"></span>Cloud</span>
-                  <span class="legend-item"><span class="legend-chip chip-atk"></span>Attack</span>
+                  <span class="legend-item"><span class="legend-chip chip-net"></span><span data-i18n="graph.role.net">NET Edge/Appliance</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-srv"></span><span data-i18n="graph.role.srv">SRV Workload</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-end"></span><span data-i18n="graph.role.end">END Endpoint</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-data"></span><span data-i18n="graph.role.data">DATA Storage</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-sec"></span><span data-i18n="graph.role.sec">SEC Identity/Ops</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-atk"></span><span data-i18n="graph.role.atk">Attack Hit</span></span>
                 </div>
 
                 <div class="topo-controls" aria-label="Graph controls">
@@ -418,6 +505,14 @@
                   <button id="btn-gen-topology" class="btn btn-primary btn-mini" type="button" data-i18n="scope.gen_run">Generate YAML</button>
                 </div>
                 <div id="topo-verify-badge" class="verify-strip hidden"></div>
+                <div id="topo-next-steps" class="next-steps-bar hidden">
+                  <div class="next-steps-label" data-i18n="scope.next_steps_label">Step 1 complete! Choose your next step:</div>
+                  <div class="next-steps-actions">
+                    <button id="btn-next-ai-scenario" class="btn btn-mini btn-ai" type="button" data-i18n="scope.next_ai_sc">2. ✨ Create AI Scenario</button>
+                    <button id="btn-next-auto-scenarios" class="btn btn-mini btn-secondary" type="button" data-i18n="scope.next_auto_sc">2. Auto-Select Built-in</button>
+                    <button id="btn-next-run-sim" class="btn btn-mini btn-primary" type="button" data-i18n="scope.next_run_sim">▶ Run Simulation Now</button>
+                  </div>
+                </div>
               </div>
               <label class="field-label" for="input-format">
                 <span data-i18n="scope.input_format">Input Format</span>
@@ -601,8 +696,7 @@
         <div class="llm-mode-tabs" role="tablist">
           <button type="button" class="llm-mode-tab active" data-llm-mode="rule" data-i18n="llm.mode_rule">Rule Mode</button>
           <button type="button" class="llm-mode-tab" data-llm-mode="ollama" data-i18n="llm.mode_ollama">Local Ollama</button>
-          <button type="button" class="llm-mode-tab" data-llm-mode="gemini">Gemini API</button>
-          <button type="button" class="llm-mode-tab" data-llm-mode="openai">OpenAI API</button>
+          <button type="button" class="llm-mode-tab" data-llm-mode="api" data-i18n="llm.mode_api">Cloud / External API</button>
         </div>
 
         <div id="llm-pane-rule" class="llm-pane">
@@ -622,10 +716,30 @@
         </div>
 
         <div id="llm-pane-api" class="llm-pane hidden">
+          <label class="field-label" for="llm-api-provider" data-i18n="llm.provider">LLM Provider</label>
+          <select id="llm-api-provider" class="input">
+            <option value="gemini">Google Gemini</option>
+            <option value="openai">OpenAI (GPT)</option>
+            <option value="deepseek">DeepSeek</option>
+            <option value="kimi">Kimi (Moonshot AI)</option>
+            <option value="anthropic">Anthropic Claude</option>
+            <option value="qwen">Qwen (Alibaba DashScope)</option>
+            <option value="xai">xAI Grok</option>
+            <option value="groq">Groq</option>
+            <option value="openrouter">OpenRouter (300+ Models)</option>
+            <option value="together">Together AI</option>
+            <option value="mistral">Mistral AI</option>
+            <option value="custom">Custom OpenAI-Compatible (vLLM / LM Studio / LiteLLM)</option>
+          </select>
           <label class="field-label" for="llm-api-key" data-i18n="llm.api_key">API Key (in-memory only)</label>
           <input id="llm-api-key" class="input" type="password" autocomplete="off" placeholder="AIza... / sk-...">
-          <label class="field-label" for="llm-api-model" data-i18n="llm.model_name">Model Name</label>
-          <input id="llm-api-model" class="input" type="text" placeholder="gemini-2.5-flash / gpt-4o-mini">
+          <label class="field-label" for="llm-api-model" data-i18n="llm.model_name">Model Name (pick or edit)</label>
+          <input id="llm-api-model" class="input" type="text" list="llm-api-models-list" autocomplete="off" placeholder="gemini-2.5-flash / deepseek-chat / kimi-k2">
+          <datalist id="llm-api-models-list"></datalist>
+          <div id="llm-api-url-wrap">
+            <label class="field-label" for="llm-api-base-url" data-i18n="llm.endpoint_url">API Endpoint URL</label>
+            <input id="llm-api-base-url" class="input mono" type="text" autocomplete="off" placeholder="api.openai.com/v1">
+          </div>
         </div>
 
         <div id="llm-modal-msg" class="llm-modal-msg hidden"></div>
