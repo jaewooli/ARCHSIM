@@ -75,7 +75,7 @@ async def _no_cache_static_middleware(
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
     response = await call_next(request)
-    if request.url.path.startswith("/static/"):
+    if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "no-cache")
     return response
 

@@ -613,7 +613,7 @@
     getTechniqueInfo,
     renderMitreDetail,
     renderMitreHeatmap,
-  } = window.createArchSimMitre({ state, $, t, escapeHtml, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO });
+  } = window.createArchSimMitre({ state, $, t, escapeHtml, TACTIC_ORDER, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO });
 
   function getTourSteps() {
     return typeof window.ARCHSIM_TOUR_STEPS === 'function' ? window.ARCHSIM_TOUR_STEPS(state.lang) : [];

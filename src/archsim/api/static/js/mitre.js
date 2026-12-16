@@ -3,7 +3,7 @@
   'use strict';
 
   global.createArchSimMitre = function createArchSimMitre(ctx) {
-    const { state, $, t, escapeHtml, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO } = ctx;
+    const { state, $, t, escapeHtml, TACTIC_ORDER, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO } = ctx;
 
   function getTacticLabel(tactic) {
     const info = MITRE_TACTIC_LABELS[tactic];
