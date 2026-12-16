@@ -1,0 +1,662 @@
+/* ArchSim Asset Topology Graph, Device Roles, Fleet Badges & Playback HUD */
+
+/* Dot-Grid Asset Topology */
+.topology-grid {
+  display: grid;
+  grid-template-columns: 1fr 310px;
+  gap: 14px;
+}
+
+.zone-pills {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.zone-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-muted);
+  font-size: 10.5px;
+  cursor: pointer;
+}
+
+.zone-pill.active {
+  border-color: var(--primary);
+  background: var(--primary);
+  color: var(--primary-fg);
+}
+
+.btn-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.topo-hint {
+  font-size: 11px;
+}
+
+.zoom-label {
+  min-width: 44px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  text-align: center;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.svg-stage {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  height: 600px;
+  min-height: 540px;
+  position: relative;
+  cursor: grab;
+  user-select: none;
+  touch-action: none;
+}
+
+.svg-stage.is-panning {
+  cursor: grabbing;
+}
+
+.svg-stage.is-panning .topo-node {
+  cursor: grabbing;
+}
+
+.svg-stage-grid {
+  background-color: var(--bg-subtle);
+  background-image: radial-gradient(var(--grid-dot) 1px, transparent 1px);
+  background-size: 20px 20px;
+}
+
+#topology-svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+/* Floating ARTEX/React Flow overlays */
+.topo-legend {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 7px 11px;
+  border-radius: 9px;
+  background: var(--bg-card);
+  background: color-mix(in srgb, var(--bg-card) 88%, transparent);
+  backdrop-filter: blur(8px);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  font-size: 11px;
+  color: var(--text-secondary);
+  pointer-events: none;
+  z-index: 4;
+}
+
+.legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.legend-chip {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  display: inline-block;
+}
+
+.chip-dmz { background: var(--amber); }
+.chip-app { background: var(--accent); }
+.chip-data { background: var(--violet); }
+.chip-corp { background: var(--emerald); }
+.chip-mgmt { background: #14b8a6; }
+.chip-cloud { background: #6366f1; }
+.chip-atk { background: var(--rose); }
+
+.topo-controls {
+  position: absolute;
+  bottom: 14px;
+  left: 14px;
+  display: flex;
+  flex-direction: column;
+  border-radius: 9px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  box-shadow: 0 4px 12px rgba(9, 9, 11, 0.08);
+  z-index: 5;
+}
+
+.topo-ctrl-btn {
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: none;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.topo-ctrl-btn:last-child {
+  border-bottom: none;
+}
+
+.topo-ctrl-btn:hover {
+  background: var(--bg-elevated);
+}
+
+.topo-minimap-wrap {
+  position: absolute;
+  bottom: 14px;
+  right: 14px;
+  width: 180px;
+  height: 116px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  background: color-mix(in srgb, var(--bg-card) 92%, transparent);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 14px rgba(9, 9, 11, 0.1);
+  overflow: hidden;
+  cursor: pointer;
+  z-index: 5;
+}
+
+#topo-minimap {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.minimap-viewport {
+  fill: var(--accent-soft);
+  stroke: var(--accent);
+  stroke-width: 1.4;
+}
+
+/* Edges & Nodes */
+.topo-lane-bg {
+  fill: var(--lane-fill);
+  stroke: var(--lane-stroke);
+  stroke-width: 1.2;
+  stroke-dasharray: 4 3;
+}
+
+.topo-lane-bg.lane-external {
+  stroke: var(--amber-border);
+}
+
+.topo-lane-bg.lane-dmz {
+  stroke: var(--accent-border);
+}
+
+.topo-lane-bg.lane-internal_app {
+  stroke: var(--emerald-border);
+}
+
+.topo-lane-bg.lane-internal_data {
+  stroke: var(--violet-border);
+}
+
+.topo-lane-title {
+  fill: var(--lane-title);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.topo-edge {
+  fill: none;
+  stroke: var(--edge-stroke);
+  stroke-width: 1.75;
+}
+
+.topo-edge.edge-public {
+  stroke: var(--amber);
+}
+
+.topo-edge.edge-app {
+  stroke: var(--accent);
+}
+
+.topo-edge.edge-internal {
+  stroke: var(--emerald);
+}
+
+.topo-edge.edge-threat {
+  stroke: var(--rose);
+  stroke-width: 2;
+  stroke-dasharray: 5 3;
+}
+
+.topo-edge-pill {
+  fill: var(--bg-card);
+  stroke: var(--border);
+  stroke-width: 1;
+}
+
+.topo-edge-label {
+  fill: var(--text-muted);
+  font-size: 9.5px;
+  font-family: var(--font-mono);
+}
+
+.topo-node {
+  cursor: grab;
+}
+
+.topo-node.is-dragging {
+  cursor: grabbing;
+}
+
+.topo-node rect.node-box {
+  fill: var(--node-fill);
+  stroke: var(--node-stroke);
+  stroke-width: 1.6;
+  transition: stroke 0.12s ease;
+}
+
+.topo-node.zone-internet rect.node-box {
+  stroke: #64748b;
+}
+
+.topo-node.zone-dmz rect.node-box {
+  stroke: var(--amber);
+}
+
+.topo-node.zone-private_app rect.node-box {
+  stroke: var(--accent);
+}
+
+.topo-node.zone-data rect.node-box {
+  stroke: var(--violet);
+}
+
+.topo-node.zone-cloud_control_plane rect.node-box {
+  stroke: #6366f1;
+}
+
+.topo-node.zone-corporate rect.node-box {
+  stroke: var(--emerald);
+}
+
+.topo-node.zone-management rect.node-box {
+  stroke: #14b8a6;
+}
+
+.topo-node.exposed rect.node-box {
+  stroke: var(--amber);
+}
+
+.topo-node.threatened rect.node-box {
+  stroke: var(--rose);
+  stroke-width: 2;
+}
+
+.topo-node.selected rect.node-box {
+  stroke: var(--primary);
+  stroke-width: 2.6;
+}
+
+.node-handle {
+  fill: var(--bg-card);
+  stroke: var(--border-strong);
+  stroke-width: 1.5;
+}
+
+.topo-node.threatened .node-handle {
+  stroke: var(--rose);
+}
+
+.topo-node.selected .node-handle {
+  stroke: var(--primary);
+}
+
+.node-zone-tag {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+}
+
+.topo-title {
+  fill: var(--text);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.topo-sub {
+  fill: var(--text-muted);
+  font-size: 10px;
+  font-family: var(--font-mono);
+}
+
+.topo-badge-public {
+  fill: var(--amber-bg);
+  stroke: var(--amber);
+}
+
+.topo-badge-public-text {
+  fill: var(--amber);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.topo-badge-atk {
+  fill: var(--rose-bg);
+  stroke: var(--rose);
+}
+
+.topo-badge-atk-text {
+  fill: var(--rose);
+  font-size: 9px;
+  font-weight: 700;
+}
+
+.inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+}
+
+.kv-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+
+.kv-key {
+  color: var(--text-muted);
+}
+
+
+/* Asset Graph Replay Button & Live Packet Animations */
+.btn-replay {
+  border-color: var(--accent-border);
+  color: var(--accent);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.btn-replay:hover {
+  background: var(--accent);
+  color: #ffffff;
+}
+
+.btn-replay.is-playing {
+  border-color: var(--rose-border);
+  background: var(--rose-bg);
+  color: var(--rose);
+}
+
+.topo-edge.sim-edge-active {
+  stroke-dasharray: 6 5;
+  animation: sim-edge-dash 0.7s linear infinite;
+}
+
+@keyframes sim-edge-dash {
+  to { stroke-dashoffset: -22; }
+}
+
+.sim-packet-benign {
+  fill: var(--accent);
+  filter: drop-shadow(0 0 4px rgba(37, 99, 235, 0.75));
+  pointer-events: none;
+}
+
+.sim-packet-threat {
+  fill: var(--rose);
+  filter: drop-shadow(0 0 6px rgba(220, 38, 38, 0.9));
+  pointer-events: none;
+}
+
+.sim-impact-ring {
+  fill: none;
+  stroke: var(--rose);
+  stroke-width: 2.5;
+  pointer-events: none;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: sim-impact-expand 0.85s ease-out forwards;
+}
+
+.sim-impact-ring.is-benign {
+  stroke: var(--accent);
+}
+
+@keyframes sim-impact-expand {
+  0% {
+    opacity: 0.9;
+    transform: scale(0.45);
+    stroke-width: 3;
+  }
+  100% {
+    opacity: 0;
+    transform: scale(2.1);
+    stroke-width: 0.5;
+  }
+}
+
+
+/* Chronological Attack-Chain Playback on Asset Graph */
+.topo-playback-hud {
+  position: absolute;
+  left: 50%;
+  bottom: 14px;
+  transform: translateX(-50%);
+  width: min(470px, calc(100% - 260px));
+  min-width: 280px;
+  padding: 10px 13px;
+  border-radius: 11px;
+  background: var(--bg-card);
+  background: color-mix(in srgb, var(--bg-card) 94%, transparent);
+  backdrop-filter: blur(10px);
+  border: 1px solid var(--rose-border);
+  box-shadow: 0 12px 30px rgba(220, 38, 38, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  z-index: 6;
+  animation: sim-hud-in 0.2s ease-out;
+}
+
+.topo-playback-hud.hidden {
+  display: none;
+}
+
+.pb-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.pb-badges {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.pb-controls {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.pb-ctrl-btn {
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--text);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.pb-ctrl-btn:hover {
+  background: var(--hover);
+  border-color: var(--border-strong);
+}
+
+.pb-route {
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-desc {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pb-track {
+  width: 100%;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--bg-elevated);
+  overflow: hidden;
+  margin-top: 2px;
+}
+
+.pb-bar {
+  width: 0%;
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--amber), var(--rose));
+  transition: width 0.25s ease;
+}
+
+.sim-attack-trail {
+  fill: none;
+  stroke: var(--rose);
+  stroke-width: 3;
+  stroke-linecap: round;
+  stroke-dasharray: 8 5;
+  filter: drop-shadow(0 0 4px rgba(220, 38, 38, 0.55));
+  pointer-events: none;
+  animation: sim-edge-dash 0.55s linear infinite;
+}
+
+.sim-attack-trail.is-past {
+  stroke-width: 2.2;
+  opacity: 0.62;
+  stroke-dasharray: 5 4;
+  animation: none;
+}
+
+.sim-step-badge-bg {
+  fill: var(--rose);
+  stroke: var(--bg-card);
+  stroke-width: 2;
+  pointer-events: none;
+}
+
+.sim-step-badge-bg.is-origin {
+  fill: var(--amber);
+}
+
+.sim-step-badge-text {
+  fill: #ffffff;
+  font-size: 10px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+.sim-origin-pill {
+  fill: var(--rose);
+  stroke: var(--bg-card);
+  stroke-width: 1.5;
+  pointer-events: none;
+}
+
+.sim-origin-text {
+  fill: #ffffff;
+  font-size: 9px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  pointer-events: none;
+}
+
+.topo-node.sim-node-active-hit rect.node-box {
+  stroke: var(--rose);
+  stroke-width: 3;
+  filter: drop-shadow(0 0 10px rgba(220, 38, 38, 0.45));
+}
+
+
+/* Device-Role Legend Chips & Appliance / Fleet Node Styles */
+.chip-net { background: #f59e0b; border: 1.5px dashed #b45309; }
+.chip-srv { background: #3b82f6; }
+.chip-end { background: #10b981; }
+.chip-data { background: #8b5cf6; }
+.chip-sec { background: #14b8a6; }
+
+.topo-node-stack {
+  fill: var(--bg-subtle);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+  opacity: 0.78;
+}
+
+.topo-node-appliance .topo-node-bg {
+  stroke-dasharray: 5 2;
+}
+
+.topo-fleet-pill {
+  fill: var(--bg-subtle);
+  stroke: var(--border-strong);
+  stroke-width: 1;
+}
+
+.topo-fleet-pill.is-scaled {
+  fill: var(--accent-soft);
+  stroke: var(--accent-border);
+}
+
+.topo-fleet-text {
+  font-size: 9.5px;
+  font-weight: 700;
+  fill: var(--text-muted);
+  font-family: var(--mono);
+}
+
+.topo-fleet-text.is-scaled {
+  fill: var(--accent);
+}
+

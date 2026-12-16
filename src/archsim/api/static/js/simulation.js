@@ -1,0 +1,348 @@
+/* ArchSim dedicated Simulation Replay Studio & Best-of-N 3-stage scoreboard. */
+(function (global) {
+  'use strict';
+
+  global.createArchSimSimulation = function createArchSimSimulation(ctx) {
+    const { state, $, t, escapeHtml, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO, getDeviceRoleStyle } = ctx;
+    const DEVICE_ROLE_STYLE = getDeviceRoleStyle();
+
+  function stopSimReplay() {
+    state.simPlaying = false;
+    if (state.simPlayTimer !== null) {
+      clearTimeout(state.simPlayTimer);
+      state.simPlayTimer = null;
+    }
+    const playBtn = $('btn-sim-play');
+    if (playBtn) playBtn.textContent = t('simv.play');
+  }
+
+  function getActiveSimCampaign() {
+    const camps = state.campaigns || [];
+    if (camps.length === 0) return null;
+    const idx = Math.max(0, Math.min(camps.length - 1, state.simCampaignIdx || 0));
+    state.simCampaignIdx = idx;
+    return camps[idx];
+  }
+
+  function renderSimStepInspector(camp, step) {
+    const insp = $('sim-step-inspector');
+    if (!insp) return;
+    if (!camp || !step) {
+      insp.innerHTML = `<p class="muted">${escapeHtml(t('simv.select_step'))}</p>`;
+      return;
+    }
+    const techInfo = MITRE_TECHNIQUE_INFO[step.mitre_technique];
+    const techNote = techInfo ? (techInfo[state.lang] || techInfo.en || []) : null;
+    const tacticMap = MITRE_TACTIC_LABELS[step.mitre_tactic];
+    const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (step.mitre_tactic || '-');
+    const shortTs = step.timestamp ? step.timestamp.replace('T', ' ').slice(0, 19) : '-';
+
+    insp.innerHTML = `
+      <div class="sim-insp-kv">
+        <span class="muted">Timestamp</span><strong class="mono">${escapeHtml(shortTs)} UTC</strong>
+        <span class="muted">Scenario</span><strong>${escapeHtml(camp.scenario_name)} (${escapeHtml(camp.scenario_id)})</strong>
+        <span class="muted">Actor</span><span class="mono">${escapeHtml(camp.username)} (${escapeHtml(camp.actor_category)})</span>
+        <span class="muted">Route</span><strong class="mono">${escapeHtml(step.src_component)} (${escapeHtml(step.src_ip)}) → ${escapeHtml(step.dst_component)} (${escapeHtml(step.dst_ip || '-')})</strong>
+        <span class="muted">MITRE</span><span><strong>${escapeHtml(tacticName)}</strong> · <span class="badge mono">${escapeHtml(step.mitre_technique || '-')}</span></span>
+        <span class="muted">Action</span><span class="mono">${escapeHtml(step.action)} · <span class="pill pill-sev-${escapeHtml(step.severity)}">${escapeHtml(step.severity)}</span> · ${escapeHtml(step.outcome)}</span>
+        <span class="muted">Log Source</span><span class="mono">${escapeHtml(step.log_source)} (${escapeHtml(step.vendor)})</span>
+      </div>
+      ${techNote ? `<div class="sim-narrative"><strong>${escapeHtml(techNote[0])}</strong> — ${escapeHtml(techNote[1])}</div>` : ''}
+      ${step.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(step.snippet)}</div>` : ''}
+      <pre class="sim-insp-pre mono">${escapeHtml(JSON.stringify(step.details || {}, null, 2))}</pre>
+    `;
+  }
+
+  function renderSimActiveState() {
+    const camp = getActiveSimCampaign();
+    const narrativeEl = $('sim-narrative');
+    const pathEl = $('sim-path-strip');
+    const progressEl = $('sim-play-progress');
+    const counterEl = $('sim-step-counter');
+    if (!camp || !camp.steps || camp.steps.length === 0) {
+      if (progressEl) progressEl.style.width = '0%';
+      if (counterEl) counterEl.textContent = '0 / 0';
+      if (pathEl) pathEl.innerHTML = '';
+      if (narrativeEl) {
+        const msg = state.campaignsStripped ? t('simv.stripped_note') : t('simv.no_campaigns');
+        narrativeEl.innerHTML = `<span class="muted">${escapeHtml(msg)}</span>`;
+      }
+      renderSimStepInspector(null, null);
+      return;
+    }
+
+    const total = camp.steps.length;
+    const idx = Math.max(0, Math.min(total - 1, state.simStepIdx || 0));
+    state.simStepIdx = idx;
+    const step = camp.steps[idx];
+
+    if (counterEl) counterEl.textContent = `${idx + 1} / ${total}`;
+    if (progressEl) progressEl.style.width = `${Math.round(((idx + 1) / total) * 100)}%`;
+
+    const shortTime = step.timestamp ? step.timestamp.slice(11, 19) : '--:--:--';
+    const tacticMap = MITRE_TACTIC_LABELS[step.mitre_tactic];
+    const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (step.mitre_tactic || '-');
+    if (narrativeEl) {
+      narrativeEl.innerHTML = `<strong>STEP ${idx + 1}/${total}</strong> · ${escapeHtml(
+        t('simv.narrative_fmt', {
+          time: shortTime,
+          actor: camp.username,
+          cat: camp.actor_category,
+          action: step.action,
+          dst: step.dst_component,
+          tactic: tacticName,
+          tech: step.mitre_technique || '-',
+          outcome: step.outcome,
+        })
+      )}`;
+    }
+
+    // Build ordered unique hop chain for this campaign
+    const hops = [];
+    const seen = new Set();
+    const firstSrc = camp.steps[0].src_component || 'external';
+    hops.push({ id: firstSrc, role: firstSrc === 'external' ? 'network' : 'endpoint' });
+    seen.add(firstSrc);
+    for (const s of camp.steps) {
+      if (s.dst_component && !seen.has(s.dst_component)) {
+        seen.add(s.dst_component);
+        hops.push({ id: s.dst_component, role: s.dst_role || 'workload' });
+      }
+    }
+    const visited = new Set([firstSrc]);
+    for (let i = 0; i <= idx; i += 1) {
+      if (camp.steps[i].dst_component) visited.add(camp.steps[i].dst_component);
+    }
+    if (pathEl) {
+      pathEl.innerHTML = hops
+        .map((h, hIdx) => {
+          const roleTag = (DEVICE_ROLE_STYLE[h.role] || DEVICE_ROLE_STYLE.workload).tag;
+          const isAct = h.id === step.dst_component;
+          const isVis = visited.has(h.id);
+          const cls = `sim-hop-node${isAct ? ' is-active' : (isVis ? ' is-visited' : '')}`;
+          const arrow = hIdx > 0 ? '<span class="sim-hop-arrow">&rarr;</span>' : '';
+          return `${arrow}<span class="${cls}">[${escapeHtml(roleTag)}] ${escapeHtml(h.id)}</span>`;
+        })
+        .join('');
+    }
+
+    document.querySelectorAll('#sim-storyboard-list .sim-step-card').forEach((card, i) => {
+      card.classList.toggle('is-active', i === idx);
+      if (i === idx && state.simPlaying) {
+        card.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      }
+    });
+
+    renderSimStepInspector(camp, step);
+  }
+
+  function renderSimulationStudio() {
+    const sum = state.summary;
+    const fleet = state.fleet;
+    const camps = state.campaigns || [];
+    const preset = (fleet && fleet.preset) || $('scale-preset').value || 'tiny';
+    const durMin = $('duration-min').value || '60';
+
+    if ($('sim-kpi-scale')) {
+      $('sim-kpi-scale').textContent = `${preset.toUpperCase()} · ${durMin}m`;
+      $('sim-kpi-scale-sub').textContent = sum
+        ? `${sum.total_actors} actors (${sum.threat_actors} threat) · seed ${$('seed-input').value || 42}`
+        : '—';
+    }
+    if ($('sim-kpi-fleet')) {
+      const totalInst = (fleet && fleet.total_instances) || (state.architecture && state.architecture.components ? state.architecture.components.length : 0);
+      const roles = (fleet && fleet.by_role) || {};
+      $('sim-kpi-fleet').textContent = `${totalInst}`;
+      $('sim-kpi-fleet-sub').textContent = `NET ${roles.network || 0} · SRV ${roles.workload || 0} · END ${roles.endpoint || 0} · DATA ${roles.data || 0}`;
+    }
+    if ($('sim-kpi-campaigns')) {
+      const totalSteps = camps.reduce((acc, c) => acc + (c.step_count || 0), 0);
+      $('sim-kpi-campaigns').textContent = String(camps.length);
+      $('sim-kpi-campaigns-sub').textContent = sum
+        ? `${totalSteps} steps · ${sum.malicious_events} mal / ${sum.benign_events} ben`
+        : '—';
+    }
+    if ($('sim-kpi-verify')) {
+      const v = state.lastSimVerify;
+      if (v && v.topology && v.attack_chains) {
+        const ok = v.topology.passed && v.attack_chains.passed;
+        $('sim-kpi-verify').textContent = ok ? 'PASS' : 'WARN';
+        $('sim-kpi-verify-sub').textContent = `Topo ${v.topology.checks_passed}/${v.topology.checks_total} · Attack ${v.attack_chains.checks_passed}/${v.attack_chains.checks_total}`;
+      } else {
+        $('sim-kpi-verify').textContent = '—';
+        $('sim-kpi-verify-sub').textContent = '—';
+      }
+    }
+
+    const sel = $('sim-campaign-select');
+    const chipsEl = $('sim-campaign-chips');
+    const listEl = $('sim-storyboard-list');
+    const badgeEl = $('sim-storyboard-badge');
+    const scoreStrip = $('sim-score-strip');
+    if (scoreStrip) {
+      const rankList = state.lastSimRanking || [];
+      const best = state.lastSimScore;
+      if (best && rankList.length > 0) {
+        const metricLabels = {
+          path_realism: state.lang === 'ko' ? '경로 현실성' : 'Path Realism',
+          kill_chain_progression: state.lang === 'ko' ? '킬체인 전개' : 'Kill-Chain',
+          telemetry_visibility: state.lang === 'ko' ? '로그 가시성' : 'Telemetry Tc',
+          signal_realism: state.lang === 'ko' ? '배경 현실성' : 'Signal Balance',
+        };
+        const gateText = best.gate_passed
+          ? (state.lang === 'ko' ? '✓ Hard Gate 통과' : '✓ Hard Gate PASS')
+          : (state.lang === 'ko' ? '✕ Hard Gate 탈락' : '✕ Hard Gate FAIL');
+        const modeText = best.mode === 'hybrid_rubric_llm'
+          ? (state.lang === 'ko' ? `정량 70%(${best.rubric_score}) + LLM 심사 30%(${best.llm_judge_score})` : `Rubric 70%(${best.rubric_score}) + LLM Judge 30%(${best.llm_judge_score})`)
+          : (state.lang === 'ko' ? '정량 Rubric 100%' : 'Normalized Rubric 100%');
+        const headline = state.lang === 'ko'
+          ? `${gateText} · Best-of-${rankList.length} 최고점 ${best.total}/100점 (${modeText})`
+          : `${gateText} · Best-of-${rankList.length} Top ${best.total}/100 (${modeText})`;
+        const metricChips = (best.metrics || [])
+          .map((m) => {
+            const lbl = metricLabels[m.key] || m.key;
+            const pct = Math.round((m.raw_ratio || 0) * 100);
+            const wt = Math.round((m.weight || 0) * 100);
+            return `<span class="sim-cand-pill" title="${escapeHtml(`${lbl} (가중치 ${wt}%): ${m.explanation}`)}">${escapeHtml(lbl)} ${pct}% (${m.points}/${wt})</span>`;
+          })
+          .join('');
+        const pills = rankList
+          .map((c) => {
+            const winCls = c.selected ? ' is-winner' : '';
+            const stratLbl = state.lang === 'ko'
+              ? (c.strategy_label_ko || `seed ${c.seed}`)
+              : (c.strategy_label_en || `seed ${c.seed}`);
+            if (c.disqualified || (c.score && c.score.disqualified)) {
+              return `<span class="sim-cand-pill" title="${escapeHtml((c.score && c.score.disqualification_reason) || '')}">#${c.rank} ${escapeHtml(stratLbl)}: DISQUALIFIED</span>`;
+            }
+            const mark = c.selected ? (state.lang === 'ko' ? ' ✓ 선정' : ' ✓ Selected') : '';
+            return `<span class="sim-cand-pill${winCls}" title="seed ${escapeHtml(c.seed)} · ${escapeHtml(c.campaigns || 0)} campaigns">#${c.rank} ${escapeHtml(stratLbl)}: ${escapeHtml(c.score.total)}/100${mark}</span>`;
+          })
+          .join('');
+        const rationaleHtml = best.llm_rationale
+          ? `<div class="muted" style="width:100%;font-size:11.5px;">LLM Judge: ${escapeHtml(best.llm_rationale)}</div>`
+          : '';
+        scoreStrip.innerHTML =
+          `<div style="display:flex;flex-direction:column;gap:6px;width:100%;">` +
+            `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">` +
+              `<span class="sim-score-headline">${escapeHtml(headline)}</span>` +
+              `<div class="sim-score-pills">${pills}</div>` +
+            `</div>` +
+            (metricChips ? `<div class="sim-score-pills">${metricChips}</div>` : '') +
+            rationaleHtml +
+          `</div>`;
+        scoreStrip.classList.remove('hidden');
+      } else {
+        scoreStrip.classList.add('hidden');
+        scoreStrip.innerHTML = '';
+      }
+    }
+    if (!sel || !listEl) return;
+
+    if (camps.length === 0) {
+      sel.innerHTML = '<option value="0">—</option>';
+      if (chipsEl) chipsEl.innerHTML = '';
+      if (badgeEl) badgeEl.textContent = t('simv.steps_badge', { n: 0 });
+      listEl.innerHTML = `<p class="muted">${escapeHtml(state.campaignsStripped ? t('simv.stripped_note') : t('simv.no_campaigns'))}</p>`;
+      renderSimActiveState();
+      return;
+    }
+
+    if (state.simCampaignIdx >= camps.length) state.simCampaignIdx = 0;
+    sel.innerHTML = camps
+      .map((c, i) => `<option value="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} · ${escapeHtml(c.username)} (${c.step_count})</option>`)
+      .join('');
+    sel.value = String(state.simCampaignIdx);
+
+    if (chipsEl) {
+      chipsEl.innerHTML = camps
+        .map((c, i) => `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} (${c.step_count})</button>`)
+        .join('');
+      chipsEl.querySelectorAll('.sim-campaign-chip').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          stopSimReplay();
+          state.simCampaignIdx = parseInt(btn.getAttribute('data-camp-idx'), 10) || 0;
+          state.simStepIdx = 0;
+          renderSimulationStudio();
+        });
+      });
+    }
+
+    const camp = getActiveSimCampaign();
+    if (badgeEl) badgeEl.textContent = t('simv.steps_badge', { n: camp.steps.length });
+
+    listEl.innerHTML = camp.steps
+      .map((s, i) => {
+        const shortTime = s.timestamp ? s.timestamp.slice(11, 19) : '--:--:--';
+        const tacticMap = MITRE_TACTIC_LABELS[s.mitre_tactic];
+        const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (s.mitre_tactic || '-');
+        return `
+          <div class="sim-step-card sev-${escapeHtml(s.severity)}${i === state.simStepIdx ? ' is-active' : ''}" data-step-idx="${i}">
+            <div class="sim-step-head">
+              <span class="mono"><strong>#${s.step}</strong> · ${escapeHtml(shortTime)} UTC · ${escapeHtml(s.log_source)}</span>
+              <span><span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
+            </div>
+            <div class="sim-step-route mono">${escapeHtml(s.src_component)} &rarr; ${escapeHtml(s.dst_component)} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
+            ${s.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(s.snippet)}</div>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+
+    listEl.querySelectorAll('.sim-step-card').forEach((card) => {
+      card.addEventListener('click', () => {
+        stopSimReplay();
+        state.simStepIdx = parseInt(card.getAttribute('data-step-idx'), 10) || 0;
+        renderSimActiveState();
+      });
+    });
+
+    renderSimActiveState();
+  }
+
+  function scheduleSimReplayTick() {
+    if (!state.simPlaying) return;
+    const camp = getActiveSimCampaign();
+    if (!camp || state.simStepIdx >= camp.steps.length - 1) {
+      stopSimReplay();
+      return;
+    }
+    const speedMs = parseInt(($('sim-speed-select') && $('sim-speed-select').value) || '950', 10) || 950;
+    state.simPlayTimer = setTimeout(() => {
+      state.simPlayTimer = null;
+      if (!state.simPlaying) return;
+      state.simStepIdx += 1;
+      renderSimActiveState();
+      scheduleSimReplayTick();
+    }, speedMs);
+  }
+
+  function toggleSimReplay() {
+    const camp = getActiveSimCampaign();
+    if (!camp || !camp.steps || camp.steps.length === 0) return;
+    if (state.simPlaying) {
+      stopSimReplay();
+      return;
+    }
+    if (state.simStepIdx >= camp.steps.length - 1) {
+      state.simStepIdx = 0;
+    }
+    state.simPlaying = true;
+    const playBtn = $('btn-sim-play');
+    if (playBtn) playBtn.textContent = t('simv.pause');
+    renderSimActiveState();
+    scheduleSimReplayTick();
+  }
+
+
+    return {
+      stopSimReplay,
+      getActiveSimCampaign,
+      renderSimStepInspector,
+      renderSimActiveState,
+      renderSimulationStudio,
+      scheduleSimReplayTick,
+      toggleSimReplay,
+    };
+  };
+})(window);

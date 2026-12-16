@@ -5,6 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>ARCHSIM // Security Telemetry &amp; Attack Operations Console</title>
   <link rel="stylesheet" href="/static/styles.css">
+  <link rel="stylesheet" href="/static/css/topology.css">
+  <link rel="stylesheet" href="/static/css/modals.css">
+  <link rel="stylesheet" href="/static/css/views.css">
 </head>
 <body>
   <div class="artex-shell">
@@ -19,7 +22,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.2.1</span></div>
+          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.0.0</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
@@ -119,6 +122,7 @@
             <span id="btn-simulate-label" data-i18n="action.simulate">Run Simulation</span>
           </button>
           <button id="btn-download" class="btn btn-secondary" type="button" data-i18n="action.export">Export</button>
+          <button id="btn-replay-siem" class="btn btn-secondary" type="button" data-i18n="action.replay">SIEM Replay</button>
           <button id="btn-help-tour" class="btn btn-help" type="button" data-i18n-title="help.btn_title" title="Start Interactive Guide">
             <span class="help-icon" aria-hidden="true">?</span>
             <span data-i18n="help.btn">Help</span>
@@ -237,6 +241,8 @@
               <span id="sim-kpi-verify-sub" class="kpi-sub">—</span>
             </div>
           </section>
+
+          <section id="sim-score-strip" class="card sim-score-strip hidden"></section>
 
           <section class="card sim-player-card">
             <div class="sim-player-top">
@@ -751,6 +757,134 @@
     </div>
   </div>
 
+  <!-- SIEM Real-Time / Burst Replay Modal -->
+  <div id="replay-modal" class="cmd-modal hidden" role="dialog" aria-modal="true" aria-label="SIEM Replay Sink">
+    <div class="llm-modal-card">
+      <div class="llm-modal-head">
+        <strong data-i18n="replay.modal_title">SIEM Real-Time / Burst Replay</strong>
+        <button id="btn-replay-close" class="btn-icon" type="button" aria-label="Close">&times;</button>
+      </div>
+      <div class="llm-modal-body">
+        <p class="hint" data-i18n="replay.modal_hint">Stream simulated telemetry directly to Syslog (UDP/TCP), Splunk HEC, or OpenSearch without exporting intermediate files.</p>
+        <div class="llm-mode-tabs" role="tablist">
+          <button type="button" class="llm-mode-tab active" data-replay-tab="syslog" data-i18n="replay.tab_syslog">Syslog (UDP/TCP)</button>
+          <button type="button" class="llm-mode-tab" data-replay-tab="splunk" data-i18n="replay.tab_splunk">Splunk HEC</button>
+          <button type="button" class="llm-mode-tab" data-replay-tab="opensearch" data-i18n="replay.tab_opensearch">OpenSearch</button>
+        </div>
+
+        <div id="replay-pane-syslog" class="llm-pane">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="replay-syslog-proto" data-i18n="replay.protocol">Protocol</label>
+              <select id="replay-syslog-proto" class="input">
+                <option value="udp">UDP (Datagram)</option>
+                <option value="tcp">TCP (Newline-framed)</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="replay-syslog-format" data-i18n="replay.line_format">Wire Format</label>
+              <select id="replay-syslog-format" class="input">
+                <option value="syslog">RFC 5424 Syslog</option>
+                <option value="cef">ArcSight CEF</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="replay-syslog-host" data-i18n="replay.host">Target Host / IP</label>
+              <input id="replay-syslog-host" class="input mono" type="text" value="127.0.0.1" placeholder="127.0.0.1">
+            </div>
+            <div>
+              <label class="field-label" for="replay-syslog-port" data-i18n="replay.port">Port</label>
+              <input id="replay-syslog-port" class="input mono" type="number" min="1" max="65535" value="5514">
+            </div>
+          </div>
+        </div>
+
+        <div id="replay-pane-splunk" class="llm-pane hidden">
+          <label class="field-label" for="replay-splunk-url" data-i18n="replay.hec_url">Splunk HEC Endpoint URL</label>
+          <input id="replay-splunk-url" class="input mono" type="text" autocomplete="off">
+          <label class="field-label" for="replay-splunk-token" data-i18n="replay.hec_token">HEC Token (in-memory only)</label>
+          <input id="replay-splunk-token" class="input" type="password" autocomplete="off" placeholder="Splunk HEC Token">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="replay-splunk-index" data-i18n="replay.index">Target Index</label>
+              <input id="replay-splunk-index" class="input mono" type="text" value="main">
+            </div>
+            <div>
+              <label class="field-label" for="replay-splunk-sourcetype" data-i18n="replay.sourcetype">Sourcetype</label>
+              <input id="replay-splunk-sourcetype" class="input mono" type="text" value="archsim:telemetry">
+            </div>
+          </div>
+          <label class="field-label" for="replay-splunk-format" data-i18n="replay.export_format">Payload Schema</label>
+          <select id="replay-splunk-format" class="input">
+            <option value="ocsf">OCSF v1.1</option>
+            <option value="json">Raw ArchSim JSON</option>
+            <option value="native">Vendor-Native</option>
+          </select>
+          <label class="checkbox-label" style="margin-top:8px">
+            <input id="replay-splunk-tls" type="checkbox" checked>
+            <span data-i18n="replay.verify_tls">Verify TLS certificate</span>
+          </label>
+        </div>
+
+        <div id="replay-pane-opensearch" class="llm-pane hidden">
+          <label class="field-label" for="replay-os-url" data-i18n="replay.os_url">OpenSearch / Elasticsearch URL</label>
+          <input id="replay-os-url" class="input mono" type="text" autocomplete="off">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="replay-os-index" data-i18n="replay.index">Target Index</label>
+              <input id="replay-os-index" class="input mono" type="text" value="archsim-telemetry">
+            </div>
+            <div>
+              <label class="field-label" for="replay-os-format" data-i18n="replay.export_format">Payload Schema</label>
+              <select id="replay-os-format" class="input">
+                <option value="ocsf">OCSF v1.1</option>
+                <option value="json">Raw ArchSim JSON</option>
+                <option value="native">Vendor-Native</option>
+              </select>
+            </div>
+          </div>
+          <label class="field-label" for="replay-os-apikey" data-i18n="replay.os_apikey">API Key (optional)</label>
+          <input id="replay-os-apikey" class="input" type="password" autocomplete="off" placeholder="Base64 ApiKey">
+          <div class="form-grid-2">
+            <div>
+              <label class="field-label" for="replay-os-user" data-i18n="replay.os_user">Username (Basic Auth, optional)</label>
+              <input id="replay-os-user" class="input" type="text" autocomplete="off">
+            </div>
+            <div>
+              <label class="field-label" for="replay-os-pass" data-i18n="replay.os_pass">Password (optional)</label>
+              <input id="replay-os-pass" class="input" type="password" autocomplete="off">
+            </div>
+          </div>
+          <label class="checkbox-label" style="margin-top:8px">
+            <input id="replay-os-tls" type="checkbox" checked>
+            <span data-i18n="replay.verify_tls">Verify TLS certificate</span>
+          </label>
+        </div>
+
+        <div class="form-grid-2" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border)">
+          <div>
+            <label class="field-label" for="replay-max-events" data-i18n="replay.max_events">Max Events to Ship</label>
+            <input id="replay-max-events" class="input mono" type="number" min="1" max="50000" value="500">
+          </div>
+          <div>
+            <label class="field-label" for="replay-batch-size" data-i18n="replay.batch_size">Batch Size</label>
+            <input id="replay-batch-size" class="input mono" type="number" min="1" max="1000" value="100">
+          </div>
+        </div>
+        <label class="checkbox-label" style="margin-top:8px">
+          <input id="replay-strip-labels" type="checkbox">
+          <span data-i18n="replay.strip_labels">Strip Ground-Truth Labels</span>
+        </label>
+
+        <div id="replay-result" class="llm-modal-msg hidden"></div>
+      </div>
+      <div class="llm-modal-foot">
+        <button id="btn-replay-cancel" class="btn btn-secondary btn-mini" type="button" data-i18n="llm.cancel">Cancel</button>
+        <button id="btn-replay-send" class="btn btn-primary btn-mini" type="button" data-i18n="replay.send">Send to SIEM</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Game-Style Interactive Spotlight Help Tour -->
   <div id="tour-overlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-label="Interactive Guide">
     <div id="tour-spotlight" class="tour-spotlight"></div>
@@ -775,6 +909,12 @@
 
   <script src="/static/js/i18n.js"></script>
   <script src="/static/js/tour.js"></script>
+  <script src="/static/js/events.js"></script>
+  <script src="/static/js/mitre.js"></script>
+  <script src="/static/js/topology.js"></script>
+  <script src="/static/js/simulation.js"></script>
+  <script src="/static/js/llm_modal.js"></script>
+  <script src="/static/js/replay_modal.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

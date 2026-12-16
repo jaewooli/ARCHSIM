@@ -26,15 +26,25 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     assert "text/html" in r_html.headers["content-type"]
     html = r_html.text
 
-    r_css = client.get("/static/styles.css")
-    assert r_css.status_code == 200
-    assert "text/css" in r_css.headers["content-type"]
+    for css_path in ("/static/styles.css", "/static/css/topology.css", "/static/css/modals.css", "/static/css/views.css"):
+        r_css = client.get(css_path)
+        assert r_css.status_code == 200
+        assert "text/css" in r_css.headers["content-type"]
 
     r_js = client.get("/static/app.js")
     assert r_js.status_code == 200
     assert "javascript" in r_js.headers["content-type"]
     js_chunks = [r_js.text]
-    for mod_path in ("/static/js/i18n.js", "/static/js/tour.js"):
+    for mod_path in (
+        "/static/js/i18n.js",
+        "/static/js/tour.js",
+        "/static/js/events.js",
+        "/static/js/mitre.js",
+        "/static/js/topology.js",
+        "/static/js/simulation.js",
+        "/static/js/llm_modal.js",
+        "/static/js/replay_modal.js",
+    ):
         r_mod = client.get(mod_path)
         assert r_mod.status_code == 200
         assert "javascript" in r_mod.headers["content-type"]
@@ -268,3 +278,158 @@ def test_fleet_sizing_scales_with_preset_and_campaigns_storyboard():
     assert r_stripped.status_code == 200
     assert r_stripped.json()["campaigns"] == []
     assert r_stripped.json()["campaigns_stripped"] is True
+
+
+def test_best_of_n_scenario_and_simulation_scoring():
+    client = TestClient(app_mod.app)
+    examples = client.get("/api/v1/examples").json()
+    ent = next(ex for ex in examples["examples"] if ex["id"] == "enterprise_saas")
+
+    # 1. Best-of-3 scenario generation & ranking
+    r_sc = client.post(
+        "/api/v1/scenarios/compile",
+        json={
+            "prompt": "External attacker exploits web API and exfiltrates S3 data",
+            "content": ent["content"],
+            "format": ent["format"],
+            "num_candidates": 3,
+            "use_llm": False,
+        },
+    )
+    assert r_sc.status_code == 200, r_sc.text
+    d_sc = r_sc.json()
+    assert len(d_sc["candidates"]) == 3
+    assert d_sc["candidates"][0]["selected"] is True
+    assert d_sc["candidates"][0]["score"]["total"] >= d_sc["candidates"][1]["score"]["total"]
+    assert 0.0 <= d_sc["best_score"]["total"] <= 100.0
+
+    # 2. Best-of-3 simulation scoring & selection
+    r_sim = client.post(
+        "/api/v1/simulate",
+        json={
+            "content": ent["content"],
+            "format": ent["format"],
+            "scale": {"preset": "tiny", "threat_ratio": 0.1, "events_per_actor": 2, "seed": 42},
+            "candidates": 3,
+            "use_llm": False,
+        },
+    )
+    assert r_sim.status_code == 200, r_sim.text
+    d_sim = r_sim.json()
+    assert len(d_sim["candidate_ranking"]) == 3
+    assert d_sim["candidate_ranking"][0]["selected"] is True
+    assert d_sim["selected_seed"] == d_sim["candidate_ranking"][0]["seed"]
+    assert d_sim["selected_strategy"] == d_sim["candidate_ranking"][0]["strategy_id"]
+    assert len({c["strategy_id"] for c in d_sim["candidate_ranking"]}) == 3
+    assert d_sim["score"]["total"] == d_sim["candidate_ranking"][0]["score"]["total"]
+    assert d_sim["candidate_ranking"][0]["score"]["total"] >= d_sim["candidate_ranking"][1]["score"]["total"]
+    assert d_sim["score"]["gate_passed"] is True
+    assert d_sim["score"]["disqualified"] is False
+    assert len(d_sim["score"]["metrics"]) == 4
+    assert all(0.0 <= m["raw_ratio"] <= 1.0 and m["explanation"] for m in d_sim["score"]["metrics"])
+
+    # 3. Hard Gate disqualification & Stage 3 LLM-as-a-Judge hybrid blending
+    from archsim.parsers import parse_architecture_text
+    from archsim.scoring import apply_llm_judge_to_scores, score_scenario_candidate
+    from archsim.simulator.dsl import build_fallback_custom_scenario
+    from archsim.verifier import VerificationIssue, VerificationReport
+
+    spec = parse_architecture_text(ent["content"], fmt=ent["format"], use_llm=False)
+    sc = build_fallback_custom_scenario("web api exploit", spec)
+    bad_rep = VerificationReport(
+        passed=False,
+        checks_passed=4,
+        checks_total=5,
+        errors=[VerificationIssue(code="S-INV-4", severity="error", target="s#1", message="exfil before access")],
+    )
+    disq = score_scenario_candidate(sc, spec, bad_rep)
+    assert disq.gate_passed is False and disq.disqualified is True and disq.total == 0.0
+
+    ok_rep = VerificationReport(passed=True, checks_passed=5, checks_total=5)
+    s1 = score_scenario_candidate(sc, spec, ok_rep)
+    s2 = score_scenario_candidate(sc, spec, ok_rep)
+    scores_map = {"c1": s1, "c2": s2}
+
+    class _FakeJudge:
+        def complete_json(self, system_prompt: str, user_prompt: str):
+            return {
+                "judgments": [
+                    {"candidate_id": "c1", "realism_1_to_5": 5, "ttp_coherence_1_to_5": 5, "soc_value_1_to_5": 5, "rationale": "Highly realistic chain."},
+                    {"candidate_id": "c2", "realism_1_to_5": 2, "ttp_coherence_1_to_5": 2, "soc_value_1_to_5": 2, "rationale": "Noisy chain."},
+                ]
+            }
+
+    apply_llm_judge_to_scores(
+        [{"candidate_id": "c1"}, {"candidate_id": "c2"}],
+        scores_map,
+        spec,
+        llm_client=_FakeJudge(),
+        use_llm=True,
+    )
+    assert scores_map["c1"].mode == "hybrid_rubric_llm"
+    assert scores_map["c1"].llm_judge_score == 100.0
+    assert scores_map["c1"].total > scores_map["c2"].total
+    assert "realistic" in scores_map["c1"].llm_rationale.lower()
+
+
+def test_api_replay_syslog_udp_and_validation():
+    import socket
+
+    client = TestClient(app_mod.app)
+    ent = next(ex for ex in client.get("/api/v1/examples").json()["examples"] if ex["id"] == "enterprise_saas")
+
+    # 1) Validation errors when required sink fields are missing
+    r_bad_syslog = client.post(
+        "/api/v1/replay",
+        json={"content": ent["content"], "format": ent["format"], "sink_type": "syslog-udp", "host": ""},
+    )
+    assert r_bad_syslog.status_code == 422
+
+    r_bad_splunk = client.post(
+        "/api/v1/replay",
+        json={
+            "content": ent["content"],
+            "format": ent["format"],
+            "sink_type": "splunk-hec",
+            "url": "https://splunk.local:8088",
+            "token": "",
+        },
+    )
+    assert r_bad_splunk.status_code == 422
+
+    # 2) Live loopback UDP Syslog delivery
+    sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    sock.bind(("127.0.0.1", 0))
+    sock.settimeout(2.0)
+    _, port = sock.getsockname()
+    try:
+        r_ok = client.post(
+            "/api/v1/replay",
+            json={
+                "content": ent["content"],
+                "format": ent["format"],
+                "scale": {"preset": "tiny", "events_per_actor": 2.0, "seed": 11},
+                "sink_type": "syslog-udp",
+                "host": "127.0.0.1",
+                "port": port,
+                "line_format": "syslog",
+                "max_events": 20,
+                "batch_size": 10,
+                "use_llm": False,
+            },
+        )
+        assert r_ok.status_code == 200, r_ok.text
+        data = r_ok.json()
+        assert data["ok"] is True
+        rep = data["report"]
+        assert rep["sink_type"] == "syslog-udp"
+        assert rep["target"] == f"127.0.0.1:{port}"
+        assert rep["events_sent"] == 20
+        assert rep["failed_events"] == 0
+        assert rep["bytes_sent"] > 0
+
+        # Verify at least one real RFC 5424 syslog datagram arrived
+        pkt, _ = sock.recvfrom(65535)
+        assert pkt.startswith(b"<") and b"archsim" in pkt.lower()
+    finally:
+        sock.close()

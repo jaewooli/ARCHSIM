@@ -105,12 +105,58 @@ class ComponentTelemetrySpec(BaseModel):
     k8s_namespaces: list[str] = Field(default_factory=lambda: ["production", "payments"])
 
 
+class AttackPayloadPool(BaseModel):
+    """Domain-tailored attack payloads (URIs, phishing lures, exfil SQL, C2 domains) used by threat chains."""
+
+    sqli_uris: list[str] = Field(
+        default_factory=lambda: [
+            "/api/v1/search?q=' UNION SELECT username,password_hash FROM users--",
+            "/api/v1/orders?id=1 OR 1=1--",
+            "/api/v1/auth/verify?token=' OR '1'='1",
+        ]
+    )
+    ssrf_uris: list[str] = Field(
+        default_factory=lambda: [
+            "/api/v1/webhooks/preview?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+            "/api/v1/integrations/fetch?endpoint=http://169.254.169.254/latest/api/token",
+        ]
+    )
+    phish_subjects: list[str] = Field(
+        default_factory=lambda: [
+            "URGENT: Account Billing Confirmation Required",
+            "Action Required: Q4 Vendor Remittance Verification",
+            "Security Notice: Mandatory SSO Certificate Update",
+        ]
+    )
+    phish_attachments: list[str] = Field(
+        default_factory=lambda: [
+            "Invoice_Q4_Settlement.xlsm",
+            "Remittance_Advice_2026.pdf.lnk",
+            "Payroll_Adjustment_Notice.docm",
+        ]
+    )
+    exfil_sql_queries: list[str] = Field(
+        default_factory=lambda: [
+            "SELECT * FROM customers LIMIT 50000",
+            "SELECT user_id, email, api_key_hash FROM accounts LIMIT 25000",
+        ]
+    )
+    c2_domains: list[str] = Field(
+        default_factory=lambda: [
+            "cdn-telemetry-sync.xyz",
+            "api-metrics-update.top",
+            "cloud-edge-status.cc",
+        ]
+    )
+
+
 class TelemetryPlan(BaseModel):
-    """Complete domain, component, and baseline episode content plan consumed by predictors and simulators."""
+    """Complete domain, component, attack payload, and baseline episode content plan."""
 
     domain: DomainContext = Field(default_factory=DomainContext)
     components: dict[str, ComponentTelemetrySpec] = Field(default_factory=dict)
     episodes: dict[str, list[EpisodeTemplate]] = Field(default_factory=dict)
+    attack_payloads: AttackPayloadPool = Field(default_factory=AttackPayloadPool)
     source: Literal["llm", "fallback"] = "fallback"
 
 
@@ -321,6 +367,14 @@ Given an infrastructure architecture specification, return a SINGLE JSON object 
         ]
       }
     ]
+  },
+  "attack_payloads": {
+    "sqli_uris": ["/api/v1/<domain_endpoint>?id=1' UNION SELECT ...--"],
+    "ssrf_uris": ["/api/v1/<domain_proxy>?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/"],
+    "phish_subjects": ["<industry-specific phishing subject>"],
+    "phish_attachments": ["<realistic_filename.xlsm>"],
+    "exfil_sql_queries": ["SELECT <domain_columns> FROM <domain_table> LIMIT 50000"],
+    "c2_domains": ["<plausible-lookalike-c2.xyz>"]
   }
 }
 
@@ -375,6 +429,113 @@ def _logical_component_name(comp: InfraComponent) -> str:
     )
 
 
+_ATTACK_PAYLOAD_PRESETS: dict[str, AttackPayloadPool] = {
+    "saas": AttackPayloadPool(),
+    "fintech": AttackPayloadPool(
+        sqli_uris=[
+            "/api/v1/ledger/transfer?acct=1' UNION SELECT account_no,balance FROM ledger_entries--",
+            "/api/v1/payments/status?tx_id=' OR 1=1--",
+        ],
+        ssrf_uris=[
+            "/api/v1/webhooks/settlement?callback=http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+            "/api/v1/kyc/fetch-doc?url=http://169.254.169.254/latest/api/token",
+        ],
+        phish_subjects=[
+            "URGENT: SWIFT Wire Settlement Approval Pending",
+            "Compliance Audit: Treasury Portal MFA Re-Enrollment",
+        ],
+        phish_attachments=["Wire_Settlement_Batch_Q4.xlsm", "KYC_Audit_Report_2026.pdf.lnk"],
+        exfil_sql_queries=[
+            "SELECT account_id, iban, kyc_ssn_hash, balance FROM ledger_accounts LIMIT 50000",
+            "SELECT card_token, holder_name, expiry FROM payment_cards LIMIT 25000",
+        ],
+        c2_domains=["swift-clearing-sync.xyz", "fin-telemetry-cdn.top"],
+    ),
+    "healthcare": AttackPayloadPool(
+        sqli_uris=[
+            "/api/v1/patients/chart?mrn=1001' UNION SELECT mrn,ssn,diagnosis FROM patient_records--",
+            "/api/v1/fhir/Observation?patient=' OR 1=1--",
+        ],
+        ssrf_uris=[
+            "/api/v1/dicom/import?source=http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+            "/api/v1/ehr/hl7-fetch?url=http://169.254.169.254/latest/api/token",
+        ],
+        phish_subjects=[
+            "HIPAA Compliance: Urgent EMR Chart Review Required",
+            "Clinical Portal: Mandatory Lab Results Verification",
+        ],
+        phish_attachments=["Patient_Discharge_Summary.docm", "HIPAA_Audit_Checklist_2026.xlsm"],
+        exfil_sql_queries=[
+            "SELECT mrn, full_name, dob, diagnosis_code FROM patient_records LIMIT 50000",
+            "SELECT encounter_id, insurance_id, notes FROM clinical_encounters LIMIT 25000",
+        ],
+        c2_domains=["hl7-gateway-sync.xyz", "med-portal-update.top"],
+    ),
+    "ecommerce": AttackPayloadPool(
+        sqli_uris=[
+            "/api/v1/catalog/search?q=' UNION SELECT email,password_hash FROM shoppers--",
+            "/api/v1/checkout/coupon?code=' OR 1=1--",
+        ],
+        ssrf_uris=[
+            "/api/v1/shipping/track?carrier_url=http://169.254.169.254/latest/meta-data/iam/security-credentials/",
+        ],
+        phish_subjects=[
+            "URGENT: Fulfilment Partner Invoice Discrepancy",
+            "Merchant Portal: Payout Bank Account Verification",
+        ],
+        phish_attachments=["Fulfillment_Manifest_Q4.xlsm", "Merchant_Payout_Notice.pdf.lnk"],
+        exfil_sql_queries=[
+            "SELECT customer_id, email, shipping_addr, card_last4 FROM checkout_orders LIMIT 50000",
+        ],
+        c2_domains=["shop-cdn-assets.xyz", "track-parcel-sync.top"],
+    ),
+}
+
+
+def _sanitize_attack_payloads(raw: Any, fallback: AttackPayloadPool) -> AttackPayloadPool:
+    if not isinstance(raw, dict):
+        return fallback.model_copy(deep=True)
+
+    def _clean_paths(val: Any, fb: list[str]) -> list[str]:
+        if not isinstance(val, list):
+            return list(fb)
+        out = [
+            s.strip()
+            for s in val[:6]
+            if isinstance(s, str) and s.strip().startswith("/") and 4 <= len(s.strip()) <= 200 and "\n" not in s
+        ]
+        return out or list(fb)
+
+    def _clean_texts(val: Any, fb: list[str], max_len: int = 160) -> list[str]:
+        if not isinstance(val, list):
+            return list(fb)
+        out = [
+            s.strip()
+            for s in val[:6]
+            if isinstance(s, str) and 3 <= len(s.strip()) <= max_len and "\n" not in s
+        ]
+        return out or list(fb)
+
+    def _clean_domains(val: Any, fb: list[str]) -> list[str]:
+        if not isinstance(val, list):
+            return list(fb)
+        out = [
+            s.strip().lower()
+            for s in val[:6]
+            if isinstance(s, str) and _DOMAIN_RE.fullmatch(s.strip().lower())
+        ]
+        return out or list(fb)
+
+    return AttackPayloadPool(
+        sqli_uris=_clean_paths(raw.get("sqli_uris"), fallback.sqli_uris),
+        ssrf_uris=_clean_paths(raw.get("ssrf_uris"), fallback.ssrf_uris),
+        phish_subjects=_clean_texts(raw.get("phish_subjects"), fallback.phish_subjects, 140),
+        phish_attachments=_clean_texts(raw.get("phish_attachments"), fallback.phish_attachments, 80),
+        exfil_sql_queries=_clean_texts(raw.get("exfil_sql_queries"), fallback.exfil_sql_queries, 240),
+        c2_domains=_clean_domains(raw.get("c2_domains"), fallback.c2_domains),
+    )
+
+
 def build_fallback_telemetry_plan(spec: ArchitectureSpec) -> TelemetryPlan:
     """Build a deterministic, domain-aware TelemetryPlan without any LLM call."""
     industry = _detect_industry(spec)
@@ -414,7 +575,14 @@ def build_fallback_telemetry_plan(spec: ArchitectureSpec) -> TelemetryPlan:
         comp_plans[comp.id] = cplan
 
     episodes = build_fallback_episodes(corporate_domain=domain.corporate_domain, industry=industry)
-    return TelemetryPlan(domain=domain, components=comp_plans, episodes=episodes, source="fallback")
+    attack_payloads = _ATTACK_PAYLOAD_PRESETS.get(industry, _ATTACK_PAYLOAD_PRESETS["saas"]).model_copy(deep=True)
+    return TelemetryPlan(
+        domain=domain,
+        components=comp_plans,
+        episodes=episodes,
+        attack_payloads=attack_payloads,
+        source="fallback",
+    )
 
 
 def _is_safe_domain(val: Any) -> bool:
@@ -630,10 +798,20 @@ def _sanitize_telemetry_plan(
         )
 
     episodes = sanitize_episodes(raw.get("episodes"), fallback.episodes, allowed_log_sources=set(spec.detected_log_sources))
+    attack_payloads = _sanitize_attack_payloads(raw.get("attack_payloads"), fallback.attack_payloads)
     accepted_dom = bool(raw_dom) and domain != fb_dom
     accepted_eps = episodes != fallback.episodes
-    source: Literal["llm", "fallback"] = "llm" if (accepted_dom or accepted_comp or accepted_eps) else "fallback"
-    return TelemetryPlan(domain=domain, components=comp_plans, episodes=episodes, source=source)
+    accepted_atk = attack_payloads != fallback.attack_payloads
+    source: Literal["llm", "fallback"] = (
+        "llm" if (accepted_dom or accepted_comp or accepted_eps or accepted_atk) else "fallback"
+    )
+    return TelemetryPlan(
+        domain=domain,
+        components=comp_plans,
+        episodes=episodes,
+        attack_payloads=attack_payloads,
+        source=source,
+    )
 
 
 def generate_telemetry_plan(

@@ -288,3 +288,107 @@ def test_api_health_llm_status_and_strict_llm(monkeypatch: pytest.MonkeyPatch):
     assert body_on["llm_model"] == "gpt-4o-mini"
     assert "api_key" not in body_on
     assert "sk-never-leak-this" not in r_health_on.text
+
+
+def test_attack_payload_presets_vary_by_industry():
+    from archsim.llm_content import build_fallback_telemetry_plan
+    from archsim.parsers.natural_language import parse_natural_language
+
+    fin_spec = parse_natural_language(
+        "Fintech payment banking platform with WAF, ALB, PostgreSQL ledger DB, Email Gateway, and EDR",
+        use_llm=False,
+    )
+    health_spec = parse_natural_language(
+        "Healthcare hospital EHR patient portal with WAF, ALB, PostgreSQL clinical DB, Email Gateway, and EDR",
+        use_llm=False,
+    )
+    fin_plan = build_fallback_telemetry_plan(fin_spec)
+    health_plan = build_fallback_telemetry_plan(health_spec)
+
+    assert fin_plan.domain.industry == "fintech"
+    assert health_plan.domain.industry == "healthcare"
+    assert fin_plan.attack_payloads.sqli_uris != health_plan.attack_payloads.sqli_uris
+    assert any("ledger" in u or "payment" in u for u in fin_plan.attack_payloads.sqli_uris)
+    assert any("patient" in u or "fhir" in u for u in health_plan.attack_payloads.sqli_uris)
+    assert fin_plan.attack_payloads.c2_domains != health_plan.attack_payloads.c2_domains
+    assert fin_plan.attack_payloads.phish_subjects != health_plan.attack_payloads.phish_subjects
+
+
+def test_llm_attack_payloads_propagate_into_threat_events():
+    import random
+    from datetime import datetime, timezone
+
+    from archsim.llm_content import generate_telemetry_plan
+    from archsim.models import ActorCategory, ActorNature, BehaviorProfile, MockActor
+    from archsim.parsers.natural_language import parse_natural_language
+    from archsim.simulator.context import TopologyContext
+    from archsim.simulator.threats import generate_threat_chain
+
+    spec = parse_natural_language(
+        "Enterprise SaaS with WAF, ALB, API Gateway, PostgreSQL DB, Email Gateway, Okta IdP, IAM, and CrowdStrike EDR",
+        use_llm=False,
+    )
+    stub_payload = {
+        "domain": {
+            "industry": "fintech",
+            "corporate_domain": "novapay.example.com",
+        },
+        "components": {},
+        "episodes": {},
+        "attack_payloads": {
+            "sqli_uris": ["/api/v2/novapay/settlement?tx=1' UNION SELECT pan,cvv FROM cards--"],
+            "ssrf_uris": ["/api/v2/novapay/webhook-test?target=http://169.254.169.254/latest/meta-data/"],
+            "phish_subjects": ["NovaPay Treasury: Urgent Wire Hold Release"],
+            "phish_attachments": ["NovaPay_Wire_Hold_2026.xlsm"],
+            "exfil_sql_queries": ["SELECT card_pan, iban, kyc_id FROM novapay_vault LIMIT 99999"],
+            "c2_domains": ["novapay-cdn-telemetry.xyz"],
+        },
+    }
+    plan = generate_telemetry_plan(spec, use_llm=True, llm_client=_StubLLMClient(stub_payload))
+    assert plan.source == "llm"
+    assert plan.attack_payloads.sqli_uris[0].startswith("/api/v2/novapay/settlement")
+    assert plan.attack_payloads.c2_domains == ["novapay-cdn-telemetry.xyz"]
+
+    topo = TopologyContext(spec)
+    ts = datetime(2026, 12, 16, 10, 0, 0, tzinfo=timezone.utc)
+    default_behavior = BehaviorProfile()
+
+    def _mk_actor(aid: str, uname: str, cat: ActorCategory, ip: str, scenario: str, email: str | None = None) -> MockActor:
+        return MockActor(
+            actor_id=aid,
+            username=uname,
+            email=email,
+            display_name=uname,
+            role="test",
+            geo_country="KR",
+            nature=ActorNature.THREAT,
+            category=cat,
+            source_ip=ip,
+            is_threat=True,
+            assigned_scenario=scenario,
+            behavior=default_behavior,
+        )
+
+    ext_actor = _mk_actor("ext_1", "ext_scanner", ActorCategory.EXTERNAL_ATTACKER, "198.51.100.44", "web_exploit_and_bruteforce")
+    web_events = generate_threat_chain(random.Random(1), spec, ext_actor, ts, topo, plan)
+    assert any(
+        ev.details.get("uri_path") == "/api/v2/novapay/settlement"
+        and "UNION SELECT pan,cvv" in str(ev.details.get("payload_sample", ""))
+        for ev in web_events
+    )
+
+    phish_actor = _mk_actor(
+        "phish_1", "j.park", ActorCategory.COMPROMISED_ENDPOINT, "10.20.1.55", "phishing_edr_c2",
+        email="j.park@novapay.example.com",
+    )
+    phish_events = generate_threat_chain(random.Random(2), spec, phish_actor, ts, topo, plan)
+    assert any(ev.details.get("subject") == "NovaPay Treasury: Urgent Wire Hold Release" for ev in phish_events)
+    assert any(ev.details.get("attachment") == "NovaPay_Wire_Hold_2026.xlsm" for ev in phish_events)
+    assert any(ev.details.get("query_name") == "novapay-cdn-telemetry.xyz" for ev in phish_events)
+
+    insider_actor = _mk_actor("ins_1", "dba_lee", ActorCategory.INSIDER_THREAT, "10.20.2.88", "insider_data_exfiltration")
+    ins_events = generate_threat_chain(random.Random(3), spec, insider_actor, ts, topo, plan)
+    assert any(
+        "novapay_vault" in str(ev.details.get("sql_statement", ""))
+        for ev in ins_events
+    )

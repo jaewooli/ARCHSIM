@@ -111,3 +111,33 @@ def test_simulation_fixed_component_ip_edges_envs_and_tags():
     # OCSF dst_endpoint carries dst_fqdn
     ocsf = to_ocsf_record(hop_events[0])
     assert ocsf["dst_endpoint"]["hostname"] == hop_events[0].details["dst_fqdn"]
+
+
+def test_scaled_simulation_distributes_events_across_instance_pool():
+    yaml_text = (
+        "name: ScaledPoolTest\n"
+        "components:\n"
+        "  - id: edge_waf\n"
+        "    type: waf\n"
+        "  - id: app_k8s\n"
+        "    type: kubernetes\n"
+        "  - id: core_db\n"
+        "    type: database\n"
+        "edges:\n"
+        "  - source: edge_waf\n"
+        "    target: app_k8s\n"
+        "  - source: app_k8s\n"
+        "    target: core_db\n"
+    )
+    spec = parse_architecture_text(yaml_text, fmt="topology")
+    sim_small = simulate_telemetry(
+        spec,
+        ScaleConfig(preset=ScalePreset.SMALL, total_actors=250, threat_ratio=0.05, events_per_actor=3.0, seed=7),
+    )
+    k8s_events = [e for e in sim_small.events if e.dst_component == "app_k8s"]
+    assert len(k8s_events) >= 20
+    k8s_ips = {e.dst_ip for e in k8s_events}
+    k8s_instances = {e.details.get("dst_instance") for e in k8s_events}
+    assert len(k8s_ips) >= 4, f"Expected multi-instance IP spread for small scale, got {k8s_ips}"
+    assert len(k8s_instances) >= 4
+    assert all(e.details.get("fleet_size") == 6 for e in k8s_events)

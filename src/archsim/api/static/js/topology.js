@@ -1,0 +1,972 @@
+/* ArchSim Asset Graph topology layout, device roles, fleet badges, pan/zoom/minimap & attack playback. */
+(function (global) {
+  'use strict';
+
+  global.createArchSimTopology = function createArchSimTopology(ctx) {
+    const { state, $, t, escapeHtml, ZONE_ORDER, ZONE_LABELS, getTechniqueInfo, getTacticLabel } = ctx;
+
+  function renderZoneFilters() {
+    const container = $('zone-filter-pills');
+    const arch = state.architecture;
+    if (!arch || !Array.isArray(arch.components)) {
+      container.innerHTML = '';
+      return;
+    }
+    const zones = Array.from(new Set(arch.components.map((c) => c.zone))).sort(
+      (a, b) => ZONE_ORDER.indexOf(a) - ZONE_ORDER.indexOf(b)
+    );
+    const pills = ['all', ...zones];
+    container.innerHTML = pills
+      .map((z) => {
+        const label = z === 'all' ? t('graph.all_zones') : (ZONE_LABELS[z] || z);
+        const active = state.selectedZoneFilter === z ? 'active' : '';
+        return `<button type="button" class="zone-pill ${active}" data-zone-pill="${escapeHtml(z)}">${escapeHtml(label)}</button>`;
+      })
+      .join('');
+    container.querySelectorAll('.zone-pill').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        state.selectedZoneFilter = btn.getAttribute('data-zone-pill');
+        state.topoNodePos.clear();
+        state.topoNeedsFit = true;
+        renderZoneFilters();
+        renderTopology({ resetLayout: true, fit: true });
+      });
+    });
+  }
+
+  const TOPO_NODE_W = 216;
+  const TOPO_NODE_H = 84;
+  const TOPO_COL_GAP = 76;
+  const TOPO_ROW_GAP = 28;
+
+  const ZONE_STYLE = {
+    internet: { tag: 'EXT', glyph: 'W', color: '#64748b', bg: 'rgba(100, 116, 139, 0.14)' },
+    dmz: { tag: 'DMZ', glyph: 'D', color: 'var(--amber)', bg: 'var(--amber-bg)' },
+    private_app: { tag: 'APP', glyph: 'A', color: 'var(--accent)', bg: 'var(--accent-soft)' },
+    data: { tag: 'DATA', glyph: 'S', color: 'var(--violet)', bg: 'var(--violet-bg)' },
+    corporate: { tag: 'CORP', glyph: 'E', color: 'var(--emerald)', bg: 'var(--emerald-bg)' },
+    management: { tag: 'MGMT', glyph: 'M', color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.14)' },
+    cloud_control_plane: { tag: 'CLOUD', glyph: 'C', color: '#6366f1', bg: 'rgba(99, 102, 241, 0.14)' },
+  };
+
+  function getVisibleTopologyComponents() {
+    const arch = state.architecture;
+    if (!arch || !Array.isArray(arch.components)) return [];
+    return state.selectedZoneFilter === 'all'
+      ? arch.components
+      : arch.components.filter((c) => c.zone === state.selectedZoneFilter);
+  }
+
+  const DEVICE_ROLE_BY_TYPE = {
+    waf: 'network',
+    cdn: 'network',
+    load_balancer: 'network',
+    api_gateway: 'network',
+    firewall: 'network',
+    vpn: 'network',
+    dns: 'network',
+    email_gateway: 'network',
+    workstation: 'endpoint',
+    web_app: 'workload',
+    kubernetes: 'workload',
+    vm_server: 'workload',
+    serverless: 'workload',
+    microservice: 'workload',
+    bastion: 'workload',
+    database: 'data',
+    object_storage: 'data',
+    data_warehouse: 'data',
+    cache: 'data',
+    secrets_manager: 'data',
+    idp_sso: 'security_identity',
+    iam: 'security_identity',
+    active_directory: 'security_identity',
+    edr: 'security_identity',
+    siem: 'security_identity',
+    dlp: 'security_identity',
+    cicd: 'security_identity',
+    git_repo: 'security_identity',
+    container_registry: 'security_identity',
+  };
+
+  const DEVICE_ROLE_STYLE = {
+    network: { tag: 'NET', glyph: 'N', color: 'var(--amber)', bg: 'var(--amber-bg)', label: { ko: '네트워크 · 경계 장비', en: 'Network / Edge Appliance', ja: 'ネットワーク・境界機器' } },
+    workload: { tag: 'SRV', glyph: 'S', color: 'var(--accent)', bg: 'var(--accent-soft)', label: { ko: '서버 · 워크로드', en: 'Server / Workload', ja: 'サーバ・ワークロード' } },
+    endpoint: { tag: 'END', glyph: 'E', color: 'var(--emerald)', bg: 'var(--emerald-bg)', label: { ko: '단말 · 엔드포인트', en: 'Endpoint / Workstation', ja: '端末・エンドポイント' } },
+    data: { tag: 'DATA', glyph: 'D', color: 'var(--violet)', bg: 'var(--violet-bg)', label: { ko: '데이터 · 저장소', en: 'Data / Storage', ja: 'データ・ストレージ' } },
+    security_identity: { tag: 'SEC', glyph: 'K', color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.14)', label: { ko: '보안 · 인증 · 운영', en: 'Security / Identity / Ops', ja: 'セキュリティ・認証・運用' } },
+  };
+
+  function getDeviceRole(comp) {
+    const fleetEntry = state.fleet && state.fleet.by_component && state.fleet.by_component[comp.id];
+    if (fleetEntry && fleetEntry.role) return fleetEntry.role;
+    return DEVICE_ROLE_BY_TYPE[comp.type] || 'workload';
+  }
+
+  function getComponentFleetCount(compId) {
+    const fleetEntry = state.fleet && state.fleet.by_component && state.fleet.by_component[compId];
+    return (fleetEntry && fleetEntry.count) || 1;
+  }
+
+  const TIER_ORDER = ['external', 'dmz', 'internal_app', 'internal_data'];
+  const EXTERNAL_EDGE_TYPES = new Set(['waf', 'cdn', 'dns', 'email_gateway', 'idp_sso', 'vpn', 'firewall']);
+  const DATA_CONTROL_TYPES = new Set(['database', 'object_storage', 'data_warehouse', 'cache', 'secrets_manager', 'siem', 'iam']);
+
+  function classifySecurityTier(comp, inDegreeMap) {
+    const inDeg = inDegreeMap ? (inDegreeMap.get(comp.id) || 0) : 0;
+    if (comp.zone === 'internet' || EXTERNAL_EDGE_TYPES.has(comp.type)) {
+      if (comp.exposure === 'public' || comp.zone === 'internet' || comp.zone === 'dmz' || inDeg === 0) {
+        return 'external';
+      }
+    }
+    if (comp.zone === 'dmz' || comp.type === 'bastion' || comp.exposure === 'public') {
+      return 'dmz';
+    }
+    if (comp.zone === 'data' || comp.zone === 'cloud_control_plane' || DATA_CONTROL_TYPES.has(comp.type)) {
+      return 'internal_data';
+    }
+    return 'internal_app';
+  }
+
+  function computeDefaultNodePositions(visibleComps, forceReset = false) {
+    if (forceReset) state.topoNodePos.clear();
+    const arch = state.architecture || {};
+    const visibleIds = new Set(visibleComps.map((c) => c.id));
+    const inDegreeMap = new Map();
+    for (const edge of arch.edges || []) {
+      if (edge.source !== edge.target && visibleIds.has(edge.source) && visibleIds.has(edge.target)) {
+        inDegreeMap.set(edge.target, (inDegreeMap.get(edge.target) || 0) + 1);
+      }
+    }
+
+    const grouped = new Map();
+    for (const tier of TIER_ORDER) grouped.set(tier, []);
+    for (const comp of visibleComps) {
+      const tier = classifySecurityTier(comp, inDegreeMap);
+      grouped.get(tier).push(comp);
+    }
+
+    const activeTiers = Array.from(grouped.entries()).filter(([, list]) => list.length > 0);
+    const maxRows = Math.max(1, ...activeTiers.map(([, list]) => list.length));
+    const maxColH = maxRows * TOPO_NODE_H + Math.max(0, maxRows - 1) * TOPO_ROW_GAP;
+    const laneMeta = [];
+
+    activeTiers.forEach(([tierKey, comps], colIdx) => {
+      const x = colIdx * (TOPO_NODE_W + TOPO_COL_GAP);
+      const colH = comps.length * TOPO_NODE_H + Math.max(0, comps.length - 1) * TOPO_ROW_GAP;
+      const yOffset = Math.round((maxColH - colH) / 2);
+      comps.forEach((comp, rowIdx) => {
+        if (forceReset || !state.topoNodePos.has(comp.id)) {
+          state.topoNodePos.set(comp.id, {
+            x,
+            y: yOffset + rowIdx * (TOPO_NODE_H + TOPO_ROW_GAP),
+          });
+        }
+      });
+      laneMeta.push({
+        tierKey,
+        x: x - 16,
+        y: -42,
+        w: TOPO_NODE_W + 32,
+        h: maxColH + 62,
+      });
+    });
+    state.topoLanesMeta = laneMeta;
+  }
+
+  function getMalHitsByComponent() {
+    if (state.summary && state.summary.malicious_hits_by_component) {
+      const serverMap = state.summary.malicious_hits_by_component;
+      if (Object.keys(serverMap).length > 0 || state.summary.malicious_events === 0) {
+        return { ...serverMap };
+      }
+    }
+    const counts = {};
+    for (const ev of state.events) {
+      if (ev.isMalicious && ev.target && ev.target !== '-') {
+        counts[ev.target] = (counts[ev.target] || 0) + 1;
+      }
+    }
+    return counts;
+  }
+
+  function computeEdgeGeometry(srcPos, dstPos, curveOffset = 0) {
+    let x0;
+    let y0;
+    let cx1;
+    let cy1;
+    let cx2;
+    let cy2;
+    let x3;
+    let y3;
+
+    if (dstPos.x > srcPos.x + TOPO_NODE_W * 0.45) {
+      x0 = srcPos.x + TOPO_NODE_W;
+      y0 = srcPos.y + TOPO_NODE_H / 2 + curveOffset * 0.25;
+      x3 = dstPos.x;
+      y3 = dstPos.y + TOPO_NODE_H / 2 + curveOffset * 0.25;
+      const dx = Math.max(46, Math.abs(x3 - x0) * 0.48);
+      cx1 = x0 + dx;
+      cy1 = y0 + curveOffset;
+      cx2 = x3 - dx;
+      cy2 = y3 + curveOffset;
+    } else if (srcPos.x > dstPos.x + TOPO_NODE_W * 0.45) {
+      x0 = srcPos.x;
+      y0 = srcPos.y + TOPO_NODE_H / 2 + curveOffset * 0.25;
+      x3 = dstPos.x + TOPO_NODE_W;
+      y3 = dstPos.y + TOPO_NODE_H / 2 + curveOffset * 0.25;
+      const dx = Math.max(46, Math.abs(x0 - x3) * 0.48);
+      cx1 = x0 - dx;
+      cy1 = y0 + curveOffset;
+      cx2 = x3 + dx;
+      cy2 = y3 + curveOffset;
+    } else if (curveOffset < 0) {
+      x0 = srcPos.x;
+      y0 = srcPos.y + TOPO_NODE_H / 2;
+      x3 = dstPos.x;
+      y3 = dstPos.y + TOPO_NODE_H / 2;
+      const bulge = Math.min(95, 36 + Math.abs(y3 - y0) * 0.16 + Math.abs(curveOffset) * 0.7);
+      cx1 = x0 - bulge;
+      cy1 = y0;
+      cx2 = x3 - bulge;
+      cy2 = y3;
+    } else {
+      x0 = srcPos.x + TOPO_NODE_W;
+      y0 = srcPos.y + TOPO_NODE_H / 2;
+      x3 = dstPos.x + TOPO_NODE_W;
+      y3 = dstPos.y + TOPO_NODE_H / 2;
+      const bulge = Math.min(95, 36 + Math.abs(y3 - y0) * 0.16 + Math.abs(curveOffset) * 0.7);
+      cx1 = x0 + bulge;
+      cy1 = y0;
+      cx2 = x3 + bulge;
+      cy2 = y3;
+    }
+
+    const d = `M ${x0.toFixed(1)} ${y0.toFixed(1)} C ${cx1.toFixed(1)} ${cy1.toFixed(1)}, ${cx2.toFixed(1)} ${cy2.toFixed(1)}, ${x3.toFixed(1)} ${y3.toFixed(1)}`;
+    const lx = 0.125 * x0 + 0.375 * cx1 + 0.375 * cx2 + 0.125 * x3;
+    const ly = 0.125 * y0 + 0.375 * cy1 + 0.375 * cy2 + 0.125 * y3;
+    return { d, lx, ly };
+  }
+
+  function updateConnectedEdges(compId) {
+    for (const meta of state.topoEdgesMeta) {
+      if (meta.srcId !== compId && meta.dstId !== compId) continue;
+      const srcPos = state.topoNodePos.get(meta.srcId);
+      const dstPos = state.topoNodePos.get(meta.dstId);
+      if (!srcPos || !dstPos) continue;
+      const geom = computeEdgeGeometry(srcPos, dstPos, meta.curveOffset || 0);
+      if (meta.pathEl) meta.pathEl.setAttribute('d', geom.d);
+      if (meta.labelGroupEl) {
+        meta.labelGroupEl.setAttribute('transform', `translate(${geom.lx.toFixed(1)}, ${geom.ly.toFixed(1)})`);
+      }
+    }
+  }
+
+  function focusTopologyNode(compId) {
+    const pos = state.topoNodePos.get(compId);
+    const container = $('topology-container');
+    if (!pos || !container) return;
+    const cw = container.clientWidth || 900;
+    const ch = container.clientHeight || 600;
+    state.topoZoom = Math.min(2.0, Math.max(0.85, state.topoZoom || 1.0));
+    const cx = pos.x + TOPO_NODE_W / 2;
+    const cy = pos.y + TOPO_NODE_H / 2;
+    state.topoTx = cw / 2 - cx * state.topoZoom;
+    state.topoTy = ch / 2 - cy * state.topoZoom;
+    applyTopologyTransform();
+  }
+
+  function renderMiniMap() {
+    const mm = $('topo-minimap');
+    const container = $('topology-container');
+    if (!mm) return;
+    const visibleComps = getVisibleTopologyComponents();
+    if (visibleComps.length === 0) {
+      mm.innerHTML = '';
+      state.topoMinimapBounds = null;
+      return;
+    }
+
+    const cw = (container && container.clientWidth) || 900;
+    const ch = (container && container.clientHeight) || 600;
+    const k = state.topoZoom || 1;
+    const vx0 = -state.topoTx / k;
+    const vy0 = -state.topoTy / k;
+    const vw = cw / k;
+    const vh = ch / k;
+
+    let minX = vx0;
+    let minY = vy0;
+    let maxX = vx0 + vw;
+    let maxY = vy0 + vh;
+    for (const comp of visibleComps) {
+      const p = state.topoNodePos.get(comp.id);
+      if (!p) continue;
+      minX = Math.min(minX, p.x - 18);
+      minY = Math.min(minY, p.y - 46);
+      maxX = Math.max(maxX, p.x + TOPO_NODE_W + 18);
+      maxY = Math.max(maxY, p.y + TOPO_NODE_H + 20);
+    }
+
+    const pad = 60;
+    minX -= pad;
+    minY -= pad;
+    maxX += pad;
+    maxY += pad;
+    const mmW = 180;
+    const mmH = 116;
+    const spanX = Math.max(1, maxX - minX);
+    const spanY = Math.max(1, maxY - minY);
+    const scale = Math.min((mmW - 12) / spanX, (mmH - 12) / spanY);
+    const offX = (mmW - spanX * scale) / 2;
+    const offY = (mmH - spanY * scale) / 2;
+
+    state.topoMinimapBounds = { minX, minY, scale, offX, offY, mmW, mmH };
+
+    const malHits = getMalHitsByComponent();
+    const parts = [];
+    for (const comp of visibleComps) {
+      const p = state.topoNodePos.get(comp.id);
+      if (!p) continue;
+      const rx = offX + (p.x - minX) * scale;
+      const ry = offY + (p.y - minY) * scale;
+      const rw = Math.max(5, TOPO_NODE_W * scale);
+      const rh = Math.max(3, TOPO_NODE_H * scale);
+      const st = ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app;
+      const fill = (malHits[comp.id] || 0) > 0 ? 'var(--rose)' : st.color;
+      parts.push(`<rect x="${rx.toFixed(1)}" y="${ry.toFixed(1)}" width="${rw.toFixed(1)}" height="${rh.toFixed(1)}" rx="2" fill="${fill}" opacity="0.82"/>`);
+    }
+
+    const vrx = offX + (vx0 - minX) * scale;
+    const vry = offY + (vy0 - minY) * scale;
+    const vrw = Math.max(8, vw * scale);
+    const vrh = Math.max(6, vh * scale);
+    parts.push(`<rect class="minimap-viewport" x="${vrx.toFixed(1)}" y="${vry.toFixed(1)}" width="${vrw.toFixed(1)}" height="${vrh.toFixed(1)}" rx="2"/>`);
+    mm.innerHTML = parts.join('');
+  }
+
+  function applyTopologyTransform() {
+    const svg = $('topology-svg');
+    const container = $('topology-container');
+    state.topoZoom = Math.min(3.0, Math.max(0.25, state.topoZoom));
+    const vp = svg ? svg.querySelector('#topo-viewport') : null;
+    if (vp) {
+      vp.setAttribute(
+        'transform',
+        `translate(${state.topoTx.toFixed(1)}, ${state.topoTy.toFixed(1)}) scale(${state.topoZoom.toFixed(4)})`
+      );
+    }
+    const zoomLabel = $('topo-zoom-label');
+    if (zoomLabel) {
+      zoomLabel.textContent = `${Math.round(state.topoZoom * 100)}%`;
+    }
+    if (container) {
+      const step = Math.max(8, Math.min(56, 20 * state.topoZoom));
+      container.style.backgroundSize = `${step.toFixed(1)}px ${step.toFixed(1)}px`;
+      container.style.backgroundPosition = `${(state.topoTx % step).toFixed(1)}px ${(state.topoTy % step).toFixed(1)}px`;
+    }
+    renderMiniMap();
+  }
+
+  function fitTopologyView() {
+    const container = $('topology-container');
+    const visibleComps = getVisibleTopologyComponents();
+    if (visibleComps.length === 0) {
+      state.topoZoom = 1.0;
+      state.topoTx = 0;
+      state.topoTy = 0;
+      applyTopologyTransform();
+      return;
+    }
+
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (const comp of visibleComps) {
+      const p = state.topoNodePos.get(comp.id);
+      if (!p) continue;
+      minX = Math.min(minX, p.x - 18);
+      minY = Math.min(minY, p.y - 46);
+      maxX = Math.max(maxX, p.x + TOPO_NODE_W + 18);
+      maxY = Math.max(maxY, p.y + TOPO_NODE_H + 20);
+    }
+    if (!Number.isFinite(minX)) return;
+
+    const cw = (container && container.clientWidth > 0) ? container.clientWidth : 900;
+    const ch = (container && container.clientHeight > 0) ? container.clientHeight : 600;
+    const contentW = Math.max(100, maxX - minX);
+    const contentH = Math.max(100, maxY - minY);
+    const padW = 96;
+    const padH = 128;
+    const scale = Math.min(1.1, Math.max(0.35, Math.min((cw - padW) / contentW, (ch - padH) / contentH)));
+    const cx = (minX + maxX) / 2;
+    const cy = (minY + maxY) / 2;
+    state.topoZoom = scale;
+    state.topoTx = cw / 2 - cx * scale;
+    state.topoTy = ch / 2 - cy * scale;
+    applyTopologyTransform();
+  }
+
+  function zoomTopologyAt(factor, clientX = null, clientY = null) {
+    const container = $('topology-container');
+    const rect = container ? container.getBoundingClientRect() : null;
+    const cw = rect && rect.width > 0 ? rect.width : 900;
+    const ch = rect && rect.height > 0 ? rect.height : 600;
+    const mx = (clientX !== null && rect) ? (clientX - rect.left) : cw / 2;
+    const my = (clientY !== null && rect) ? (clientY - rect.top) : ch / 2;
+
+    const prevK = state.topoZoom || 1.0;
+    const nextK = Math.min(3.0, Math.max(0.25, prevK * factor));
+    const wx = (mx - state.topoTx) / prevK;
+    const wy = (my - state.topoTy) / prevK;
+    state.topoZoom = nextK;
+    state.topoTx = mx - wx * nextK;
+    state.topoTy = my - wy * nextK;
+    applyTopologyTransform();
+  }
+
+  function renderTopology(options = {}) {
+    const svg = $('topology-svg');
+    const container = $('topology-container');
+    const arch = state.architecture;
+    state.topoEdgesMeta = [];
+    if (!arch || !Array.isArray(arch.components) || arch.components.length === 0) {
+      svg.innerHTML = '<text x="50%" y="50%" fill="var(--text-muted)" text-anchor="middle" font-size="14">No topology components parsed yet.</text>';
+      renderMiniMap();
+      return;
+    }
+
+    const visibleComps = getVisibleTopologyComponents();
+    computeDefaultNodePositions(visibleComps, Boolean(options.resetLayout));
+
+    const malHitsByComp = getMalHitsByComponent();
+
+    const compById = new Map(visibleComps.map((c) => [c.id, c]));
+    const defsHtml = `
+      <defs>
+        <filter id="node-shadow" x="-10%" y="-10%" width="120%" height="125%">
+          <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#09090b" flood-opacity="0.08"/>
+        </filter>
+        <marker id="arrow-default" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--edge-arrow)"/>
+        </marker>
+        <marker id="arrow-public" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--amber)"/>
+        </marker>
+        <marker id="arrow-app" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--accent)"/>
+        </marker>
+        <marker id="arrow-internal" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--emerald)"/>
+        </marker>
+        <marker id="arrow-threat" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--rose)"/>
+        </marker>
+      </defs>
+    `;
+
+    const edgeParts = [];
+    const pendingEdges = [];
+    const pairCounts = new Map();
+    for (const edge of arch.edges || []) {
+      if (edge.source === edge.target) continue;
+      if (!compById.has(edge.source) || !compById.has(edge.target)) continue;
+      const pairKey = [edge.source, edge.target].sort().join('||');
+      pairCounts.set(pairKey, (pairCounts.get(pairKey) || 0) + 1);
+    }
+    const pairSeen = new Map();
+
+    (arch.edges || []).forEach((edge, idx) => {
+      const srcPos = state.topoNodePos.get(edge.source);
+      const dstPos = state.topoNodePos.get(edge.target);
+      const srcComp = compById.get(edge.source);
+      const dstComp = compById.get(edge.target);
+      if (!srcPos || !dstPos || !srcComp || !dstComp || edge.source === edge.target) return;
+
+      const pairKey = [edge.source, edge.target].sort().join('||');
+      const totalPair = pairCounts.get(pairKey) || 1;
+      const seenIdx = pairSeen.get(pairKey) || 0;
+      pairSeen.set(pairKey, seenIdx + 1);
+      const curveOffset = totalPair > 1 ? (seenIdx - (totalPair - 1) / 2) * 32 : 0;
+
+      const isThreatEdge = (malHitsByComp[edge.source] || 0) > 0 && (malHitsByComp[edge.target] || 0) > 0;
+      let edgeKind = 'default';
+      if (isThreatEdge) edgeKind = 'threat';
+      else if (srcComp.zone === 'dmz' || srcComp.exposure === 'public') edgeKind = 'public';
+      else if (srcComp.zone === 'private_app' || dstComp.zone === 'data') edgeKind = 'app';
+      else if (srcComp.zone === 'corporate' || srcComp.zone === 'management') edgeKind = 'internal';
+
+      const geom = computeEdgeGeometry(srcPos, dstPos, curveOffset);
+      const edgeCls = edgeKind === 'default' ? 'topo-edge' : `topo-edge edge-${edgeKind}`;
+      edgeParts.push(
+        `<path id="topo-edge-path-${idx}" class="${edgeCls}" d="${geom.d}" marker-end="url(#arrow-${edgeKind})"/>`
+      );
+      if (edge.protocol) {
+        const labelTxt = String(edge.protocol);
+        const pillW = Math.max(28, labelTxt.length * 6.5 + 12);
+        edgeParts.push(
+          `<g id="topo-edge-label-${idx}" transform="translate(${geom.lx.toFixed(1)}, ${geom.ly.toFixed(1)})">` +
+            `<rect class="topo-edge-pill" x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="18" rx="9"/>` +
+            `<text class="topo-edge-label" x="0" y="3.5" text-anchor="middle">${escapeHtml(labelTxt)}</text>` +
+          '</g>'
+        );
+      }
+      pendingEdges.push({ idx, srcId: edge.source, dstId: edge.target, curveOffset, hasLabel: Boolean(edge.protocol), isThreatEdge });
+    });
+
+    const nodeParts = [];
+    for (const comp of visibleComps) {
+      const pos = state.topoNodePos.get(comp.id);
+      if (!pos) continue;
+      const hits = malHitsByComp[comp.id] || 0;
+      const isSelected = state.selectedNodeId === comp.id;
+      const isPublic = comp.exposure === 'public';
+      const role = getDeviceRole(comp);
+      const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
+      const isAppliance = role === 'network';
+      const fleetCount = getComponentFleetCount(comp.id);
+      const tier = classifySecurityTier(comp, null);
+      const tagText = isAppliance
+        ? (tier === 'external' ? 'NET · EDGE' : 'NET · DMZ')
+        : `${roleSt.tag} · ${(ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app).tag}`;
+      const zoneCls = comp.zone ? `zone-${escapeHtml(comp.zone)}` : '';
+      const cls = [
+        'topo-node',
+        zoneCls,
+        isAppliance ? 'topo-node-appliance' : '',
+        isPublic ? 'exposed' : '',
+        hits > 0 ? 'threatened' : '',
+        isSelected ? 'selected' : '',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const rawName = comp.name || comp.id;
+      const label = rawName.length > 21 ? `${rawName.slice(0, 20)}…` : rawName;
+      const rawSub = `${comp.type} · ${comp.ip_address || '-'}`;
+      const sub = rawSub.length > 29 ? `${rawSub.slice(0, 28)}…` : rawSub;
+
+      nodeParts.push(`<g class="${cls}" data-node-id="${escapeHtml(comp.id)}" transform="translate(${pos.x.toFixed(1)}, ${pos.y.toFixed(1)})">`);
+      nodeParts.push(`<title>${escapeHtml(rawName)} (${escapeHtml(roleSt.tag)} ×${fleetCount} · ${escapeHtml(comp.zone)} / ${escapeHtml(comp.exposure)}) — Drag to reposition</title>`);
+      if (fleetCount > 1) {
+        nodeParts.push(`<rect class="topo-node-stack" x="5" y="5" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="10"/>`);
+      }
+      nodeParts.push(`<rect class="node-box topo-node-bg" x="0" y="0" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="${isAppliance ? '4' : '10'}" filter="url(#node-shadow)"/>`);
+      // Header row: device-role icon box + role/zone tag + fleet count & ATK pills
+      nodeParts.push(`<rect x="10" y="10" width="22" height="22" rx="${isAppliance ? '3' : '6'}" fill="${roleSt.bg}" stroke="${roleSt.color}" stroke-width="1.2"/>`);
+      nodeParts.push(`<text x="21" y="24.5" fill="${roleSt.color}" font-size="11" font-weight="800" text-anchor="middle">${escapeHtml(roleSt.glyph)}</text>`);
+      nodeParts.push(`<text class="node-zone-tag" x="38" y="24.5" fill="${roleSt.color}">${escapeHtml(tagText)}</text>`);
+
+      const fleetStr = `×${fleetCount}`;
+      const fleetW = Math.max(28, fleetStr.length * 6.5 + 10);
+      const fleetX = TOPO_NODE_W - fleetW - 10;
+      const scaledCls = fleetCount > 1 ? ' is-scaled' : '';
+      nodeParts.push(`<rect class="topo-fleet-pill${scaledCls}" x="${fleetX.toFixed(1)}" y="12" width="${fleetW.toFixed(1)}" height="17" rx="5"/>`);
+      nodeParts.push(`<text class="topo-fleet-text${scaledCls}" x="${(fleetX + fleetW / 2).toFixed(1)}" y="23.5" text-anchor="middle">${escapeHtml(fleetStr)}</text>`);
+
+      if (hits > 0) {
+        const atkW = 46;
+        const atkX = TOPO_NODE_W - atkW - 10;
+        nodeParts.push(`<rect class="topo-badge-atk" x="${atkX}" y="38" width="${atkW}" height="16" rx="5"/>`);
+        nodeParts.push(`<text class="topo-badge-atk-text" x="${atkX + atkW / 2}" y="49" text-anchor="middle">${hits} ATK</text>`);
+      }
+      // Body row: Title + subtitle
+      nodeParts.push(`<text class="topo-title" x="12" y="51">${escapeHtml(label)}</text>`);
+      nodeParts.push(`<text class="topo-sub" x="12" y="70">${escapeHtml(sub)}</text>`);
+      // React Flow left & right port handles
+      nodeParts.push(`<circle class="node-handle" cx="0" cy="${TOPO_NODE_H / 2}" r="4.5"/>`);
+      nodeParts.push(`<circle class="node-handle" cx="${TOPO_NODE_W}" cy="${TOPO_NODE_H / 2}" r="4.5"/>`);
+      nodeParts.push('</g>');
+    }
+
+    const laneParts = (state.topoLanesMeta || []).map((lane) => {
+      const title = t(`graph.lane.${lane.tierKey}`);
+      return (
+        `<g class="topo-lane">` +
+          `<rect class="topo-lane-bg lane-${escapeHtml(lane.tierKey)}" x="${lane.x.toFixed(1)}" y="${lane.y.toFixed(1)}" width="${lane.w.toFixed(1)}" height="${lane.h.toFixed(1)}" rx="14"/>` +
+          `<text class="topo-lane-title" x="${(lane.x + 14).toFixed(1)}" y="${(lane.y + 22).toFixed(1)}">${escapeHtml(title)}</text>` +
+        '</g>'
+      );
+    });
+
+    stopTopologyFlowAnimation();
+    svg.innerHTML = `${defsHtml}<g id="topo-viewport"><g id="topo-lanes">${laneParts.join('')}</g><g id="topo-edges">${edgeParts.join('')}</g><g id="topo-nodes">${nodeParts.join('')}</g><g id="topo-anim-layer"></g></g>`;
+
+    state.topoEdgesMeta = pendingEdges.map((p) => ({
+      srcId: p.srcId,
+      dstId: p.dstId,
+      curveOffset: p.curveOffset || 0,
+      isThreatEdge: Boolean(p.isThreatEdge),
+      pathEl: svg.querySelector(`#topo-edge-path-${p.idx}`),
+      labelGroupEl: p.hasLabel ? svg.querySelector(`#topo-edge-label-${p.idx}`) : null,
+    }));
+
+    svg.querySelectorAll('.topo-node').forEach((el) => {
+      el.addEventListener('click', () => {
+        if (state.topoSuppressClick) return;
+        const nodeId = el.getAttribute('data-node-id');
+        state.selectedNodeId = nodeId;
+        svg.querySelectorAll('.topo-node').forEach((n) => {
+          n.classList.toggle('selected', n.getAttribute('data-node-id') === nodeId);
+        });
+        renderNodeInspector();
+      });
+    });
+
+    if (options.fit || (state.topoNeedsFit && container && container.clientWidth > 0)) {
+      state.topoNeedsFit = false;
+      fitTopologyView();
+    } else {
+      applyTopologyTransform();
+    }
+    renderNodeInspector();
+  }
+
+  function stopTopologyFlowAnimation(hideHud = true) {
+    if (state.topoFlowAnimId !== null) {
+      cancelAnimationFrame(state.topoFlowAnimId);
+      state.topoFlowAnimId = null;
+    }
+    if (state.pbTimer !== null) {
+      clearTimeout(state.pbTimer);
+      state.pbTimer = null;
+    }
+    state.pbPaused = false;
+    const svg = $('topology-svg');
+    if (svg) {
+      const layer = svg.querySelector('#topo-anim-layer');
+      if (layer && hideHud) layer.innerHTML = '';
+      svg.querySelectorAll('.topo-edge.sim-edge-active').forEach((el) => el.classList.remove('sim-edge-active'));
+      svg.querySelectorAll('.topo-node.sim-node-active-hit').forEach((el) => el.classList.remove('sim-node-active-hit'));
+    }
+    if (hideHud) {
+      const hud = $('topo-playback-hud');
+      if (hud) hud.classList.add('hidden');
+      state.pbSteps = [];
+      state.pbIdx = -1;
+    }
+    const replayBtn = $('btn-replay-flow');
+    if (replayBtn) {
+      replayBtn.classList.remove('is-playing');
+      replayBtn.textContent = t('graph.replay');
+    }
+    const pauseBtn = $('btn-pb-pause');
+    if (pauseBtn) pauseBtn.innerHTML = '&#9208;';
+  }
+
+  function buildAttackPlaybackSteps() {
+    const malEvents = (state.events || [])
+      .filter((ev) => ev.isMalicious && ev.target && state.topoNodePos.has(ev.target))
+      .slice()
+      .sort((a, b) => (a.tsMs || 0) - (b.tsMs || 0));
+
+    const steps = [];
+    const lastNodeByActor = new Map();
+    const seenDedup = new Set();
+
+    for (const ev of malEvents) {
+      const prevNode = lastNodeByActor.get(ev.actor) || null;
+      const dedupKey = `${ev.actor}|${prevNode || 'START'}|${ev.target}|${ev.mitre || ev.action}`;
+      if (seenDedup.has(dedupKey)) {
+        lastNodeByActor.set(ev.actor, ev.target);
+        continue;
+      }
+      seenDedup.add(dedupKey);
+      steps.push({
+        stepNum: steps.length + 1,
+        actor: ev.actor,
+        srcId: prevNode,
+        dstId: ev.target,
+        isOrigin: prevNode === null,
+        tsStr: ev.tsStr ? ev.tsStr.slice(11, 19) : '--:--:--',
+        mitre: ev.mitre || '',
+        tactic: ev.tactic || '',
+        action: ev.action || '',
+        source: ev.source || '',
+      });
+      lastNodeByActor.set(ev.actor, ev.target);
+      if (steps.length >= 18) break;
+    }
+    return steps;
+  }
+
+  function buildPlaybackPathD(srcPos, dstPos, isOrigin) {
+    if (isOrigin || !srcPos) {
+      const x1 = dstPos.x;
+      const y1 = dstPos.y + TOPO_NODE_H / 2;
+      const x0 = x1 - 76;
+      const y0 = y1;
+      return `M ${x0.toFixed(1)} ${y0.toFixed(1)} L ${x1.toFixed(1)} ${y1.toFixed(1)}`;
+    }
+    if (srcPos.x === dstPos.x && srcPos.y === dstPos.y) return null;
+    const geom = computeEdgeGeometry(srcPos, dstPos, -18);
+    return geom.d;
+  }
+
+  function renderPlaybackUpToStep(targetIdx, animateCurrent = true) {
+    const svg = $('topology-svg');
+    const steps = state.pbSteps;
+    if (!svg || !steps || steps.length === 0) return;
+    const layer = svg.querySelector('#topo-anim-layer');
+    if (!layer) return;
+
+    if (state.topoFlowAnimId !== null) {
+      cancelAnimationFrame(state.topoFlowAnimId);
+      state.topoFlowAnimId = null;
+    }
+
+    const SVG_NS = 'http://www.w3.org/2000/svg';
+    layer.innerHTML = '';
+    svg.querySelectorAll('.topo-node.sim-node-active-hit').forEach((el) => el.classList.remove('sim-node-active-hit'));
+
+    const idx = Math.max(0, Math.min(steps.length - 1, targetIdx));
+    state.pbIdx = idx;
+    const cur = steps[idx];
+
+    // Draw all past & current trails + numbered step badges on nodes
+    const badgeCountPerNode = new Map();
+    let activeTrailEl = null;
+
+    for (let i = 0; i <= idx; i++) {
+      const s = steps[i];
+      const srcPos = s.srcId ? state.topoNodePos.get(s.srcId) : null;
+      const dstPos = state.topoNodePos.get(s.dstId);
+      if (!dstPos) continue;
+      const isCurrent = i === idx;
+
+      const d = buildPlaybackPathD(srcPos, dstPos, s.isOrigin);
+      if (d) {
+        const trail = document.createElementNS(SVG_NS, 'path');
+        trail.setAttribute('d', d);
+        trail.setAttribute('class', isCurrent ? 'sim-attack-trail' : 'sim-attack-trail is-past');
+        trail.setAttribute('marker-end', 'url(#arrow-threat)');
+        layer.appendChild(trail);
+        if (isCurrent) activeTrailEl = trail;
+
+        if (s.isOrigin) {
+          const ox = dstPos.x - 76;
+          const oy = dstPos.y + TOPO_NODE_H / 2;
+          const pillW = 64;
+          const originRect = document.createElementNS(SVG_NS, 'rect');
+          originRect.setAttribute('x', (ox - pillW / 2).toFixed(1));
+          originRect.setAttribute('y', (oy - 22).toFixed(1));
+          originRect.setAttribute('width', String(pillW));
+          originRect.setAttribute('height', '16');
+          originRect.setAttribute('rx', '8');
+          originRect.setAttribute('class', 'sim-origin-pill');
+          layer.appendChild(originRect);
+
+          const originTxt = document.createElementNS(SVG_NS, 'text');
+          originTxt.setAttribute('x', ox.toFixed(1));
+          originTxt.setAttribute('y', (oy - 11).toFixed(1));
+          originTxt.setAttribute('text-anchor', 'middle');
+          originTxt.setAttribute('class', 'sim-origin-text');
+          originTxt.textContent = t('graph.pb_origin');
+          layer.appendChild(originTxt);
+        }
+      }
+
+      // Stamp numbered badge (#1, #2, ...) on destination node
+      const prevBadges = badgeCountPerNode.get(s.dstId) || 0;
+      badgeCountPerNode.set(s.dstId, prevBadges + 1);
+      const bx = dstPos.x + 10 + prevBadges * 22;
+      const by = dstPos.y - 2;
+
+      const circ = document.createElementNS(SVG_NS, 'circle');
+      circ.setAttribute('cx', bx.toFixed(1));
+      circ.setAttribute('cy', by.toFixed(1));
+      circ.setAttribute('r', '10');
+      circ.setAttribute('class', s.isOrigin ? 'sim-step-badge-bg is-origin' : 'sim-step-badge-bg');
+      layer.appendChild(circ);
+
+      const numTxt = document.createElementNS(SVG_NS, 'text');
+      numTxt.setAttribute('x', bx.toFixed(1));
+      numTxt.setAttribute('y', (by + 3.5).toFixed(1));
+      numTxt.setAttribute('text-anchor', 'middle');
+      numTxt.setAttribute('class', 'sim-step-badge-text');
+      numTxt.textContent = String(s.stepNum);
+      layer.appendChild(numTxt);
+    }
+
+    // Highlight active target node
+    const dstNodeEl = svg.querySelector(`.topo-node[data-node-id="${CSS.escape(cur.dstId)}"]`);
+    if (dstNodeEl) dstNodeEl.classList.add('sim-node-active-hit');
+
+    // Update Playback HUD
+    const hud = $('topo-playback-hud');
+    if (hud) hud.classList.remove('hidden');
+    $('pb-step-badge').textContent = `STEP ${idx + 1} / ${steps.length}`;
+    $('pb-time').textContent = `${cur.tsStr} UTC`;
+    const techInfo = cur.mitre ? getTechniqueInfo(cur.mitre) : null;
+    $('pb-mitre').textContent = cur.mitre
+      ? `${cur.mitre} · ${techInfo ? techInfo.name : cur.tactic}`
+      : (cur.tactic || cur.source);
+
+    if (cur.isOrigin) {
+      $('pb-route').textContent = `[${t('graph.pb_origin')}]  →  #${cur.stepNum} ${cur.dstId}`;
+    } else if (cur.srcId === cur.dstId) {
+      $('pb-route').textContent = `#${cur.stepNum} ${cur.dstId}  ${t('graph.pb_same_host')}`;
+    } else {
+      $('pb-route').textContent = `${cur.srcId}  →  #${cur.stepNum} ${cur.dstId}`;
+    }
+    $('pb-desc').textContent = `${cur.actor} · ${cur.action} (${cur.source})`;
+    $('pb-bar').style.width = `${Math.round(((idx + 1) / steps.length) * 100)}%`;
+
+    // Animate traveling crimson packet + arrival impact ring
+    const dstPos = state.topoNodePos.get(cur.dstId);
+    const spawnRing = () => {
+      if (!dstPos) return;
+      const ring = document.createElementNS(SVG_NS, 'circle');
+      ring.setAttribute('cx', (dstPos.x + TOPO_NODE_W / 2).toFixed(1));
+      ring.setAttribute('cy', (dstPos.y + TOPO_NODE_H / 2).toFixed(1));
+      ring.setAttribute('r', '34');
+      ring.setAttribute('class', 'sim-impact-ring');
+      layer.appendChild(ring);
+      setTimeout(() => ring.remove(), 860);
+    };
+
+    if (animateCurrent && activeTrailEl && typeof activeTrailEl.getTotalLength === 'function') {
+      const len = activeTrailEl.getTotalLength();
+      if (Number.isFinite(len) && len > 1) {
+        const dot = document.createElementNS(SVG_NS, 'circle');
+        dot.setAttribute('r', '6');
+        dot.setAttribute('class', 'sim-packet-threat');
+        layer.appendChild(dot);
+
+        const startT = performance.now();
+        const dur = 720;
+        const tick = (now) => {
+          const p = Math.min(1, (now - startT) / dur);
+          const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+          const pt = activeTrailEl.getPointAtLength(eased * len);
+          dot.setAttribute('cx', pt.x.toFixed(1));
+          dot.setAttribute('cy', pt.y.toFixed(1));
+          if (p < 1) {
+            state.topoFlowAnimId = requestAnimationFrame(tick);
+          } else {
+            state.topoFlowAnimId = null;
+            dot.remove();
+            spawnRing();
+          }
+        };
+        state.topoFlowAnimId = requestAnimationFrame(tick);
+      } else {
+        spawnRing();
+      }
+    } else if (animateCurrent) {
+      spawnRing();
+    }
+  }
+
+  function scheduleNextPlaybackStep() {
+    if (state.pbTimer !== null) {
+      clearTimeout(state.pbTimer);
+      state.pbTimer = null;
+    }
+    if (state.pbPaused || state.pbSteps.length === 0) return;
+    if (state.pbIdx >= state.pbSteps.length - 1) {
+      const replayBtn = $('btn-replay-flow');
+      if (replayBtn) {
+        replayBtn.classList.remove('is-playing');
+        replayBtn.textContent = t('graph.replay');
+      }
+      const pauseBtn = $('btn-pb-pause');
+      if (pauseBtn) pauseBtn.innerHTML = '&#9654;';
+      return;
+    }
+    state.pbTimer = setTimeout(() => {
+      state.pbTimer = null;
+      if (state.pbPaused) return;
+      renderPlaybackUpToStep(state.pbIdx + 1, true);
+      scheduleNextPlaybackStep();
+    }, 1150);
+  }
+
+  function playTopologyFlowAnimation() {
+    stopTopologyFlowAnimation(true);
+    const steps = buildAttackPlaybackSteps();
+    if (steps.length === 0) {
+      const hud = $('topo-playback-hud');
+      if (hud) {
+        hud.classList.remove('hidden');
+        $('pb-step-badge').textContent = '0 / 0';
+        $('pb-time').textContent = '';
+        $('pb-mitre').textContent = '';
+        $('pb-route').textContent = t('graph.pb_no_attack');
+        $('pb-desc').textContent = '';
+        $('pb-bar').style.width = '0%';
+      }
+      return;
+    }
+
+    state.pbSteps = steps;
+    state.pbPaused = false;
+    const replayBtn = $('btn-replay-flow');
+    if (replayBtn) {
+      replayBtn.classList.add('is-playing');
+      replayBtn.textContent = t('graph.replaying');
+    }
+    const pauseBtn = $('btn-pb-pause');
+    if (pauseBtn) pauseBtn.innerHTML = '&#9208;';
+
+    renderPlaybackUpToStep(0, true);
+    scheduleNextPlaybackStep();
+  }
+
+  function renderNodeInspector() {
+    const pane = $('node-inspector');
+    const arch = state.architecture;
+    if (!arch || !state.selectedNodeId) {
+      pane.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
+      return;
+    }
+    const comp = (arch.components || []).find((c) => c.id === state.selectedNodeId);
+    if (!comp) return;
+    const inbound = (arch.edges || []).filter((e) => e.target === comp.id).map((e) => `${e.source} (${e.protocol})`);
+    const outbound = (arch.edges || []).filter((e) => e.source === comp.id).map((e) => `${e.target} (${e.protocol})`);
+    const malHits = getMalHitsByComponent();
+    const malCount = malHits[comp.id] || 0;
+    const role = getDeviceRole(comp);
+    const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
+    const roleLabel = (roleSt.label && (roleSt.label[state.lang] || roleSt.label.en)) || roleSt.tag;
+    const fleetCount = getComponentFleetCount(comp.id);
+    const presetName = (state.fleet && state.fleet.preset) || $('scale-preset').value || 'tiny';
+
+    pane.innerHTML = `
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fleet'))}</span><strong class="mono">${escapeHtml(t('insp.fleet_val', { n: fleetCount, preset: presetName }))}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(comp.type)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fqdn'))}</span><span class="mono">${escapeHtml(comp.fqdn || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.vendor'))}</span><span>${escapeHtml(comp.vendor || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.exposure'))}</span><span>${comp.exposure === 'public' ? escapeHtml(t('insp.public')) : escapeHtml(comp.exposure)}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.hits'))}</span><strong class="mono">${malCount}</strong></div>
+      <div><span class="kv-key">${escapeHtml(t('insp.sources'))}</span><div class="muted mono">${escapeHtml((comp.log_sources || []).join(', ') || '-')}</div></div>
+      <div><span class="kv-key">${escapeHtml(t('insp.inbound'))}</span><div class="muted">${escapeHtml(inbound.join(', ') || t('insp.none'))}</div></div>
+      <div><span class="kv-key">${escapeHtml(t('insp.outbound'))}</span><div class="muted">${escapeHtml(outbound.join(', ') || t('insp.none'))}</div></div>
+    `;
+  }
+
+
+    return {
+      DEVICE_ROLE_STYLE,
+      getDeviceRole,
+      getComponentFleetCount,
+      renderZoneFilters,
+      renderTopology,
+      renderNodeInspector,
+      updateConnectedEdges,
+      renderMiniMap,
+      applyTopologyTransform,
+      fitTopologyView,
+      zoomTopologyAt,
+      focusTopologyNode,
+      stopTopologyFlowAnimation,
+      renderPlaybackUpToStep,
+      scheduleNextPlaybackStep,
+      playTopologyFlowAnimation,
+    };
+  };
+})(window);

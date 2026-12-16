@@ -16,7 +16,12 @@ from pydantic import BaseModel, Field
 from archsim import __version__
 from archsim.api.llm_routes import redact_url_for_health
 from archsim.api.llm_routes import router as llm_router
-from archsim.api.simulation_helpers import build_simulation_campaigns, compute_fleet_sizing
+from archsim.api.replay_routes import router as replay_router
+from archsim.api.simulation_helpers import (
+    build_candidate_strategies,
+    build_simulation_campaigns,
+    compute_fleet_sizing,
+)
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
 from archsim.llm import LLMConfig, LLMError
@@ -25,11 +30,12 @@ from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.natural_language import generate_topology_with_harness
 from archsim.predictor import predict_actors
+from archsim.scoring import apply_llm_judge_to_scores, score_simulation_candidate
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     generate_custom_scenario_from_prompt,
-    generate_scenario_with_harness,
+    generate_scenarios_best_of_n,
     load_custom_scenarios_yaml,
 )
 from archsim.verifier import VerificationReport, verify_attack_events, verify_topology
@@ -60,6 +66,7 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 EXAMPLES_DIR = _find_default_examples_dir()
 app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(llm_router)
+app.include_router(replay_router)
 
 
 @app.middleware("http")
@@ -149,6 +156,7 @@ class _BaseSimulateRequest(BaseModel):
 class SimulateRequest(_BaseSimulateRequest):
     max_events_returned: int = Field(default=1000, ge=1, le=20000)
     include_architecture: bool = False
+    candidates: int = Field(default=1, ge=1, le=5)
 
 
 class StreamSimulateRequest(_BaseSimulateRequest):
@@ -163,6 +171,7 @@ class ScenarioCompileRequest(BaseModel):
     content: str | None = Field(default=None, max_length=512_000)
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
+    num_candidates: int = Field(default=3, ge=1, le=5)
     use_llm: bool = True
     strict_llm: bool = False
 
@@ -377,13 +386,15 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
 
     compiled: dict[str, CustomAttackScenario] = {}
     prompt_report: VerificationReport | None = None
+    ranked_candidates: list[dict[str, Any]] = []
     try:
         if req.yaml_content:
             compiled.update(load_custom_scenarios_yaml(req.yaml_content))
         if req.prompt:
-            sc_obj, prompt_report = generate_scenario_with_harness(
+            sc_obj, prompt_report, ranked_candidates = generate_scenarios_best_of_n(
                 req.prompt,
                 spec,
+                num_candidates=req.num_candidates,
                 use_llm=req.use_llm,
                 allow_fallback=not req.strict_llm,
             )
@@ -402,6 +413,9 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
     }
     if prompt_report is not None:
         out["verification"] = prompt_report.model_dump(mode="json")
+    if ranked_candidates:
+        out["candidates"] = ranked_candidates
+        out["best_score"] = ranked_candidates[0]["score"]
     return out
 
 
@@ -446,44 +460,125 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
         use_llm=req.use_llm,
         strict_llm=req.strict_llm,
     )
+    topo_verify = verify_topology(spec)
+
+    # Cap multi-candidate execution on very large enterprise runs to keep latency responsive
+    est_actors = req.scale.total_actors or SCALE_PRESET_TOTALS.get(req.scale.preset, 250)
+    num_runs = 1 if est_actors > 500 else req.candidates
+    strategies = build_candidate_strategies(
+        spec,
+        req.scale,
+        num_runs,
+        has_custom_scenarios=bool(custom_map),
+    )
+
+    evaluated: list[dict[str, Any]] = []
     try:
-        events_slice: list[SecurityEvent] = []
-        malicious_for_verify: list[SecurityEvent] = []
-        with stream_telemetry(
-            spec,
-            req.scale,
-            use_llm=req.use_llm,
-            allow_fallback=not req.strict_llm,
-            custom_scenarios=custom_map or None,
-        ) as stream:
-            for ev in stream:
-                if len(events_slice) < req.max_events_returned:
-                    events_slice.append(ev)
-                if ev.labels.get("is_malicious") and len(malicious_for_verify) < 2000:
-                    malicious_for_verify.append(ev)
-        summary = stream.summary or stream.current_summary()
-        cohorts = stream.prediction.cohorts
-        fleet = compute_fleet_sizing(spec, stream.prediction)
+        for strat in strategies:
+            run_seed = strat["seed"]
+            run_scale = strat["scale"]
+            events_slice: list[SecurityEvent] = []
+            malicious_for_verify: list[SecurityEvent] = []
+            with stream_telemetry(
+                spec,
+                run_scale,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+                custom_scenarios=custom_map or None,
+            ) as stream:
+                for ev in stream:
+                    if len(events_slice) < req.max_events_returned:
+                        events_slice.append(ev)
+                    if ev.labels.get("is_malicious") and len(malicious_for_verify) < 2000:
+                        malicious_for_verify.append(ev)
+            summary = stream.summary or stream.current_summary()
+            cohorts = stream.prediction.cohorts
+            fleet = compute_fleet_sizing(spec, stream.prediction)
+            attack_verify = verify_attack_events(spec, malicious_for_verify)
+            campaigns = build_simulation_campaigns(spec, malicious_for_verify, strip_labels=req.strip_labels)
+            score = score_simulation_candidate(spec, summary, campaigns, topo_verify, attack_verify)
+            evaluated.append(
+                {
+                    "strategy_id": strat["strategy_id"],
+                    "label_en": strat["label_en"],
+                    "label_ko": strat["label_ko"],
+                    "seed": run_seed,
+                    "telemetry_plan_source": stream.telemetry_plan.source,
+                    "events_slice": events_slice,
+                    "summary": summary,
+                    "cohorts": cohorts,
+                    "fleet": fleet,
+                    "attack_verify": attack_verify,
+                    "campaigns": campaigns,
+                    "score": score,
+                }
+            )
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    topo_verify = verify_topology(spec)
-    attack_verify = verify_attack_events(spec, malicious_for_verify)
-    campaigns = build_simulation_campaigns(spec, malicious_for_verify, strip_labels=req.strip_labels)
+    scores_by_seed = {str(item["seed"]): item["score"] for item in evaluated}
+    if len(evaluated) > 1 and req.use_llm:
+        judge_inputs = [
+            {
+                "candidate_id": str(item["seed"]),
+                "strategy": item["label_en"],
+                "campaigns": [
+                    {
+                        "scenario": c["scenario_id"],
+                        "tactics": c["tactics"],
+                        "targets": c["target_components"],
+                        "steps": c["step_count"],
+                    }
+                    for c in item["campaigns"][:6]
+                ],
+                "malicious_events": item["summary"].malicious_events,
+                "benign_events": item["summary"].benign_events,
+            }
+            for item in evaluated
+        ]
+        apply_llm_judge_to_scores(judge_inputs, scores_by_seed, spec, use_llm=req.use_llm)
+        for item in evaluated:
+            item["score"] = scores_by_seed[str(item["seed"])]
+
+    evaluated.sort(key=lambda r: (r["score"].gate_passed, r["score"].total), reverse=True)
+    winner = evaluated[0]
+    candidate_ranking = [
+        {
+            "rank": rank,
+            "selected": rank == 1,
+            "strategy_id": item["strategy_id"],
+            "strategy_label_en": item["label_en"],
+            "strategy_label_ko": item["label_ko"],
+            "seed": item["seed"],
+            "campaigns": len(item["campaigns"]),
+            "gate_passed": item["score"].gate_passed,
+            "disqualified": item["score"].disqualified,
+            "score": item["score"].model_dump(mode="json"),
+        }
+        for rank, item in enumerate(evaluated, start=1)
+    ]
+
+    summary = winner["summary"]
+    events_slice = winner["events_slice"]
     response: dict[str, Any] = {
         "summary": summary.model_dump(mode="json"),
-        "cohorts": [c.model_dump(mode="json") for c in cohorts],
-        "fleet": fleet,
-        "campaigns": campaigns,
+        "cohorts": [c.model_dump(mode="json") for c in winner["cohorts"]],
+        "fleet": winner["fleet"],
+        "campaigns": winner["campaigns"],
         "campaigns_stripped": req.strip_labels,
+        "selected_seed": winner["seed"],
+        "selected_strategy": winner["strategy_id"],
+        "telemetry_plan_source": winner["telemetry_plan_source"],
+        "score": winner["score"].model_dump(mode="json"),
+        "candidate_ranking": candidate_ranking,
         "export_format": req.export_format,
         "events_returned": len(events_slice),
         "events_truncated": summary.total_events > len(events_slice),
         "verification": {
             "topology": topo_verify.model_dump(mode="json"),
-            "attack_chains": attack_verify.model_dump(mode="json"),
+            "attack_chains": winner["attack_verify"].model_dump(mode="json"),
         },
     }
 

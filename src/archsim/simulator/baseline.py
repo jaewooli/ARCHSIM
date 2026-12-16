@@ -286,7 +286,7 @@ def generate_baseline_event(
         target_comp: InfraComponent | None = override_target
         vendor = override_target.vendor
         dst_comp = override_target.id
-        resolved_ip = override_target.ip_address or "10.30.0.10"
+        resolved_ip = topo.pick_instance(override_target, rng=rng).ip_address
     else:
         target_comp, vendor, dst_comp, resolved_ip = topo.resolve_target(source, actor, rng)
     comp_plan = (
@@ -690,7 +690,7 @@ def generate_baseline_event(
 
     enriched_details = {
         **details,
-        **topo.component_context_details(target_comp),
+        **topo.component_context_details(target_comp, resolved_ip=dst_ip),
         "privilege_level": actor.behavior.privilege_level,
     }
 

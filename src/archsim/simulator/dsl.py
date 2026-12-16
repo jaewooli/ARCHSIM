@@ -754,6 +754,168 @@ def generate_scenario_with_harness(
     return scenario, report
 
 
+_MULTI_CANDIDATE_ANGLES: tuple[tuple[str, str], ...] = (
+    ("perimeter", "external web/API/edge exploitation into internal workload and data exfiltration"),
+    ("identity", "credential theft, SSO/IAM privilege escalation, and sensitive data access"),
+    ("endpoint", "phishing or compromised endpoint lateral movement toward critical infrastructure"),
+    ("supply_chain", "CI/CD or container/secret compromise leading to workload impact"),
+    ("insider", "privileged abuse and stealthy bulk data staging/exfiltration"),
+)
+
+
+def generate_scenarios_best_of_n(
+    prompt: str,
+    spec: ArchitectureSpec,
+    *,
+    num_candidates: int = 3,
+    llm_client: LLMClient | None = None,
+    use_llm: bool = True,
+    allow_fallback: bool = True,
+) -> tuple[CustomAttackScenario, Any, list[dict[str, Any]]]:
+    """Generate N scenario candidates, verify & score each (0-100), and select the highest-scoring one."""
+    from archsim.scoring import score_scenario_candidate
+    from archsim.verifier import verify_custom_scenario
+
+    n = max(1, min(5, num_candidates))
+    cleaned_prompt = prompt.strip()
+    if not cleaned_prompt:
+        raise ValueError("Scenario prompt must not be empty.")
+
+    pool: list[tuple[CustomAttackScenario, Any]] = []
+    seen_ids: set[str] = set()
+
+    def _add_candidate(sc: CustomAttackScenario, rep: Any) -> None:
+        base_id = sc.id
+        idx = 2
+        while sc.id in seen_ids:
+            sc = sc.model_copy(update={"id": f"{base_id}_{idx}"})
+            idx += 1
+        seen_ids.add(sc.id)
+        pool.append((sc, rep))
+
+    # 1. Primary candidate through the full harness (LLM + 1-shot repair or deterministic)
+    primary_sc, primary_rep = generate_scenario_with_harness(
+        cleaned_prompt,
+        spec,
+        llm_client=llm_client,
+        use_llm=use_llm,
+        allow_fallback=allow_fallback,
+    )
+    _add_candidate(primary_sc, primary_rep)
+
+    # 2. Additional diverse candidates (if n > 1)
+    if n > 1:
+        # Try single-call multi-candidate LLM generation if LLM is active
+        client = llm_client
+        if client is None and use_llm:
+            try:
+                cfg = LLMConfig.from_env()
+                if cfg is not None:
+                    client = OpenAICompatibleLLMClient(cfg)
+            except LLMError:
+                client = None
+
+        if client is not None:
+            multi_prompt = (
+                f"{_DSL_SYSTEM_PROMPT}\n"
+                f"Generate {n - 1} ADDITIONAL distinct, realistic attack scenario variants for the same request "
+                "using different MITRE tactics or attack paths. Return ONLY a JSON object: "
+                '{"candidates": [<scenario_obj_1>, ...]}.'
+            )
+            payload = {
+                "prompt": cleaned_prompt,
+                "architecture": spec.name,
+                "detected_log_sources": [ls.value for ls in spec.detected_log_sources],
+                "components": [
+                    {
+                        "id": c.id,
+                        "type": c.type.value,
+                        "zone": c.zone.value,
+                        "exposure": c.exposure,
+                        "log_sources": [ls.value for ls in c.log_sources],
+                    }
+                    for c in spec.components[:30]
+                ],
+                "edges": [
+                    {"source": e.source, "target": e.target, "protocol": e.protocol}
+                    for e in spec.edges[:50]
+                ],
+            }
+            valid_ids = {c.id for c in spec.components}
+            allowed_sources = set(spec.detected_log_sources)
+            try:
+                raw_multi = client.complete_json(multi_prompt, json.dumps(payload, ensure_ascii=False))
+                raw_list = raw_multi.get("candidates") if isinstance(raw_multi, dict) else None
+                if isinstance(raw_list, list):
+                    for idx_m, item in enumerate(raw_list[: n - 1], start=2):
+                        if not isinstance(item, dict):
+                            continue
+                        fb = build_fallback_custom_scenario(f"{cleaned_prompt} ({_MULTI_CANDIDATE_ANGLES[(idx_m - 1) % len(_MULTI_CANDIDATE_ANGLES)][1]})", spec)
+                        cand_sc = _sanitize_llm_scenario_payload(
+                            item,
+                            fb,
+                            allowed_log_sources=allowed_sources,
+                            valid_component_ids=valid_ids,
+                        )
+                        _add_candidate(cand_sc, verify_custom_scenario(cand_sc, spec))
+            except LLMError:
+                pass
+
+        # Top up remaining candidates deterministically with distinct attack angles
+        angle_idx = 0
+        while len(pool) < n and angle_idx < len(_MULTI_CANDIDATE_ANGLES):
+            angle_tag, angle_hint = _MULTI_CANDIDATE_ANGLES[angle_idx]
+            angle_idx += 1
+            variant_sc = build_fallback_custom_scenario(f"{cleaned_prompt} — focus: {angle_hint}", spec)
+            variant_sc = variant_sc.model_copy(
+                update={
+                    "id": f"{variant_sc.id}_{angle_tag}",
+                    "name": f"{variant_sc.name} ({angle_tag})",
+                }
+            )
+            _add_candidate(variant_sc, verify_custom_scenario(variant_sc, spec))
+
+    # 3. Stage 1 (Hard Gate) + Stage 2 (Normalized Rubric) + Stage 3 (Optional LLM-as-a-Judge)
+    from archsim.scoring import apply_llm_judge_to_scores
+
+    scores_by_id = {
+        sc.id: score_scenario_candidate(sc, spec, rep, prompt=cleaned_prompt)
+        for sc, rep in pool
+    }
+    judge_inputs = [
+        {
+            "candidate_id": sc.id,
+            "name": sc.name,
+            "steps": [
+                f"{s.mitre_tactic}/{s.mitre_technique}->{s.target_component or s.log_source.value}:{s.action}"
+                for s in sc.steps
+            ],
+        }
+        for sc, _ in pool
+    ]
+    apply_llm_judge_to_scores(judge_inputs, scores_by_id, spec, llm_client=llm_client, use_llm=use_llm)
+
+    scored = [(sc, rep, scores_by_id[sc.id]) for sc, rep in pool]
+    scored.sort(key=lambda item: (item[2].gate_passed, item[2].total), reverse=True)
+
+    best_sc, best_rep, _ = scored[0]
+    ranked_payload: list[dict[str, Any]] = []
+    for rank, (sc, _rep, sc_score) in enumerate(scored, start=1):
+        ranked_payload.append(
+            {
+                "rank": rank,
+                "selected": rank == 1,
+                "id": sc.id,
+                "name": sc.name,
+                "step_count": len(sc.steps),
+                "gate_passed": sc_score.gate_passed,
+                "disqualified": sc_score.disqualified,
+                "score": sc_score.model_dump(mode="json"),
+            }
+        )
+    return best_sc, best_rep, ranked_payload
+
+
 def generate_custom_scenario_from_prompt(
     prompt: str,
     spec: ArchitectureSpec,

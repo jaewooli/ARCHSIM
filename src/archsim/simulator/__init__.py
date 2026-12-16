@@ -185,7 +185,24 @@ def _prepare_simulation_context(
         custom_scenarios=custom_scenarios,
     )
     rng = random.Random(cfg.seed + 1000)
-    ctx = TopologyContext(spec, corporate_domain=plan.domain.corporate_domain)
+    human_ep = sum(
+        c.count
+        for c in pred.cohorts
+        if c.category
+        in (
+            ActorCategory.INTERNAL_EMPLOYEE,
+            ActorCategory.INTERNAL_DEVELOPER,
+            ActorCategory.PRIVILEGED_ADMIN,
+            ActorCategory.COMPROMISED_ENDPOINT,
+            ActorCategory.INSIDER_THREAT,
+        )
+    )
+    ctx = TopologyContext(
+        spec,
+        corporate_domain=plan.domain.corporate_domain,
+        total_actors=pred.total_actors,
+        human_endpoints=human_ep,
+    )
 
     start_dt = cfg.start_time or datetime.now(timezone.utc).replace(microsecond=0) - timedelta(minutes=cfg.duration_minutes)
     if start_dt.tzinfo is None:

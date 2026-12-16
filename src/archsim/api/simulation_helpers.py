@@ -5,7 +5,8 @@ from __future__ import annotations
 from typing import Any
 
 from archsim.catalog import ATTACK_SCENARIOS
-from archsim.models import ActorCategory, ArchitectureSpec, AssetType, PredictionResult, SecurityEvent
+from archsim.models import ActorCategory, ArchitectureSpec, AssetType, PredictionResult, ScaleConfig, SecurityEvent
+from archsim.simulator.context import compute_component_fleet_counts
 
 ASSET_ROLE_BY_TYPE: dict[AssetType, str] = {
     AssetType.WAF: "network",
@@ -54,7 +55,7 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
     preset = prediction.scale_config.preset.value
 
     human_endpoints = sum(c.count for c in prediction.cohorts if c.category in _ENDPOINT_COHORT_CATS)
-    ws_count = max(1, sum(1 for c in spec.components if c.type == AssetType.WORKSTATION))
+    counts = compute_component_fleet_counts(spec, total_actors, human_endpoints=human_endpoints)
 
     by_component: dict[str, dict[str, Any]] = {}
     by_role: dict[str, int] = {
@@ -67,31 +68,7 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
 
     for comp in spec.components:
         role = ASSET_ROLE_BY_TYPE.get(comp.type, "workload")
-        if comp.type == AssetType.WORKSTATION:
-            base_ep = human_endpoints if human_endpoints > 0 else max(2, round(total_actors * 0.4))
-            count = max(1, round(base_ep / ws_count))
-        elif comp.type in (AssetType.KUBERNETES, AssetType.MICROSERVICE, AssetType.SERVERLESS):
-            count = 1 if total_actors <= 35 else (3 if total_actors <= 120 else (6 if total_actors <= 400 else (16 if total_actors <= 1500 else min(120, max(24, round(total_actors / 80))))))
-        elif comp.type in (AssetType.WEB_APP, AssetType.VM_SERVER):
-            count = 1 if total_actors <= 35 else (2 if total_actors <= 120 else (4 if total_actors <= 400 else (12 if total_actors <= 1500 else min(100, max(20, round(total_actors / 100))))))
-        elif comp.type in (
-            AssetType.LOAD_BALANCER,
-            AssetType.API_GATEWAY,
-            AssetType.WAF,
-            AssetType.FIREWALL,
-            AssetType.VPN,
-            AssetType.DNS,
-            AssetType.BASTION,
-            AssetType.CICD,
-        ):
-            count = 1 if total_actors <= 35 else (2 if total_actors <= 400 else (3 if total_actors <= 1500 else 4))
-        elif comp.type in (AssetType.DATABASE, AssetType.CACHE, AssetType.DATA_WAREHOUSE):
-            count = 1 if total_actors <= 35 else (2 if total_actors <= 400 else (4 if total_actors <= 1500 else 8))
-        elif comp.type in (AssetType.OBJECT_STORAGE, AssetType.SECRETS_MANAGER, AssetType.ACTIVE_DIRECTORY):
-            count = 1 if total_actors <= 120 else (2 if total_actors <= 1500 else 3)
-        else:
-            count = 1 if total_actors <= 1500 else 2
-
+        count = counts.get(comp.id, 1)
         by_component[comp.id] = {
             "count": count,
             "role": role,
@@ -227,3 +204,117 @@ def build_simulation_campaigns(
 
     campaigns.sort(key=lambda c: c["start_time"])
     return campaigns
+
+
+_STRATEGY_PROFILES: tuple[tuple[str, str, str, tuple[str, ...]], ...] = (
+    (
+        "balanced_multi",
+        "Balanced Multi-Vector",
+        "종합 위협 믹스",
+        (),
+    ),
+    (
+        "perimeter_cloud",
+        "Perimeter & Cloud Intrusion",
+        "외부·클라우드 침투",
+        (
+            "web_exploit_and_bruteforce",
+            "cloud_imds_ssrf",
+            "cicd_supply_chain_compromise",
+            "compromised_workload_k8s_secrets",
+            "container_escape_host_takeover",
+        ),
+    ),
+    (
+        "endpoint_identity",
+        "Endpoint & Identity Lateral",
+        "단말·계정·내부확산",
+        (
+            "phishing_edr_c2",
+            "impossible_travel_account_takeover",
+            "ransomware_encryption_chain",
+            "insider_data_exfiltration",
+            "dns_tunneling_exfiltration",
+        ),
+    ),
+    (
+        "stealth_exfil",
+        "Stealth Credential & Exfil",
+        "은밀 자격탈취·유출",
+        (
+            "impossible_travel_account_takeover",
+            "cloud_imds_ssrf",
+            "insider_data_exfiltration",
+            "dns_tunneling_exfiltration",
+        ),
+    ),
+    (
+        "high_impact",
+        "High-Impact Intrusion",
+        "고충격 침해·랜섬웨어",
+        (
+            "ransomware_encryption_chain",
+            "container_escape_host_takeover",
+            "cicd_supply_chain_compromise",
+            "web_exploit_and_bruteforce",
+        ),
+    ),
+)
+
+
+def build_candidate_strategies(
+    spec: ArchitectureSpec,
+    base_scale: ScaleConfig,
+    num_runs: int,
+    *,
+    has_custom_scenarios: bool = False,
+) -> list[dict[str, Any]]:
+    """Build distinct Best-of-N simulation hypotheses (scenario mix + seed) for the given topology."""
+    present_types = {c.type for c in spec.components}
+    eligible_ids = [
+        sc_id
+        for sc_id, sc in ATTACK_SCENARIOS.items()
+        if not sc.required_any_assets or any(a in present_types for a in sc.required_any_assets)
+    ]
+
+    pinned = bool(base_scale.attack_scenarios) or has_custom_scenarios
+    out: list[dict[str, Any]] = []
+    for idx in range(max(1, num_runs)):
+        run_seed = base_scale.seed + idx
+        if pinned or num_runs == 1:
+            strat_id = "pinned_variant" if pinned else "default"
+            label_en = f"Pinned Variant #{idx + 1}" if pinned else "Default Run"
+            label_ko = f"지정 시나리오 변형 #{idx + 1}" if pinned else "기본 실행"
+            run_scale = base_scale.model_copy(update={"seed": run_seed}) if idx > 0 else base_scale
+            out.append(
+                {
+                    "strategy_id": strat_id,
+                    "label_en": label_en,
+                    "label_ko": label_ko,
+                    "seed": run_seed,
+                    "scale": run_scale,
+                }
+            )
+            continue
+
+        strat_id, label_en, label_ko, preferred = _STRATEGY_PROFILES[idx % len(_STRATEGY_PROFILES)]
+        if preferred:
+            matched = [sid for sid in preferred if sid in eligible_ids]
+            # Fall back to a distinct slice of eligible scenarios if this topology lacks the subgroup
+            chosen = matched if matched else eligible_ids[idx % max(1, len(eligible_ids)) :]
+        else:
+            chosen = []  # auto-assign full topology mix
+
+        run_scale = base_scale.model_copy(
+            update={"seed": run_seed, "attack_scenarios": chosen}
+        )
+        out.append(
+            {
+                "strategy_id": strat_id,
+                "label_en": label_en,
+                "label_ko": label_ko,
+                "seed": run_seed,
+                "scale": run_scale,
+            }
+        )
+    return out
