@@ -309,31 +309,6 @@
   border-color: var(--rose-border);
 }
 
-/* Sigma Benchmark */
-.benchmark-layout {
-  display: grid;
-  grid-template-columns: 400px 1fr;
-  gap: 14px;
-}
-
-.benchmark-layout > * {
-  min-width: 0;
-}
-
-.benchmark-results {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  min-width: 0;
-}
-
-.bench-kpi-grid {
-  display: grid;
-  grid-template-columns: repeat(6, minmax(90px, 1fr));
-  gap: 10px;
-  min-width: 0;
-}
-
 /* Topology & Scope Config Studio */
 .scope-grid {
   display: grid;
@@ -1319,14 +1294,10 @@ select {
   .dashboard-split,
   .topology-grid,
   .split-explorer,
-  .benchmark-layout,
   .scope-grid {
     grid-template-columns: 1fr;
   }
   .kpi-strip {
     grid-template-columns: repeat(2, 1fr);
-  }
-  .bench-kpi-grid {
-    grid-template-columns: repeat(3, 1fr);
   }
 }

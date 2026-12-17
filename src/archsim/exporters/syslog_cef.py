@@ -5,7 +5,12 @@ from __future__ import annotations
 import re
 from datetime import timezone
 
-from archsim.guardrails import sanitize_actor_category, sanitize_actor_identity, sanitize_correlation_id
+from archsim.guardrails import (
+    sanitize_actor_category,
+    sanitize_actor_identity,
+    sanitize_correlation_id,
+    sanitize_event_details,
+)
 from archsim.models import SecurityEvent, Severity
 
 SYSLOG_SEV: dict[Severity, int] = {
@@ -96,7 +101,11 @@ def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
         ext_parts.append(f"fname={_cef_ext_escape(event.details['file_path'])}")
     if "uri_path" in event.details:
         ext_parts.append(f"request={_cef_ext_escape(event.details['uri_path'])}")
-    msg_val = event.details.get("edr_detection_name") or event.details.get("sql_statement")
+    msg_val = (
+        event.details.get("sql_statement")
+        if strip_labels
+        else (event.details.get("edr_detection_name") or event.details.get("sql_statement"))
+    )
     if msg_val:
         ext_parts.append(f"msg={_cef_ext_escape(str(msg_val)[:200])}")
     if not strip_labels and event.labels.get("mitre_technique"):
@@ -139,9 +148,10 @@ def to_syslog_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     if not strip_labels and event.labels.get("mitre_technique"):
         sd_fields.append(f'mitre="{_syslog_sd_escape(event.labels["mitre_technique"])}"')
 
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
     detail_preview = " ".join(
         f"{_syslog_msg_clean(k)}={_syslog_msg_clean(v)}"
-        for k, v in list(event.details.items())[:5]
+        for k, v in list(safe_details.items())[:12]
         if v is not None
     )
     sd = f"[archsim@32473 {' '.join(sd_fields)}]"

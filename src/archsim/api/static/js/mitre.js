@@ -46,7 +46,6 @@
   function renderMitreHeatmap() {
     const container = $('mitre-heatmap');
     const summaryCounts = (state.summary && state.summary.mitre_technique_counts) || {};
-    const bmCov = (state.benchmark && state.benchmark.mitre_technique_coverage) || {};
 
     const techByTactic = new Map();
     for (const t of TACTIC_ORDER) techByTactic.set(t, new Map());
@@ -54,7 +53,7 @@
     const ensureEntry = (tactic, techId) => {
       const tac = techByTactic.has(tactic) ? tactic : 'Impact';
       const map = techByTactic.get(tac);
-      if (!map.has(techId)) map.set(techId, { count: summaryCounts[techId] || 0, detected: null });
+      if (!map.has(techId)) map.set(techId, { count: summaryCounts[techId] || 0 });
       return map.get(techId);
     };
 
@@ -115,22 +114,6 @@
       if (!exists && cnt > 0) {
         const e = ensureEntry(techToTactic.get(techId) || 'Execution', techId);
         e.count = cnt;
-      }
-    }
-
-    for (const [techId, info] of Object.entries(bmCov)) {
-      let found = false;
-      for (const map of techByTactic.values()) {
-        if (map.has(techId)) {
-          map.get(techId).detected = info.detected;
-          map.get(techId).count = Math.max(map.get(techId).count, info.total_events);
-          found = true;
-        }
-      }
-      if (!found) {
-        const e = ensureEntry(techToTactic.get(techId) || 'Execution', techId);
-        e.count = info.total_events;
-        e.detected = info.detected;
       }
     }
 

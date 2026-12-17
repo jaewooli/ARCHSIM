@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
 from archsim.llm import LLMConfig, LLMError
 from archsim.llm_content import generate_telemetry_plan
-from archsim.models import ArchitectureSpec, ScaleConfig, SecurityEvent
+from archsim.models import ArchitectureSpec, AssetType, NetworkZone, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.natural_language import generate_topology_with_harness
@@ -122,7 +123,6 @@ class ParseRequest(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     use_llm: bool = True
     strict_llm: bool = False
-    lang: str = Field(default="en", max_length=8)
 
 
 class TopologyGenerateRequest(BaseModel):
@@ -153,7 +153,6 @@ class PredictRequest(BaseModel):
     actor_limit: int = Field(default=500, ge=1, le=10000)
     use_llm: bool = True
     strict_llm: bool = False
-    lang: str = Field(default="en", max_length=8)
 
 
 class _BaseSimulateRequest(BaseModel):
@@ -167,7 +166,6 @@ class _BaseSimulateRequest(BaseModel):
     strip_labels: bool = False
     use_llm: bool = True
     strict_llm: bool = False
-    lang: str = Field(default="en", max_length=8)
 
 
 class SimulateRequest(_BaseSimulateRequest):
@@ -321,32 +319,35 @@ def api_parse(req: ParseRequest) -> ArchitectureSpec:
 @app.post("/api/v1/topology/generate")
 def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
     prompt_text = req.prompt.strip()
-    if req.scale_preset in ("medium", "enterprise"):
-        scale_note = (
-            f"\n[Target Organization Scale: {req.scale_preset}] "
-            "Include enterprise-grade specialized/singleton control-plane & security assets appropriate for this scale "
-            "(such as Bastion, Secrets Manager/Vault, SIEM, DLP, Data Warehouse, IdP/SSO, IAM) where relevant."
-        )
-        prompt_text = prompt_text + scale_note
-    elif req.scale_preset == "small":
-        prompt_text = (
-            prompt_text
-            + "\n[Target Organization Scale: small] Include standard production perimeter, app, data, identity, and endpoint security tiers."
-        )
-    if req.arch_pattern == "onprem_3tier":
-        prompt_text += (
-            "\n[Architecture Pattern: On-Premises 3-Tier] Place public-facing Web Server / Reverse Proxy in 'dmz' (exposure: public), "
-            "WAS / App / Business logic in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
-        )
-    elif req.arch_pattern == "cloud_standard":
-        prompt_text += (
-            "\n[Architecture Pattern: Cloud Standard] Place WAF/CDN/ALB/API Gateway in 'dmz' (exposure: public), "
-            "keep web_app and backend services in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
-        )
-    if req.lang == "ko":
-        prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Korean (keep component 'id', 'type', 'zone', 'exposure' in English)."
-    elif req.lang == "ja":
-        prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Japanese (keep component 'id', 'type', 'zone', 'exposure' in English)."
+    try:
+        _has_llm = req.use_llm and LLMConfig.from_env() is not None
+    except (LLMError, ValueError, TypeError):
+        _has_llm = False
+    if _has_llm:
+        if req.scale_preset in ("medium", "enterprise"):
+            prompt_text += (
+                f"\n[Target Organization Scale: {req.scale_preset}] "
+                "Include enterprise-grade specialized/singleton control-plane & security assets appropriate for this scale "
+                "(such as Bastion, Secrets Manager/Vault, SIEM, DLP, Data Warehouse, IdP/SSO, IAM) where relevant."
+            )
+        elif req.scale_preset == "small":
+            prompt_text += (
+                "\n[Target Organization Scale: small] Include standard production perimeter, app, data, identity, and endpoint security tiers."
+            )
+        if req.arch_pattern == "onprem_3tier":
+            prompt_text += (
+                "\n[Architecture Pattern: On-Premises 3-Tier] Place public-facing Web Server / Reverse Proxy in 'dmz' (exposure: public), "
+                "WAS / App / Business logic in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
+            )
+        elif req.arch_pattern == "cloud_standard":
+            prompt_text += (
+                "\n[Architecture Pattern: Cloud Standard] Place WAF/CDN/ALB/API Gateway in 'dmz' (exposure: public), "
+                "keep web_app and backend services in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
+            )
+        if req.lang == "ko":
+            prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Korean (keep component 'id', 'type', 'zone', 'exposure' in English)."
+        elif req.lang == "ja":
+            prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Japanese (keep component 'id', 'type', 'zone', 'exposure' in English)."
     try:
         spec, topo_report = generate_topology_with_harness(
             prompt_text,
@@ -358,6 +359,19 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except (ValueError, yaml.YAMLError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    # Clean internal prompt hints out of description and enforce onprem_3tier pattern deterministically
+    if spec.description:
+        spec.description = re.sub(
+            r"\s*\[(Target Organization Scale|Architecture Pattern|Output Language)[^\]]*\][^\n]*",
+            "",
+            spec.description,
+        ).strip() or req.prompt.strip()[:160]
+    if req.arch_pattern == "onprem_3tier":
+        for comp in spec.components:
+            if comp.type == AssetType.WEB_APP and not any(tok in f"{comp.id} {comp.name}".lower() for tok in ("was", "emr", "app", "api", "internal")):
+                comp.zone = NetworkZone.DMZ
+                comp.exposure = "public"
 
     yaml_doc: dict[str, Any] = {
         "name": spec.name,
@@ -586,7 +600,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     topo_verify = verify_topology(spec)
 
     # Cap multi-candidate execution on very large enterprise runs to keep latency responsive
-    est_actors = req.scale.total_actors or SCALE_PRESET_TOTALS.get(req.scale.preset, 250)
+    est_actors = int((req.scale.total_actors or SCALE_PRESET_TOTALS.get(req.scale.preset, 250)) * req.scale.scale_multiplier)
     num_runs = 1 if est_actors > 500 else req.candidates
     strategies = build_candidate_strategies(
         spec,
@@ -625,8 +639,9 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
             cohorts = stream.prediction.cohorts
             fleet = compute_fleet_sizing(spec, stream.prediction)
             attack_verify = verify_attack_events(spec, malicious_for_verify)
-            campaigns = build_simulation_campaigns(spec, malicious_for_verify, strip_labels=req.strip_labels)
-            score = score_simulation_candidate(spec, summary, campaigns, topo_verify, attack_verify)
+            campaigns_for_score = build_simulation_campaigns(spec, malicious_for_verify, strip_labels=False)
+            campaigns = [] if req.strip_labels else campaigns_for_score
+            score = score_simulation_candidate(spec, summary, campaigns_for_score, topo_verify, attack_verify)
             evaluated.append(
                 {
                     "strategy_id": strat["strategy_id"],
@@ -640,6 +655,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
                     "fleet": fleet,
                     "attack_verify": attack_verify,
                     "campaigns": campaigns,
+                    "campaigns_for_score": campaigns_for_score,
                     "score": score,
                 }
             )
@@ -661,7 +677,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
                         "targets": c["target_components"],
                         "steps": c["step_count"],
                     }
-                    for c in item["campaigns"][:6]
+                    for c in item["campaigns_for_score"][:6]
                 ],
                 "malicious_events": item["summary"].malicious_events,
                 "benign_events": item["summary"].benign_events,

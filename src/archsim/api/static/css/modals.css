@@ -343,7 +343,7 @@
 
 .llm-mode-tabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(3, 1fr);
   gap: 4px;
   padding: 3px;
   border-radius: 8px;
@@ -386,6 +386,12 @@
   background: var(--rose-bg);
   color: var(--rose);
   border: 1px solid var(--rose-border);
+}
+
+.llm-modal-msg.ok {
+  background: var(--emerald-bg);
+  color: var(--emerald);
+  border-color: rgba(16, 185, 129, 0.35);
 }
 
 .llm-modal-foot {

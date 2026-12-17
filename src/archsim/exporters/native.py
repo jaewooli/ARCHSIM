@@ -6,7 +6,12 @@ from datetime import datetime, timezone
 from typing import Any
 
 from archsim.exporters.ocsf import to_ocsf_record
-from archsim.guardrails import has_leak_marker, sanitize_actor_identity, sanitize_correlation_id
+from archsim.guardrails import (
+    has_leak_marker,
+    sanitize_actor_identity,
+    sanitize_correlation_id,
+    sanitize_event_details,
+)
 from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
 
 
@@ -80,7 +85,10 @@ def to_cloudtrail_record(event: SecurityEvent, strip_labels: bool = False) -> di
             "assumed_role",
             "target_user",
         ):
-            req_params[k] = v
+            if k == "target_user" and strip_labels and isinstance(v, str) and has_leak_marker(v):
+                req_params[k] = safe_username
+            else:
+                req_params[k] = v
 
     record: dict[str, Any] = {
         "eventVersion": "1.09",
@@ -126,7 +134,7 @@ def to_okta_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
     if event.log_source == LogSourceType.IDP_AUTH:
         if event.outcome == "failure":
             okta_type = "user.session.start.failed"
-        elif event.details.get("impossible_travel_alert"):
+        elif not strip_labels and event.details.get("impossible_travel_alert"):
             okta_type = "policy.evaluate_sign_on.impossible_travel"
         else:
             okta_type = "user.authentication.sso"
@@ -187,7 +195,7 @@ def to_okta_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
         "debugContext": {
             "debugData": {
                 k: v
-                for k, v in event.details.items()
+                for k, v in sanitize_event_details(event.details, strip_labels, safe_username).items()
                 if k not in ("user_agent", "geo_country") and v is not None
             }
         },
@@ -270,17 +278,25 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
 
 def to_native_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
     """Route a SecurityEvent to its vendor-native format (CloudTrail/Okta/CrowdStrike), else OCSF."""
-    if event.log_source in (LogSourceType.CLOUD_AUDIT, LogSourceType.IAM_AUDIT, LogSourceType.STORAGE_ACCESS):
+    if event.log_source in (
+        LogSourceType.CLOUD_AUDIT,
+        LogSourceType.IAM_AUDIT,
+        LogSourceType.STORAGE_ACCESS,
+        LogSourceType.K8S_AUDIT,
+    ):
         if event.vendor == "microsoft_ad":
             return to_ocsf_record(event, strip_labels=strip_labels)
         return to_cloudtrail_record(event, strip_labels=strip_labels)
-    if event.log_source == LogSourceType.IDP_AUTH:
+    if event.log_source == LogSourceType.IDP_AUTH or (
+        event.log_source == LogSourceType.VPN_AUTH and "okta" in (event.vendor or "").lower()
+    ):
         return to_okta_record(event, strip_labels=strip_labels)
     if event.log_source in (
         LogSourceType.EDR_PROCESS,
         LogSourceType.EDR_FILE,
         LogSourceType.EDR_NETWORK,
         LogSourceType.EDR_DNS,
+        LogSourceType.DNS_QUERY,
     ):
         return to_crowdstrike_record(event, strip_labels=strip_labels)
     return to_ocsf_record(event, strip_labels=strip_labels)

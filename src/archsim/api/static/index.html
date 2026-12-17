@@ -775,7 +775,7 @@
             <option value="mistral">Mistral AI</option>
             <option value="custom">Custom OpenAI-Compatible (vLLM / LM Studio / LiteLLM)</option>
           </select>
-          <label class="field-label" for="llm-api-key" data-i18n="llm.api_key">API Key (in-memory only)</label>
+          <label class="field-label" for="llm-api-key" data-i18n="llm.api_key">API Key (saved locally, 0600)</label>
           <input id="llm-api-key" class="input" type="password" autocomplete="off" placeholder="AIza... / sk-...">
           <div class="topo-gen-head" style="margin-top:8px;">
             <label class="field-label" style="margin:0;" for="llm-api-model" data-i18n="llm.model_name">Model Name (pick or edit)</label>
@@ -802,8 +802,8 @@
   </div>
 
   <!-- SIEM Real-Time / Burst Replay Modal -->
-  <div id="replay-modal" class="cmd-modal hidden" role="dialog" aria-modal="true" aria-label="SIEM Replay Sink">
-    <div class="llm-modal-card">
+  <div id="replay-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="SIEM Replay Sink">
+    <div class="llm-modal">
       <div class="llm-modal-head">
         <strong data-i18n="replay.modal_title">SIEM Real-Time / Burst Replay</strong>
         <button id="btn-replay-close" class="btn-icon" type="button" aria-label="Close">&times;</button>
@@ -817,7 +817,7 @@
         </div>
 
         <div id="replay-pane-syslog" class="llm-pane">
-          <div class="form-grid-2">
+          <div class="grid-2">
             <div>
               <label class="field-label" for="replay-syslog-proto" data-i18n="replay.protocol">Protocol</label>
               <select id="replay-syslog-proto" class="input">
@@ -848,7 +848,7 @@
           <input id="replay-splunk-url" class="input mono" type="text" autocomplete="off">
           <label class="field-label" for="replay-splunk-token" data-i18n="replay.hec_token">HEC Token (in-memory only)</label>
           <input id="replay-splunk-token" class="input" type="password" autocomplete="off" placeholder="Splunk HEC Token">
-          <div class="form-grid-2">
+          <div class="grid-2">
             <div>
               <label class="field-label" for="replay-splunk-index" data-i18n="replay.index">Target Index</label>
               <input id="replay-splunk-index" class="input mono" type="text" value="main">
@@ -862,7 +862,13 @@
           <select id="replay-splunk-format" class="input">
             <option value="ocsf">OCSF v1.1</option>
             <option value="json">Raw ArchSim JSON</option>
-            <option value="native">Vendor-Native</option>
+            <option value="ndjson">NDJSON</option>
+            <option value="native">Vendor-Native (Auto)</option>
+            <option value="cloudtrail">AWS CloudTrail</option>
+            <option value="okta">Okta System Log</option>
+            <option value="crowdstrike">CrowdStrike Falcon FDR</option>
+            <option value="syslog">RFC 5424 Syslog</option>
+            <option value="cef">ArcSight CEF</option>
           </select>
           <label class="checkbox-label" style="margin-top:8px">
             <input id="replay-splunk-tls" type="checkbox" checked>
@@ -873,7 +879,7 @@
         <div id="replay-pane-opensearch" class="llm-pane hidden">
           <label class="field-label" for="replay-os-url" data-i18n="replay.os_url">OpenSearch / Elasticsearch URL</label>
           <input id="replay-os-url" class="input mono" type="text" autocomplete="off">
-          <div class="form-grid-2">
+          <div class="grid-2">
             <div>
               <label class="field-label" for="replay-os-index" data-i18n="replay.index">Target Index</label>
               <input id="replay-os-index" class="input mono" type="text" value="archsim-telemetry">
@@ -883,13 +889,19 @@
               <select id="replay-os-format" class="input">
                 <option value="ocsf">OCSF v1.1</option>
                 <option value="json">Raw ArchSim JSON</option>
-                <option value="native">Vendor-Native</option>
+                <option value="ndjson">NDJSON</option>
+                <option value="native">Vendor-Native (Auto)</option>
+                <option value="cloudtrail">AWS CloudTrail</option>
+                <option value="okta">Okta System Log</option>
+                <option value="crowdstrike">CrowdStrike Falcon FDR</option>
+                <option value="syslog">RFC 5424 Syslog</option>
+                <option value="cef">ArcSight CEF</option>
               </select>
             </div>
           </div>
           <label class="field-label" for="replay-os-apikey" data-i18n="replay.os_apikey">API Key (optional)</label>
           <input id="replay-os-apikey" class="input" type="password" autocomplete="off" placeholder="Base64 ApiKey">
-          <div class="form-grid-2">
+          <div class="grid-2">
             <div>
               <label class="field-label" for="replay-os-user" data-i18n="replay.os_user">Username (Basic Auth, optional)</label>
               <input id="replay-os-user" class="input" type="text" autocomplete="off">
@@ -905,7 +917,7 @@
           </label>
         </div>
 
-        <div class="form-grid-2" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border)">
+        <div class="grid-2" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border)">
           <div>
             <label class="field-label" for="replay-max-events" data-i18n="replay.max_events">Max Events to Ship</label>
             <input id="replay-max-events" class="input mono" type="number" min="1" max="50000" value="500">
@@ -913,6 +925,10 @@
           <div>
             <label class="field-label" for="replay-batch-size" data-i18n="replay.batch_size">Batch Size</label>
             <input id="replay-batch-size" class="input mono" type="number" min="1" max="1000" value="100">
+          </div>
+          <div>
+            <label class="field-label" for="replay-speed">Replay Speed (0 = burst)</label>
+            <input id="replay-speed" class="input mono" type="number" min="0" max="1000" step="0.5" value="0">
           </div>
         </div>
         <label class="checkbox-label" style="margin-top:8px">
@@ -934,7 +950,7 @@
     <div id="tour-spotlight" class="tour-spotlight"></div>
     <div id="tour-card" class="tour-card">
       <div class="tour-card-head">
-        <span id="tour-step-badge" class="tour-step-badge mono">STEP 1 / 9</span>
+        <span id="tour-step-badge" class="tour-step-badge mono">STEP 1 / 10</span>
         <button id="btn-tour-close" class="btn-icon tour-close-btn" type="button" aria-label="Close guide">&times;</button>
       </div>
       <h3 id="tour-title" class="tour-title"></h3>

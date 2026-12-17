@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+import uuid
 from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
@@ -16,6 +18,22 @@ from archsim import __version__
 from archsim.llm import LLMConfig, LLMError, set_runtime_llm_config
 
 router = APIRouter(tags=["llm"])
+_LLM_CFG_LOCK = threading.Lock()
+_BLOCKED_METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "metadata.goog"})
+
+
+def _is_llm_disabled_env() -> bool:
+    return os.environ.get("ARCHSIM_LLM_DISABLED", "").strip().lower() in ("1", "true", "yes")
+
+
+def _validate_outbound_url(raw_url: str) -> str:
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=422, detail="Endpoint URL must use http:// or https:// with a valid host.")
+    host = (parsed.hostname or "").strip().lower()
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise HTTPException(status_code=422, detail="Cloud metadata endpoints are not allowed.")
+    return raw_url
 
 LLM_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
     "gemini": {
@@ -188,12 +206,13 @@ def api_fetch_provider_models(req: LLMModelsFetchRequest) -> dict[str, Any]:
         raw_url = f"https://{raw_url}"
     if not raw_url:
         raise HTTPException(status_code=422, detail="Provide a provider endpoint URL to fetch models.")
+    _validate_outbound_url(raw_url)
 
     key = (req.api_key or "").strip()
     if not key:
         try:
             cur_cfg = LLMConfig.from_env()
-            if cur_cfg and cur_cfg.base_url == raw_url and cur_cfg.api_key is not None:
+            if cur_cfg and cur_cfg.base_url.rstrip("/") == raw_url.rstrip("/") and cur_cfg.api_key is not None:
                 key = cur_cfg.api_key.get_secret_value()
         except LLMError:
             pass
@@ -224,7 +243,10 @@ def api_fetch_provider_models(req: LLMModelsFetchRequest) -> dict[str, Any]:
     except HTTPException:
         raise
     except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(status_code=502, detail=f"Failed to fetch models: {exc}") from exc
+        msg = str(exc)
+        if key:
+            msg = msg.replace(key, "***")
+        raise HTTPException(status_code=502, detail=f"Failed to fetch models: {msg}") from exc
 
 
 @router.get("/api/v1/llm/status")
@@ -254,38 +276,45 @@ def _llm_config_path() -> Path:
 
 
 def _save_persisted_llm_config(mode: str, cfg: LLMConfig | None) -> None:
-    if os.environ.get("ARCHSIM_LLM_DISABLED") == "1":
+    if _is_llm_disabled_env():
         return
     path = _llm_config_path()
-    try:
-        if mode == "rule" or cfg is None:
-            if path.is_file():
-                path.unlink()
-            return
-        path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "mode": mode,
-            "model": cfg.model,
-            "base_url": cfg.base_url,
-            "api_key": cfg.api_key.get_secret_value() if cfg.api_key is not None else "",
-            "timeout_seconds": cfg.timeout_seconds,
-        }
-        tmp = path.with_suffix(".json.tmp")
-        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    with _LLM_CFG_LOCK:
         try:
-            os.chmod(tmp, 0o600)
+            if mode == "rule" or cfg is None:
+                if path.is_file():
+                    path.unlink()
+                return
+            path.parent.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "mode": mode,
+                "model": cfg.model,
+                "base_url": cfg.base_url,
+                "api_key": cfg.api_key.get_secret_value() if cfg.api_key is not None else "",
+                "timeout_seconds": cfg.timeout_seconds,
+            }
+            data_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
+            tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+            try:
+                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+                with os.fdopen(fd, "wb") as fh:
+                    fh.write(data_bytes)
+                tmp.replace(path)
+            finally:
+                if tmp.exists():
+                    tmp.unlink(missing_ok=True)
         except OSError:
             pass
-        tmp.replace(path)
-    except OSError:
-        pass
 
 
 def load_persisted_llm_config() -> None:
     """Restore persisted runtime LLM config on server startup (owner-readable only)."""
-    if os.environ.get("ARCHSIM_LLM_DISABLED") == "1":
+    if _is_llm_disabled_env():
         return
-    if os.environ.get("OPENAI_API_KEY") or os.environ.get("ARCHSIM_LLM_API_KEY"):
+    if any(
+        os.environ.get(k)
+        for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ARCHSIM_LLM_API_KEY", "ARCHSIM_LLM_BASE_URL")
+    ):
         return
     path = _llm_config_path()
     if not path.is_file():
@@ -351,7 +380,7 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
         if not key:
             try:
                 cur_cfg = LLMConfig.from_env()
-                if cur_cfg and cur_cfg.base_url == base_url and cur_cfg.api_key is not None:
+                if cur_cfg and cur_cfg.base_url.rstrip("/") == base_url.rstrip("/") and cur_cfg.api_key is not None:
                     key = cur_cfg.api_key.get_secret_value()
             except LLMError:
                 pass

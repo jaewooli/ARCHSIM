@@ -41,7 +41,6 @@ class VerificationIssue(BaseModel):
     severity: Literal["error", "warning"]
     target: str
     message: str
-    auto_repaired: bool = False
 
 
 class VerificationReport(BaseModel):
@@ -72,23 +71,6 @@ FORBIDDEN_EDGE_TYPE_PAIRS: frozenset[tuple[AssetType, AssetType]] = frozenset(
     }
 )
 
-TACTIC_RANK: dict[str, int] = {
-    "Reconnaissance": 0,
-    "Resource Development": 0,
-    "Initial Access": 1,
-    "Execution": 2,
-    "Persistence": 3,
-    "Privilege Escalation": 3,
-    "Defense Evasion": 3,
-    "Credential Access": 3,
-    "Discovery": 3,
-    "Lateral Movement": 4,
-    "Collection": 5,
-    "Command and Control": 5,
-    "Exfiltration": 6,
-    "Impact": 6,
-}
-
 CREDENTIAL_TECHNIQUE_PREFIXES: tuple[str, ...] = (
     "T1078",
     "T1003",
@@ -118,6 +100,8 @@ _SENSITIVE_DATA_TYPES: frozenset[AssetType] = frozenset(
         AssetType.DATABASE,
         AssetType.SECRETS_MANAGER,
         AssetType.DATA_WAREHOUSE,
+        AssetType.OBJECT_STORAGE,
+        AssetType.CACHE,
     }
 )
 
@@ -153,10 +137,20 @@ _NEGATION_ASSET_KEYWORDS: tuple[tuple[AssetType, tuple[str, ...]], ...] = (
     (AssetType.IDP_SSO, (r"\bokta\b", r"\bsso\b", r"\bidp\b")),
     (AssetType.ACTIVE_DIRECTORY, (r"active\s*directory", r"사내\s*ad", r"\bad\s*서버")),
     (AssetType.CACHE, (r"redis", r"캐시", r"memcached")),
+    (AssetType.WEB_APP, (r"web\s*app", r"웹\s*앱", r"웹\s*서버", r"\bwas\b")),
+    (AssetType.DNS, (r"\bdns\b", r"route\s*53")),
+    (AssetType.VM_SERVER, (r"\bvm\b", r"\bec2\b", r"가상\s*머신", r"가상\s*서버")),
+    (AssetType.SERVERLESS, (r"serverless", r"\blambda\b", r"서버리스", r"cloud\s*functions")),
+    (AssetType.MICROSERVICE, (r"microservice", r"마이크로서비스", r"\bgrpc\b")),
+    (AssetType.IAM, (r"\biam\b", r"권한\s*관리")),
+    (AssetType.WORKSTATION, (r"workstation", r"워크스테이션", r"사내\s*pc", r"임직원\s*pc", r"노트북", r"laptop")),
+    (AssetType.DATA_WAREHOUSE, (r"data\s*warehouse", r"snowflake", r"bigquery", r"redshift", r"데이터\s*웨어하우스")),
+    (AssetType.GIT_REPO, (r"\bgit\s*repo", r"\bgithub\b", r"\bgitlab\b", r"소스\s*저장소", r"코드\s*저장소")),
+    (AssetType.CONTAINER_REGISTRY, (r"container\s*registry", r"\becr\b", r"\bgcr\b", r"\bacr\b", r"harbor", r"컨테이너\s*레지스트리")),
 )
 
 _EN_NEGATION_PREFIX = re.compile(
-    r"\b(?:no|without|exclude|excluding|missing|absent)\s+(?:a\s+|an\s+|the\s+|any\s+)?([a-z0-9_/\-]+(?:\s+[a-z0-9_/\-]+){0,4})",
+    r"\b(?:no|without|exclude|excluding|missing|absent)\s+(?:a\s+|an\s+|the\s+|any\s+)?([a-z0-9_/\-,]+(?:\s+[a-z0-9_/\-,]+){0,6})",
     re.IGNORECASE,
 )
 _EN_NEGATION_SUFFIX = re.compile(
@@ -343,7 +337,7 @@ def verify_topology(
     }
     has_ingress = any(c.type in _ingress_types for c in spec.components)
     for comp in spec.components:
-        if comp.zone in (NetworkZone.PRIVATE_APP, NetworkZone.CORPORATE, NetworkZone.MANAGEMENT) and comp.exposure == "public":
+        if comp.zone in (NetworkZone.PRIVATE_APP, NetworkZone.CORPORATE, NetworkZone.MANAGEMENT, NetworkZone.DATA) and comp.exposure == "public":
             failed_checks.add("T-INV-7")
             warnings.append(
                 VerificationIssue(
@@ -608,7 +602,6 @@ def _verify_chain_records(
     category = records[0].actor_category
     foothold_set, cred_set, has_access = _initial_footholds(category, spec)
     seen_types: set[AssetType] = set()
-    hit_components: set[str] = set()
     prev_ts: datetime | None = None
 
     for idx, rec in enumerate(records):
@@ -732,7 +725,6 @@ def _verify_chain_records(
 
         # Update state machine ONLY on non-blocked, non-failure outcomes
         seen_types.add(comp.type)
-        hit_components.add(comp.id)
         if rec.outcome in ("success", "alert"):
             foothold_set.add(comp.id)
             has_access = True

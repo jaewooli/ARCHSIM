@@ -147,8 +147,27 @@ def parse_architecture_path(
                 return parse_terraform_text(combined, name=p.name, base_dir=p)
             tf_json_files = sorted(p.glob("*.tf.json"))
             if tf_json_files:
+                if len(tf_json_files) == 1:
+                    return parse_terraform_text(
+                        tf_json_files[0].read_text(encoding="utf-8"),
+                        name=p.name,
+                        base_dir=p,
+                    )
+                import json as _json
+
+                merged_tf: dict[str, object] = {}
+                for f in tf_json_files:
+                    doc = _json.loads(f.read_text(encoding="utf-8"))
+                    if isinstance(doc, dict):
+                        for k, v in doc.items():
+                            if k in merged_tf and isinstance(merged_tf[k], dict) and isinstance(v, dict):
+                                merged_tf[k] = {**merged_tf[k], **v}  # type: ignore[dict-item]
+                            elif k in merged_tf and isinstance(merged_tf[k], list) and isinstance(v, list):
+                                merged_tf[k] = [*merged_tf[k], *v]  # type: ignore[misc]
+                            else:
+                                merged_tf[k] = v
                 return parse_terraform_text(
-                    tf_json_files[0].read_text(encoding="utf-8"),
+                    _json.dumps(merged_tf),
                     name=p.name,
                     base_dir=p,
                 )

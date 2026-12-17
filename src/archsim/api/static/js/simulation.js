@@ -166,15 +166,19 @@
 
     if ($('sim-kpi-scale')) {
       $('sim-kpi-scale').textContent = `${preset.toUpperCase()} · ${durMin}m`;
+      const displaySeed = state.lastSelectedSeed !== null && state.lastSelectedSeed !== undefined
+        ? state.lastSelectedSeed
+        : ($('seed-input').value || 42);
+      const planBadge = state.lastTelemetryPlanSource === 'llm' ? ' · AI Plan' : '';
       $('sim-kpi-scale-sub').textContent = sum
-        ? `${sum.total_actors} actors (${sum.threat_actors} threat) · seed ${$('seed-input').value || 42}`
+        ? `${sum.total_actors} actors (${sum.threat_actors} threat) · seed ${displaySeed}${planBadge}`
         : '—';
     }
     if ($('sim-kpi-fleet')) {
       const totalInst = (fleet && fleet.total_instances) || (state.architecture && state.architecture.components ? state.architecture.components.length : 0);
       const roles = (fleet && fleet.by_role) || {};
       $('sim-kpi-fleet').textContent = `${totalInst}`;
-      $('sim-kpi-fleet-sub').textContent = `NET ${roles.network || 0} · SRV ${roles.workload || 0} · END ${roles.endpoint || 0} · DATA ${roles.data || 0}`;
+      $('sim-kpi-fleet-sub').textContent = `NET ${roles.network || 0} · SRV ${roles.workload || 0} · END ${roles.endpoint || 0} · DATA ${roles.data || 0} · SEC ${roles.security_identity || 0}`;
     }
     if ($('sim-kpi-campaigns')) {
       const totalSteps = camps.reduce((acc, c) => acc + (c.step_count || 0), 0);
@@ -224,7 +228,8 @@
             const lbl = metricLabels[m.key] || m.key;
             const pct = Math.round((m.raw_ratio || 0) * 100);
             const wt = Math.round((m.weight || 0) * 100);
-            return `<span class="sim-cand-pill" title="${escapeHtml(`${lbl} (가중치 ${wt}%): ${m.explanation}`)}">${escapeHtml(lbl)} ${pct}% (${m.points}/${wt})</span>`;
+            const wtLbl = state.lang === 'ko' ? '가중치' : (state.lang === 'ja' ? '重み' : 'weight');
+            return `<span class="sim-cand-pill" title="${escapeHtml(`${lbl} (${wtLbl} ${wt}%): ${m.explanation}`)}">${escapeHtml(lbl)} ${pct}% (${m.points}/${wt})</span>`;
           })
           .join('');
         const pills = rankList
@@ -270,14 +275,22 @@
     }
 
     if (state.simCampaignIdx >= camps.length) state.simCampaignIdx = 0;
+    const fmtActorTag = (c) => {
+      const who = (c.username && c.username !== 'anonymous') ? c.username : (c.src_ip || 'unknown');
+      const hhmm = c.start_time ? c.start_time.slice(11, 16) : '';
+      return hhmm ? `${who} · ${hhmm}` : who;
+    };
     sel.innerHTML = camps
-      .map((c, i) => `<option value="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} · ${escapeHtml(c.username)} (${c.step_count})</option>`)
+      .map((c, i) => `<option value="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} · ${escapeHtml(fmtActorTag(c))} (${c.step_count})</option>`)
       .join('');
     sel.value = String(state.simCampaignIdx);
 
     if (chipsEl) {
       chipsEl.innerHTML = camps
-        .map((c, i) => `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} (${c.step_count})</button>`)
+        .map((c, i) => {
+          const shortName = (c.scenario_name || '').length > 28 ? `${c.scenario_name.slice(0, 27)}…` : (c.scenario_name || '');
+          return `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}" title="${escapeHtml(`${c.scenario_name} — ${c.username} (${c.src_ip})`)}">#${i + 1} ${escapeHtml(shortName)} · <span class="muted">${escapeHtml(fmtActorTag(c))}</span> (${c.step_count})</button>`;
+        })
         .join('');
       chipsEl.querySelectorAll('.sim-campaign-chip').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -301,7 +314,7 @@
           <div class="sim-step-card sev-${escapeHtml(s.severity)}${i === state.simStepIdx ? ' is-active' : ''}" data-step-idx="${i}">
             <div class="sim-step-head">
               <span class="mono"><strong>#${s.step}</strong> · ${escapeHtml(shortTime)} UTC · ${escapeHtml(s.log_source)}</span>
-              <span><span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
+              <span>${s.is_blind_probe ? '<span class="badge mono" title="Blind probe (no valid target asset)">PROBE</span> ' : ''}<span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
             </div>
             <div class="sim-step-route mono">${escapeHtml(fmtComp(s.src_component))} &rarr; ${escapeHtml(fmtComp(s.dst_component))} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
             ${s.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(s.snippet)}</div>` : ''}

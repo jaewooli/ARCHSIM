@@ -215,8 +215,6 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
         mitre_techniques=("T1552.007", "T1087.004", "T1609"),
         required_any_assets=(
             AssetType.KUBERNETES,
-            AssetType.SECRETS_MANAGER,
-            AssetType.IAM,
         ),
         required_log_sources=(
             LogSourceType.K8S_AUDIT,
@@ -266,10 +264,6 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
             AssetType.WEB_APP,
             AssetType.LOAD_BALANCER,
             AssetType.WAF,
-            AssetType.SERVERLESS,
-            AssetType.KUBERNETES,
-            AssetType.OBJECT_STORAGE,
-            AssetType.IAM,
         ),
         required_log_sources=(
             LogSourceType.HTTP_ACCESS,
@@ -300,7 +294,7 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
         actor_category=ActorCategory.EXTERNAL_ATTACKER,
         mitre_tactics=("Initial Access", "Defense Evasion", "Persistence"),
         mitre_techniques=("T1078", "T1078.004", "T1098"),
-        required_any_assets=(AssetType.IDP_SSO, AssetType.VPN, AssetType.ACTIVE_DIRECTORY),
+        required_any_assets=(AssetType.IDP_SSO, AssetType.VPN),
         required_log_sources=(
             LogSourceType.IDP_AUTH,
             LogSourceType.VPN_AUTH,

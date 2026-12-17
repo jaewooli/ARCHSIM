@@ -13,7 +13,6 @@ from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdg
 from archsim.parsers.base import enrich_architecture
 
 _WORKLOAD_KINDS = {"Pod", "Deployment", "StatefulSet", "DaemonSet", "ReplicaSet", "CronJob", "Job"}
-_RBAC_KINDS = {"ClusterRole", "Role", "ClusterRoleBinding", "RoleBinding"}
 _DANGEROUS_CAPS = {"SYS_ADMIN", "NET_ADMIN", "ALL", "SYS_PTRACE", "DAC_OVERRIDE"}
 _HTTP_CAPABLE_TYPES = {AssetType.WEB_APP, AssetType.MICROSERVICE, AssetType.API_GATEWAY}
 

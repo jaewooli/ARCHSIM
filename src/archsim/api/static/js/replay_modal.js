@@ -58,6 +58,8 @@
 
       const maxEvents = Math.max(1, Math.min(50000, parseInt($('replay-max-events').value || '500', 10) || 500));
       const batchSize = Math.max(1, Math.min(1000, parseInt($('replay-batch-size').value || '100', 10) || 100));
+      const speedRaw = parseFloat(($('replay-speed') && $('replay-speed').value) || '0');
+      const speed = Number.isFinite(speedRaw) && speedRaw >= 0 ? Math.min(1000, speedRaw) : 0.0;
       const stripLabels = $('replay-strip-labels').checked;
 
       const body = {
@@ -69,7 +71,7 @@
         strip_labels: stripLabels,
         max_events: maxEvents,
         batch_size: batchSize,
-        speed: 0.0,
+        speed,
       };
 
       if (activeSinkTab === 'syslog') {

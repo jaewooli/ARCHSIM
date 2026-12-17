@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
 from typing import Any, Literal
+from urllib.parse import urlparse
 
 import yaml
 from fastapi import APIRouter, HTTPException
@@ -31,6 +32,25 @@ from archsim.sinks import (
 )
 
 router = APIRouter(tags=["replay"])
+_BLOCKED_METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "metadata.goog"})
+
+
+def _validate_sink_url(raw_url: str) -> str:
+    parsed = urlparse(raw_url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(status_code=422, detail="Sink URL must use http:// or https:// with a valid host.")
+    host = (parsed.hostname or "").strip().lower()
+    if host in _BLOCKED_METADATA_HOSTS:
+        raise HTTPException(status_code=422, detail="Cloud metadata endpoints are not allowed.")
+    return raw_url
+
+
+def _scrub_secret(msg: str, *secrets: str | None) -> str:
+    cleaned = msg
+    for sec in secrets:
+        if sec:
+            cleaned = cleaned.replace(sec, "***")
+    return cleaned
 
 
 class ReplayRequest(BaseModel):
@@ -147,6 +167,7 @@ def _build_sink(req: ReplayRequest) -> TelemetrySink:
     if req.sink_type == "splunk-hec":
         if not req.url or not req.url.strip():
             raise HTTPException(status_code=422, detail="Splunk HEC sink requires a non-empty 'url'.")
+        _validate_sink_url(req.url.strip())
         if not req.token or not req.token.strip():
             raise HTTPException(status_code=422, detail="Splunk HEC sink requires a non-empty 'token'.")
         return SplunkHECSink(
@@ -164,6 +185,7 @@ def _build_sink(req: ReplayRequest) -> TelemetrySink:
     if req.sink_type == "opensearch":
         if not req.url or not req.url.strip():
             raise HTTPException(status_code=422, detail="OpenSearch sink requires a non-empty 'url'.")
+        _validate_sink_url(req.url.strip())
         return OpenSearchSink(
             url=req.url.strip(),
             index=req.index.strip() or "archsim-telemetry",
@@ -192,23 +214,27 @@ def api_replay_to_siem(req: ReplayRequest) -> dict[str, Any]:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
     try:
-        with stream_telemetry(
-            spec,
-            req.scale,
-            use_llm=req.use_llm,
-            allow_fallback=not req.strict_llm,
-            custom_scenarios=custom_map or None,
-        ) as stream:
-            report = replay_events(
-                _iter_limited(stream, req.max_events),
-                sink,
-                speed=req.speed,
-                batch_size=req.batch_size,
-                max_sleep_seconds=2.0,
-            )
-            summary = stream.summary or stream.current_summary()
+        with sink:
+            with stream_telemetry(
+                spec,
+                req.scale,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+                custom_scenarios=custom_map or None,
+            ) as stream:
+                report = replay_events(
+                    _iter_limited(stream, req.max_events),
+                    sink,
+                    speed=req.speed,
+                    batch_size=req.batch_size,
+                    max_sleep_seconds=2.0,
+                )
+                summary = stream.summary or stream.current_summary()
     except SinkError as exc:
-        raise HTTPException(status_code=502, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=502,
+            detail=_scrub_secret(str(exc), req.token, req.password, req.api_key),
+        ) from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:

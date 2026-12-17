@@ -516,10 +516,11 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
         if step.delay_seconds < 25:
             step.delay_seconds = 30
 
+    clean_single = re.sub(r"[\r\n]+", " ", re.sub(r"\[Output Language\].*$", "", prompt, flags=re.S)).strip()
     return CustomAttackScenario(
         id=sc_id,
-        name=prompt.strip()[:120] or "Custom Attack Scenario",
-        description=f"Compiled from prompt: {prompt.strip()[:240]}",
+        name=clean_single[:120] or "Custom Attack Scenario",
+        description=f"Compiled from prompt: {clean_single[:240]}",
         actor_category=actor_cat,
         steps=steps,
     )
@@ -744,6 +745,10 @@ def generate_scenario_with_harness(
                 raise
 
         # Deterministic safe fallback when LLM output remains logically invalid
+        if not allow_fallback:
+            raise LLMError(
+                f"LLM scenario failed invariant verification after repair: {report.errors[0].code} ({report.errors[0].message})"
+            )
         fb_report = verify_custom_scenario(fallback, spec)
         fb_report.repair_attempts = repair_attempts
         fb_report.repairs = [
@@ -781,10 +786,12 @@ def generate_scenarios_best_of_n(
     cleaned_prompt = prompt.strip()
     if not cleaned_prompt:
         raise ValueError("Scenario prompt must not be empty.")
+    lang_hint = ""
     if lang == "ko":
-        cleaned_prompt += "\n[Output Language] Write scenario 'name' and 'description' in Korean (keep 'id', 'mitre_tactic', 'mitre_technique', 'action', and 'log_source' in English)."
+        lang_hint = " [Output Language] Write scenario 'name' and 'description' in Korean (keep 'id', 'mitre_tactic', 'mitre_technique', 'action', and 'log_source' in English)."
     elif lang == "ja":
-        cleaned_prompt += "\n[Output Language] Write scenario 'name' and 'description' in Japanese (keep 'id', 'mitre_tactic', 'mitre_technique', 'action', and 'log_source' in English)."
+        lang_hint = " [Output Language] Write scenario 'name' and 'description' in Japanese (keep 'id', 'mitre_tactic', 'mitre_technique', 'action', and 'log_source' in English)."
+    llm_prompt = f"{cleaned_prompt}{lang_hint}"
 
     pool: list[tuple[CustomAttackScenario, Any]] = []
     seen_ids: set[str] = set()
@@ -800,7 +807,7 @@ def generate_scenarios_best_of_n(
 
     # 1. Primary candidate through the full harness (LLM + 1-shot repair or deterministic)
     primary_sc, primary_rep = generate_scenario_with_harness(
-        cleaned_prompt,
+        llm_prompt if use_llm else cleaned_prompt,
         spec,
         llm_client=llm_client,
         use_llm=use_llm,
@@ -828,7 +835,7 @@ def generate_scenarios_best_of_n(
                 '{"candidates": [<scenario_obj_1>, ...]}.'
             )
             payload = {
-                "prompt": cleaned_prompt,
+                "prompt": llm_prompt,
                 "architecture": spec.name,
                 "detected_log_sources": [ls.value for ls in spec.detected_log_sources],
                 "components": [
@@ -864,21 +871,23 @@ def generate_scenarios_best_of_n(
                         )
                         _add_candidate(cand_sc, verify_custom_scenario(cand_sc, spec))
             except LLMError:
-                pass
+                if not allow_fallback:
+                    raise
 
-        # Top up remaining candidates deterministically with distinct attack angles
-        angle_idx = 0
-        while len(pool) < n and angle_idx < len(_MULTI_CANDIDATE_ANGLES):
-            angle_tag, angle_hint = _MULTI_CANDIDATE_ANGLES[angle_idx]
-            angle_idx += 1
-            variant_sc = build_fallback_custom_scenario(f"{cleaned_prompt} — focus: {angle_hint}", spec)
-            variant_sc = variant_sc.model_copy(
-                update={
-                    "id": f"{variant_sc.id}_{angle_tag}",
-                    "name": f"{variant_sc.name} ({angle_tag})",
-                }
-            )
-            _add_candidate(variant_sc, verify_custom_scenario(variant_sc, spec))
+        # Top up remaining candidates deterministically only when fallback is allowed
+        if allow_fallback:
+            angle_idx = 0
+            while len(pool) < n and angle_idx < len(_MULTI_CANDIDATE_ANGLES):
+                angle_tag, angle_hint = _MULTI_CANDIDATE_ANGLES[angle_idx]
+                angle_idx += 1
+                variant_sc = build_fallback_custom_scenario(f"{cleaned_prompt} — focus: {angle_hint}", spec)
+                variant_sc = variant_sc.model_copy(
+                    update={
+                        "id": f"{variant_sc.id}_{angle_tag}",
+                        "name": f"{variant_sc.name} ({angle_tag})",
+                    }
+                )
+                _add_candidate(variant_sc, verify_custom_scenario(variant_sc, spec))
 
     # 3. Stage 1 (Hard Gate) + Stage 2 (Normalized Rubric) + Stage 3 (Optional LLM-as-a-Judge)
     from archsim.scoring import apply_llm_judge_to_scores

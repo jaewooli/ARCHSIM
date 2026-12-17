@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from collections.abc import Mapping
+from typing import Any
 
 THREAT_LEAK_MARKERS: tuple[str, ...] = (
     "-hijacked-",
@@ -132,6 +134,34 @@ def sanitize_correlation_id(corr_id: str | None, strip_labels: bool = True) -> s
 
         return f"corr_{hashlib.sha256(corr_id.encode()).hexdigest()[:12]}"
     return corr_id
+
+
+_STRIP_DETAIL_KEYS: frozenset[str] = frozenset(
+    {
+        "edr_detection_name",
+        "impossible_travel_alert",
+        "off_hours_anomaly",
+    }
+)
+
+
+def sanitize_event_details(
+    details: Mapping[str, Any],
+    strip_labels: bool = True,
+    fallback_username: str = "user_redacted",
+) -> dict[str, Any]:
+    """Remove alert/ground-truth leak keys and scrub leaking usernames from event.details."""
+    if not strip_labels or not details:
+        return dict(details)
+    cleaned: dict[str, Any] = {}
+    for k, v in details.items():
+        if k in _STRIP_DETAIL_KEYS:
+            continue
+        if k in ("target_username", "target_user") and isinstance(v, str) and has_leak_marker(v):
+            cleaned[k] = fallback_username
+            continue
+        cleaned[k] = v
+    return cleaned
 
 
 def is_valid_rfc1035_domain(qname: str) -> bool:

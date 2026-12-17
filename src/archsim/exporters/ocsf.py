@@ -5,7 +5,12 @@ from __future__ import annotations
 import copy
 from typing import Any
 
-from archsim.guardrails import sanitize_actor_category, sanitize_actor_identity, sanitize_correlation_id
+from archsim.guardrails import (
+    sanitize_actor_category,
+    sanitize_actor_identity,
+    sanitize_correlation_id,
+    sanitize_event_details,
+)
 from archsim.models import LogSourceType, SecurityEvent, Severity
 
 SEVERITY_TO_OCSF: dict[Severity, tuple[int, str]] = {
@@ -64,7 +69,7 @@ def _resolve_activity(class_uid: int, event: SecurityEvent) -> tuple[int, str]:
             return 3, "Update"
         return 99, "Other"
     if class_uid == 4001:  # Network Activity
-        if action_lower == "block":
+        if action_lower in ("block", "deny"):
             return 5, "Refuse"
         return 1, "Open"
     if class_uid == 4002:  # HTTP Activity
@@ -166,7 +171,7 @@ def to_ocsf_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str
             "hostname": event.details.get("dst_fqdn"),
             "svc_name": event.dst_component,
         }),
-        "unmapped": copy.deepcopy(event.details),
+        "unmapped": copy.deepcopy(sanitize_event_details(event.details, strip_labels, safe_username)),
     }
 
     os_type = event.details.get("os_type")

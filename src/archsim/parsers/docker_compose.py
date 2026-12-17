@@ -13,7 +13,6 @@ from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdg
 from archsim.parsers.base import enrich_architecture
 
 _DANGEROUS_CAPS = {"SYS_ADMIN", "NET_ADMIN", "ALL", "SYS_PTRACE", "DAC_OVERRIDE"}
-_LOOPBACK_HOSTS = {"127.0.0.1", "::1", "localhost"}
 _SENSITIVE_DATA_TYPES = {
     AssetType.DATABASE,
     AssetType.CACHE,

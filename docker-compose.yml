@@ -8,6 +8,7 @@ services:
       - "8000:8000"
     volumes:
       - ./examples:/app/examples:ro
+      - archsim-data:/home/archsim/.archsim
     environment:
       ARCHSIM_LLM_DISABLED: ${ARCHSIM_LLM_DISABLED:-1}
       ARCHSIM_LLM_API_KEY: ${ARCHSIM_LLM_API_KEY:-}
@@ -41,3 +42,6 @@ services:
             print(f"[{addr[0]}] {data.decode('utf-8', 'replace')}", flush=True)
     ports:
       - "5514:5514/udp"
+
+volumes:
+  archsim-data:

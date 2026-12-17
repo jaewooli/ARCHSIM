@@ -4,11 +4,11 @@ from __future__ import annotations
 
 import hashlib
 import random
+import re
 from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
-from archsim.llm_content import ComponentTelemetrySpec
 from archsim.models import (
     ArchitectureSpec,
     AssetType,
@@ -44,6 +44,7 @@ def run_internal_chain(
     events: list[SecurityEvent],
     _next_step: Callable[[], int],
 ) -> bool:
+    from archsim.llm_content import ComponentTelemetrySpec
     if scenario == "phishing_edr_c2":
         c2_pool = plan.attack_payloads.c2_domains or ["cdn-telemetry-sync.xyz", "update-auth-cloud.top", "ms-office-cdn.cc"]
         c2_domain = rng.choice(c2_pool)
@@ -55,7 +56,11 @@ def run_internal_chain(
         disc_pid = rng.randint(25001, 40000)
         cred_pid = rng.randint(40001, 55000)
         if plan.attack_payloads.phish_attachments:
-            attachment = rng.choice(plan.attack_payloads.phish_attachments)
+            pool_att = plan.attack_payloads.phish_attachments
+            if os_type in ("macos", "linux"):
+                non_win = [a for a in pool_att if not a.lower().endswith((".lnk", ".exe", ".scr", ".bat", ".cmd"))]
+                pool_att = non_win or ["Invoice_2026_Urgent.docm"]
+            attachment = rng.choice(pool_att)
         else:
             attachment = "Invoice_2026_Urgent.xlsm" if os_type == "windows" else "Invoice_2026_Urgent.docm"
 
@@ -314,6 +319,9 @@ def run_internal_chain(
                 if plan.attack_payloads.exfil_sql_queries
                 else f"SELECT * FROM {tbl};"
             )
+            tbl_match = re.search(r"\bFROM\s+[`\"\[]?([a-zA-Z0-9_.-]+)[`\"\]]?", sql_stmt, re.IGNORECASE)
+            if tbl_match:
+                tbl = tbl_match.group(1)
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.DB_AUDIT, start_ts + timedelta(seconds=150),
@@ -371,6 +379,24 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
+        # Step 5b: DLP policy alert when a DLP component is deployed
+        if topo.has_any_asset_type((AssetType.DLP,)):
+            events.append(
+                _make_event(
+                    topo, actor, LogSourceType.EDR_FILE, start_ts + timedelta(seconds=320),
+                    corr_id, _next_step(), "Exfiltration", "T1048",
+                    "dlp_policy_violation", "file_transfer_blocked", "alert", Severity.CRITICAL,
+                    "10.20.4.50", "symantec_dlp", "corp_dlp",
+                    {
+                        "policy_name": f"{domain.industry.upper()}-PII-Bulk-Export-Block",
+                        "file_path": f"export_{domain.industry}_2026.7z",
+                        "matched_records": 18542,
+                        "channel": "https_upload",
+                        "upload_destination": "mega.nz",
+                    },
+                    preferred_asset_types=(AssetType.DLP,),
+                )
+            )
         # Safety net if none of the optional assets were present in a minimal spec
         if not events and topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
             events.append(
@@ -388,7 +414,10 @@ def run_internal_chain(
         os_type = actor.endpoint.os_type if actor.endpoint else "windows"
         loader_pid = rng.randint(2500, 9500)
         inhibit_pid = rng.randint(10000, 22000)
-        c2_domain = rng.choice(("sync-locker-cdn.xyz", "recovery-portal-key.top", "cdn-patch-svc.cc"))
+        c2_domain = rng.choice(
+            plan.attack_payloads.c2_domains
+            or ("sync-locker-cdn.xyz", "recovery-portal-key.top", "cdn-patch-svc.cc")
+        )
         c2_ip = f"185.{rng.randint(30, 210)}.{rng.randint(10, 240)}.{rng.randint(5, 250)}"
 
         if os_type == "macos":
@@ -545,7 +574,10 @@ def run_internal_chain(
     elif scenario == "dns_tunneling_exfiltration":
         has_edr = topo.has_any_asset_type((AssetType.EDR, AssetType.WORKSTATION))
         has_dns = topo.has_any_asset_type((AssetType.DNS,))
-        tunnel_domain = rng.choice(("sync-metrics.xyz", "telemetry-edge.top", "cdn-analytics.cc"))
+        tunnel_domain = rng.choice(
+            plan.attack_payloads.c2_domains
+            or ("sync-metrics.xyz", "telemetry-edge.top", "cdn-analytics.cc")
+        )
         os_type = actor.endpoint.os_type if actor.endpoint else "windows"
 
         if has_edr:
@@ -661,6 +693,9 @@ def run_internal_chain(
             )
             origin_ev.labels["is_malicious"] = False
             origin_ev.labels.pop("kill_chain_step", None)
+            origin_ev.labels.pop("scenario_id", None)
+            origin_ev.labels.pop("mitre_tactic", None)
+            origin_ev.labels.pop("mitre_technique", None)
             events.append(origin_ev)
 
             anomaly_details: dict[str, Any] = (

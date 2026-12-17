@@ -32,7 +32,10 @@
     if (stEl) stEl.textContent = '';
   }
 
+  let modelsFetchSeq = 0;
+
   async function fetchLiveApiModels(silent = false) {
+    const reqSeq = ++modelsFetchSeq;
     const provider = ($('llm-api-provider') && $('llm-api-provider').value) || 'custom';
     const baseUrl = ($('llm-api-base-url') && $('llm-api-base-url').value.trim()) || '';
     const apiKey = ($('llm-api-key') && $('llm-api-key').value.trim()) || '';
@@ -45,6 +48,7 @@
         method: 'POST',
         body: JSON.stringify({ provider, base_url: baseUrl || null, api_key: apiKey || null }),
       });
+      if (reqSeq !== modelsFetchSeq) return;
       const models = Array.isArray(res.models) ? res.models : [];
       const listEl = $('llm-api-models-list');
       if (listEl && models.length > 0) {
@@ -52,9 +56,10 @@
       }
       if (stEl) stEl.textContent = t('llm.fetch_ok', { n: models.length });
     } catch (err) {
+      if (reqSeq !== modelsFetchSeq) return;
       if (stEl) stEl.textContent = silent ? '' : (err.message || 'error').slice(0, 60);
     } finally {
-      if (btn) btn.disabled = false;
+      if (reqSeq === modelsFetchSeq && btn) btn.disabled = false;
     }
   }
 

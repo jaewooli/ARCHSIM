@@ -798,7 +798,10 @@ def _sanitize_telemetry_plan(
         )
 
     episodes = sanitize_episodes(raw.get("episodes"), fallback.episodes, allowed_log_sources=set(spec.detected_log_sources))
-    attack_payloads = _sanitize_attack_payloads(raw.get("attack_payloads"), fallback.attack_payloads)
+    attack_payloads = _sanitize_attack_payloads(
+        raw.get("attack_payloads"),
+        _ATTACK_PAYLOAD_PRESETS.get(industry, fallback.attack_payloads),
+    )
     accepted_dom = bool(raw_dom) and domain != fb_dom
     accepted_eps = episodes != fallback.episodes
     accepted_atk = attack_payloads != fallback.attack_payloads

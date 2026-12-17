@@ -148,8 +148,8 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
                 return by_type[t]
         return []
 
-    # 1. External Edge (WAF / CDN) -> DMZ Entry (ALB / API GW / Web App)
-    edge_front = by_type.get(AssetType.WAF, []) + by_type.get(AssetType.CDN, [])
+    # 1. External Edge (WAF / CDN / Firewall) -> DMZ Entry (ALB / API GW / Web App)
+    edge_front = by_type.get(AssetType.WAF, []) + by_type.get(AssetType.CDN, []) + by_type.get(AssetType.FIREWALL, [])
     dmz_targets = by_type.get(AssetType.LOAD_BALANCER, []) + by_type.get(AssetType.API_GATEWAY, [])
     if not dmz_targets:
         dmz_targets = by_type.get(AssetType.WEB_APP, [])
@@ -203,6 +203,17 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
     for cicd in by_type.get(AssetType.CICD, []):
         if cicd.id not in connected_ids and primary_app:
             _add_edge(cicd.id, primary_app.id, "https", "Auto-inferred CI/CD deployment")
+    cicds = by_type.get(AssetType.CICD, [])
+    for repo in by_type.get(AssetType.GIT_REPO, []):
+        if repo.id not in connected_ids:
+            repo_dst = cicds[0] if cicds else primary_app
+            if repo_dst is not None:
+                _add_edge(repo.id, repo_dst.id, "https", "Auto-inferred Git repo to CI/CD")
+    for reg in by_type.get(AssetType.CONTAINER_REGISTRY, []):
+        if reg.id not in connected_ids:
+            reg_src = cicds[0] if cicds else primary_app
+            if reg_src is not None:
+                _add_edge(reg_src.id, reg.id, "https", "Auto-inferred container image registry")
 
     # 5. Corporate & Identity: Email -> Workstation -> EDR, IdP -> IAM
     workstations = by_type.get(AssetType.WORKSTATION, [])
@@ -222,6 +233,17 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
             iam_targets = by_type.get(AssetType.IAM, []) or app_workloads[:1]
             for dst in iam_targets:
                 _add_edge(idp.id, dst.id, "saml/oidc", "Auto-inferred identity federation")
+
+    for dns in by_type.get(AssetType.DNS, []):
+        if dns.id not in connected_ids:
+            dns_clients = workstations[:1] or ([primary_app] if primary_app else [])
+            for src in dns_clients:
+                _add_edge(src.id, dns.id, "udp/53", "Auto-inferred DNS resolution")
+    for dlp in by_type.get(AssetType.DLP, []):
+        if dlp.id not in connected_ids:
+            dlp_sources = workstations[:1] or by_type.get(AssetType.EMAIL_GATEWAY, [])[:1] or ([primary_app] if primary_app else [])
+            for src in dlp_sources:
+                _add_edge(src.id, dlp.id, "https", "Auto-inferred DLP inspection")
 
     # 6. SIEM log aggregation (connect primary security/app sensor if SIEM is isolated)
     for siem in by_type.get(AssetType.SIEM, []):

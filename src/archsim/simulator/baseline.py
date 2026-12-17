@@ -107,8 +107,8 @@ CLOUD_OPS_BY_ASSET_TYPE: dict[AssetType, tuple[tuple[str, str], ...]] = {
         ("s3:ListBucket", "arn:aws:s3:::corp-app-assets"),
     ),
     AssetType.SECRETS_MANAGER: (
-        ("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:app/config"),
-        ("kms:Decrypt", "arn:aws:kms:ap-northeast-2:123456789012:key/a1b2c3d4"),
+        ("vault:secret/read", "secret/data/app/config"),
+        ("vault:auth/token/lookup", "auth/token/lookup-self"),
     ),
     AssetType.KUBERNETES: (
         ("eks:DescribeCluster", "arn:aws:eks:ap-northeast-2:123456789012:cluster/prod"),
@@ -132,8 +132,8 @@ CLOUD_OPS_BY_ASSET_TYPE: dict[AssetType, tuple[tuple[str, str], ...]] = {
         ("iam:GetRole", "arn:aws:iam::123456789012:role/AdminRole"),
     ),
     AssetType.SIEM: (
-        ("ec2:DescribeInstances", "arn:aws:ec2:ap-northeast-2:123456789012:instance/*"),
-        ("sts:AssumeRole", "arn:aws:iam::123456789012:role/SecurityAudit"),
+        ("siem:search/jobs", "index=main earliest=-15m"),
+        ("siem:savedsearch/dispatch", "savedsearch/security_health_check"),
     ),
 }
 
@@ -235,9 +235,14 @@ def _cloud_ops_for_component(
             ("s3:ListBucket", f"arn:aws:s3:::{bucket}"),
         )
     if target_comp.type == AssetType.SECRETS_MANAGER:
+        if "aws" in (target_comp.vendor or "").lower():
+            return (
+                ("secretsmanager:GetSecretValue", f"arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:{svc}/config"),
+                ("kms:Decrypt", "arn:aws:kms:ap-northeast-2:123456789012:key/a1b2c3d4"),
+            )
         return (
-            ("secretsmanager:GetSecretValue", f"arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:{svc}/config"),
-            ("kms:Decrypt", "arn:aws:kms:ap-northeast-2:123456789012:key/a1b2c3d4"),
+            ("vault:secret/read", f"secret/data/{svc}/config"),
+            ("vault:auth/token/lookup", "auth/token/lookup-self"),
         )
     if target_comp.type == AssetType.KUBERNETES:
         ns = comp_plan.k8s_namespaces[0] if comp_plan.k8s_namespaces else "prod"
@@ -398,26 +403,38 @@ def generate_baseline_event(
     elif source == LogSourceType.EDR_FILE:
         os_type = actor.endpoint.os_type if actor.endpoint else "linux"
         fname = rng.choice(("Q4_Budget.xlsx", "Architecture_Review.pdf", "notes.md", "deploy.yaml", "invoice_042.pdf"))
-        event_type = "file_modification"
-        action = rng.choice(("file_write", "file_read"))
-        if actor.category == ActorCategory.SECURITY_AGENT:
-            file_path = f"/var/log/secops/{actor.username}-inventory.json"
-            file_proc = "osqueryd"
-        elif os_type == "windows":
-            file_path = f"C:\\Users\\{actor.username}\\Documents\\{fname}"
-            file_proc = "EXCEL.EXE" if fname.endswith(".xlsx") else "code.exe"
-        elif os_type == "macos":
-            file_path = f"/Users/{actor.username}/Documents/{fname}"
-            file_proc = "Microsoft Excel" if fname.endswith(".xlsx") else "Code"
+        if target_comp is not None and target_comp.type == AssetType.DLP:
+            event_type = "dlp_file_inspection"
+            action = "file_read"
+            details = {
+                "file_path": f"/shared/documents/{fname}",
+                "policy_name": f"{domain_ctx.industry.upper()}-Standard-Classification",
+                "classification": rng.choice(("internal", "public", "confidential")),
+                "channel": rng.choice(("email", "web_upload", "usb")),
+                "file_size_bytes": rng.randint(4096, 1200000),
+                **_endpoint_meta(actor),
+            }
         else:
-            file_path = f"/home/{actor.username}/work/{fname}"
-            file_proc = "python3" if fname.endswith(".xlsx") else "code"
-        details = {
-            "file_path": file_path,
-            "process_name": file_proc,
-            "file_size_bytes": rng.randint(4096, 2500000),
-            **_endpoint_meta(actor),
-        }
+            event_type = "file_modification"
+            action = rng.choice(("file_write", "file_read"))
+            if actor.category == ActorCategory.SECURITY_AGENT:
+                file_path = f"/var/log/secops/{actor.username}-inventory.json"
+                file_proc = "osqueryd"
+            elif os_type == "windows":
+                file_path = f"C:\\Users\\{actor.username}\\Documents\\{fname}"
+                file_proc = "EXCEL.EXE" if fname.endswith(".xlsx") else "code.exe"
+            elif os_type == "macos":
+                file_path = f"/Users/{actor.username}/Documents/{fname}"
+                file_proc = "Microsoft Excel" if fname.endswith(".xlsx") else "Code"
+            else:
+                file_path = f"/home/{actor.username}/work/{fname}"
+                file_proc = "python3" if fname.endswith(".xlsx") else "code"
+            details = {
+                "file_path": file_path,
+                "process_name": file_proc,
+                "file_size_bytes": rng.randint(4096, 2500000),
+                **_endpoint_meta(actor),
+            }
 
     elif source in (LogSourceType.EDR_DNS, LogSourceType.DNS_QUERY):
         domain = rng.choice(domain_ctx.benign_domains)
@@ -438,18 +455,30 @@ def generate_baseline_event(
 
     elif source == LogSourceType.IDP_AUTH:
         failed = rng.random() < 0.04
-        event_type = "sso_authentication"
-        action = "user_login"
         outcome = "failure" if failed else "success"
         severity = Severity.LOW if failed else Severity.INFO
-        details = {
-            "app_name": rng.choice(domain_ctx.sso_apps),
-            "auth_protocol": "OIDC",
-            "mfa_method": rng.choice(("okta_verify_push", "webauthn", "totp")),
-            "geo_country": actor.geo_country,
-            "user_agent": actor.user_agent,
-            "failure_reason": "INVALID_CREDENTIALS" if failed else None,
-        }
+        if target_comp is not None and target_comp.type == AssetType.ACTIVE_DIRECTORY:
+            event_type = "ad_authentication"
+            action = "user_login"
+            details = {
+                "domain": domain_ctx.corporate_domain.upper(),
+                "auth_protocol": rng.choice(("Kerberos", "NTLM")),
+                "logon_type": rng.choice((2, 3, 10)),
+                "event_code": 4625 if failed else 4624,
+                "geo_country": actor.geo_country,
+                "failure_reason": "STATUS_LOGON_FAILURE" if failed else None,
+            }
+        else:
+            event_type = "sso_authentication"
+            action = "user_login"
+            details = {
+                "app_name": rng.choice(domain_ctx.sso_apps),
+                "auth_protocol": "OIDC",
+                "mfa_method": rng.choice(("okta_verify_push", "webauthn", "totp")),
+                "geo_country": actor.geo_country,
+                "user_agent": actor.user_agent,
+                "failure_reason": "INVALID_CREDENTIALS" if failed else None,
+            }
 
     elif source == LogSourceType.VPN_AUTH:
         event_type = "vpn_session"
@@ -551,20 +580,37 @@ def generate_baseline_event(
 
     elif source == LogSourceType.IAM_AUDIT:
         typical = set(actor.behavior.typical_actions)
-        if "iam_assume_role" in typical and rng.random() < 0.5:
-            api_call, resource_arn = ("sts:AssumeRole", "arn:aws:iam::123456789012:role/AdminRole")
-        elif "secret_read" in typical and rng.random() < 0.5:
-            api_call, resource_arn = ("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:ci/deploy")
+        if target_comp is not None and target_comp.type == AssetType.ACTIVE_DIRECTORY:
+            ad_op, ad_obj = rng.choice(
+                (
+                    ("KerberosTGTRequest", f"krbtgt/{domain_ctx.corporate_domain.upper()}"),
+                    ("DirectoryGroupRead", f"CN=Users,DC={domain_ctx.corporate_domain.replace('.', ',DC=')}"),
+                    ("LDAPBind", f"ldap://{domain_ctx.corporate_domain}:636"),
+                )
+            )
+            event_type = "ad_directory_audit"
+            action = ad_op
+            details = {
+                "api_operation": ad_op,
+                "target_resource": ad_obj,
+                "domain": domain_ctx.corporate_domain.upper(),
+                "auth_protocol": "Kerberos",
+            }
         else:
-            api_call, resource_arn = rng.choice(BENIGN_IAM_OPS)
-        event_type = "iam_audit"
-        action = api_call
-        details = {
-            "api_operation": api_call,
-            "resource_arn": resource_arn,
-            "region": "ap-northeast-2",
-            "mfa_authenticated": actor.behavior.privilege_level == "admin",
-        }
+            if "iam_assume_role" in typical and rng.random() < 0.5:
+                api_call, resource_arn = ("sts:AssumeRole", "arn:aws:iam::123456789012:role/AdminRole")
+            elif "secret_read" in typical and rng.random() < 0.5:
+                api_call, resource_arn = ("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:ci/deploy")
+            else:
+                api_call, resource_arn = rng.choice(BENIGN_IAM_OPS)
+            event_type = "iam_audit"
+            action = api_call
+            details = {
+                "api_operation": api_call,
+                "resource_arn": resource_arn,
+                "region": "ap-northeast-2",
+                "mfa_authenticated": actor.behavior.privilege_level == "admin",
+            }
 
     elif source == LogSourceType.CLOUD_AUDIT:
         typical = set(actor.behavior.typical_actions)
@@ -593,11 +639,12 @@ def generate_baseline_event(
         typical = set(actor.behavior.typical_actions)
         priv = actor.behavior.privilege_level
         if target_comp is not None and target_comp.type == AssetType.CACHE:
+            flag_scope = "user" if actor.is_threat else actor.category.value
             op, key_name = rng.choice(
                 (
                     ("GET", f"session:{actor.username}"),
                     ("SETEX", f"ratelimit:{actor.username}"),
-                    ("HGET", f"feature_flags:{actor.category.value}"),
+                    ("HGET", f"feature_flags:{flag_scope}"),
                 )
             )
             event_type = "cache_command"

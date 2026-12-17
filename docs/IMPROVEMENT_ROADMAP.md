@@ -1,4 +1,4 @@
-# ArchSim v1.3 Improvement Roadmap
+# ArchSim v1.0.1 Improvement Roadmap
 
 원래 목적(**임의의 인프라 구성에서 실제 SIEM/SOC에 바로 투입 가능한 현실적 보안 텔레메트리 생성**)의 완성도를 끌어올리기 위한 5단계 실행 계획입니다.
 

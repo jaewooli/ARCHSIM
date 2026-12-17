@@ -351,17 +351,6 @@
   font-family: var(--font-mono);
 }
 
-.topo-badge-public {
-  fill: var(--amber-bg);
-  stroke: var(--amber);
-}
-
-.topo-badge-public-text {
-  fill: var(--amber);
-  font-size: 9px;
-  font-weight: 700;
-}
-
 .topo-badge-atk {
   fill: var(--rose-bg);
   stroke: var(--rose);
@@ -421,12 +410,6 @@
   to { stroke-dashoffset: -22; }
 }
 
-.sim-packet-benign {
-  fill: var(--accent);
-  filter: drop-shadow(0 0 4px rgba(37, 99, 235, 0.75));
-  pointer-events: none;
-}
-
 .sim-packet-threat {
   fill: var(--rose);
   filter: drop-shadow(0 0 6px rgba(220, 38, 38, 0.9));
@@ -441,10 +424,6 @@
   transform-box: fill-box;
   transform-origin: center;
   animation: sim-impact-expand 0.85s ease-out forwards;
-}
-
-.sim-impact-ring.is-benign {
-  stroke: var(--accent);
 }
 
 @keyframes sim-impact-expand {

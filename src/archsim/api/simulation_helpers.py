@@ -107,19 +107,52 @@ def _extract_step_snippet(ev: SecurityEvent) -> str:
     for key in (
         "command_line",
         "command",
+        "injected_command",
+        "payload_sample",
+        "uri_path",
         "http_path",
         "uri",
         "url",
+        "sql_statement",
         "sql_query",
+        "query_name",
         "query",
-        "dns_query",
+        "dst_domain",
+        "target_username",
+        "target_user",
+        "subject",
+        "attachment",
         "file_path",
+        "policy_arn",
+        "group_name",
+        "secret_ids_accessed",
+        "bucket",
+        "repository",
+        "repository_name",
+        "image_tag",
+        "image",
+        "app_name",
+        "role_arn",
+        "assumed_role",
+        "target_role",
+        "api_operation",
+        "resource_arn",
+        "pod",
+        "deployment",
+        "host_path",
+        "policy_name",
+        "key_id",
+        "domain",
+        "summary",
         "target_resource",
+        "waf_rule_matched",
         "rule_name",
         "reason",
     ):
         val = d.get(key)
         if val:
+            if isinstance(val, list):
+                return ", ".join(str(x) for x in val[:3])[:180]
             return str(val)[:180]
     return ""
 

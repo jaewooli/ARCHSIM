@@ -113,7 +113,20 @@ def score_scenario_candidate(
     edge_pairs = {(e.source, e.target) for e in spec.edges} | {(e.target, e.source) for e in spec.edges}
 
     # 1. Path Realism (0.30): fraction of transitions following real topology edges
-    targeted = [s.target_component for s in steps if s.target_component and s.target_component in valid_ids]
+    first_by_type: dict[str, str] = {}
+    for c in spec.components:
+        t_val = c.type.value if hasattr(c.type, "value") else str(c.type)
+        first_by_type.setdefault(t_val, c.id)
+    targeted: list[str] = []
+    for s in steps:
+        if s.target_component and s.target_component in valid_ids:
+            targeted.append(s.target_component)
+        elif getattr(s, "preferred_asset_types", None):
+            for pat in s.preferred_asset_types:
+                t_val = pat.value if hasattr(pat, "value") else str(pat)
+                if t_val in first_by_type:
+                    targeted.append(first_by_type[t_val])
+                    break
     if len(targeted) >= 2:
         connected = sum(1 for a, b in zip(targeted, targeted[1:], strict=False) if a == b or (a, b) in edge_pairs)
         hop_total = len(targeted) - 1
@@ -139,7 +152,7 @@ def score_scenario_candidate(
     telem_exp = f"sources {used_sources}/{avail_sources}, rich steps {rich_steps}/{n_steps}"
 
     # 4. Signal / Prompt Alignment (0.15): keyword alignment + multi-asset coverage
-    p_tokens = {tok for tok in re.findall(r"[a-z0-9가-힣]{2,}", prompt.lower())} if prompt.strip() else set()
+    p_tokens = {tok for tok in re.findall(r"[a-z0-9가-힣ぁ-んァ-ヶ一-龯]{2,}", prompt.lower())} if prompt.strip() else set()
     if p_tokens:
         sc_blob = (
             f"{scenario.id} {scenario.name} {scenario.description} "
@@ -207,7 +220,7 @@ def score_simulation_candidate(
             c_targets = [
                 str(s.get("dst_component"))
                 for s in (camp.get("steps") or [])
-                if s.get("dst_component") in valid_ids
+                if s.get("dst_component") in valid_ids and not s.get("is_blind_probe")
             ]
             for a, b in zip(c_targets, c_targets[1:], strict=False):
                 hop_total += 1
@@ -239,8 +252,17 @@ def score_simulation_candidate(
     detected_sources = max(1, len(spec.detected_log_sources or []))
     active_sources = len(summary.events_by_log_source or {})
     src_ratio = min(1.0, active_sources / detected_sources)
+    _default_ctx_keys = frozenset({"environment", "dst_fqdn", "dst_instance", "fleet_size"})
     if all_steps:
-        rich_steps = sum(1 for s in all_steps if s.get("snippet") or (s.get("details") and len(s["details"]) >= 2))
+        rich_steps = sum(
+            1
+            for s in all_steps
+            if s.get("snippet")
+            or (
+                isinstance(s.get("details"), dict)
+                and len({k for k in s["details"] if k not in _default_ctx_keys}) >= 2
+            )
+        )
         detail_ratio = rich_steps / len(all_steps)
         telem_ratio = 0.5 * src_ratio + 0.5 * detail_ratio
         telem_exp = f"log sources {active_sources}/{detected_sources}, forensic steps {rich_steps}/{len(all_steps)}"
@@ -351,7 +373,7 @@ def apply_llm_judge_to_scores(
             r3 = max(1.0, min(5.0, float(item.get("soc_value_1_to_5", 3))))
         except (TypeError, ValueError):
             continue
-        judge_100 = round(((r1 + r2 + r3) / 15.0) * 100.0, 1)
+        judge_100 = round((((r1 + r2 + r3) - 3.0) / 12.0) * 100.0, 1)
         rationale = str(item.get("rationale") or "").strip()[:220]
         base = scores_by_id[cid]
         blended = round(base.rubric_score * 0.5 + judge_100 * 0.5, 1)

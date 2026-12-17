@@ -105,9 +105,10 @@
     labelsStripped: false,
     eventsTruncated: false,
     lastRunConfig: null,
+    lastSelectedSeed: null,
+    lastTelemetryPlanSource: 'fallback',
     runSeq: 0,
     activeAbort: null,
-    benchmark: null,
     selectedNodeId: null,
     selectedZoneFilter: 'all',
     selectedBucketIdx: null,
@@ -284,6 +285,10 @@
 
   function switchView(viewName) {
     if (!VIEW_BREADCRUMBS[viewName]) return;
+    if (state.activeView !== viewName) {
+      try { if (typeof stopSimReplay === 'function') stopSimReplay(); } catch (_) { /* init */ }
+      try { if (typeof stopTopologyFlowAnimation === 'function') stopTopologyFlowAnimation(false); } catch (_) { /* init */ }
+    }
     state.activeView = viewName;
     renderBreadcrumb(viewName);
     try {
@@ -818,6 +823,10 @@
     const items = [
       { kind: 'Action', label: t('action.simulate'), run: () => runSimulation({ animate: true }) },
       { kind: 'Action', label: t('action.predict'), run: () => runPredictOnly() },
+      { kind: 'Action', label: t('action.export'), run: () => downloadStream() },
+      { kind: 'Action', label: t('replay.modal_title'), run: () => openReplayModal() },
+      { kind: 'Action', label: state.lang === 'ko' ? 'AI 아키텍처 보안 검수' : 'AI Architecture Review', run: () => { switchView('scope'); $('btn-review-topo').click(); } },
+      { kind: 'Action', label: t('ws.save_topo'), run: () => saveTopologyToWorkspace() },
       { kind: 'Action', label: t('help.btn_title'), run: () => startTour(0) },
       { kind: 'Action', label: t('llm.modal_title'), run: () => openLlmModal() },
       { kind: 'Action', label: `${t('theme.light')} / ${t('theme.dark')}`, run: () => toggleTheme() },
@@ -825,6 +834,7 @@
       { kind: 'Lang', label: 'English (EN)', run: () => applyLanguage('en', true) },
       { kind: 'Lang', label: '日本語 (Japanese)', run: () => applyLanguage('ja', true) },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.dashboard')}`, run: () => switchView('dashboard') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.simulation')}`, run: () => switchView('simulation') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.graph')}`, run: () => switchView('graph') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.events')}`, run: () => switchView('events') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.mitre')}`, run: () => switchView('mitre') },
@@ -965,6 +975,11 @@
       state.events = [];
       state.labelsStripped = false;
       state.eventsTruncated = false;
+      state.lastSimVerify = null;
+      state.lastSimScore = null;
+      state.lastSimRanking = [];
+      state.lastSelectedSeed = null;
+      renderSimVerifyPill(null);
       updateEventsStatusNote();
       state.selectedNodeId = null;
       state.selectedZoneFilter = 'all';
@@ -1119,6 +1134,8 @@
       state.lastSimVerify = resp.verification || null;
       state.lastSimScore = resp.score || null;
       state.lastSimRanking = resp.candidate_ranking || [];
+      state.lastSelectedSeed = resp.selected_seed !== undefined ? resp.selected_seed : null;
+      state.lastTelemetryPlanSource = resp.telemetry_plan_source || 'fallback';
       state.exportFormat = resp.export_format || exportFormat;
       state.events = normalizeEventsPayload(resp);
       renderSimVerifyPill(state.lastSimVerify);
@@ -1161,7 +1178,7 @@
         }
       }
     } catch (err) {
-      if (animate) hideSimHud();
+      if (animate && state.runSeq === run.seq) hideSimHud();
       if (!isAbortError(err)) showError(`Simulation failed: ${err.message}`);
     } finally {
       if (state.runSeq === run.seq) setBusy(false, false);
@@ -1178,13 +1195,17 @@
     setBusy(true);
     try {
       const fmt = $('export-format').value;
+      const exportScale = buildScalePayload();
+      if (state.lastSelectedSeed !== null && state.lastSelectedSeed !== undefined) {
+        exportScale.seed = state.lastSelectedSeed;
+      }
       const res = await fetch('/api/v1/simulate/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           content,
           format: $('input-format').value,
-          scale: buildScalePayload(),
+          scale: exportScale,
           custom_scenarios_yaml: state.customScenarioYaml || null,
           export_format: fmt,
           strip_labels: $('strip-labels').checked,
@@ -1285,8 +1306,10 @@
       at: av.checks_total,
     });
     const notes = [
+      ...(tv.errors || []).map((e) => `[${e.code}] ${e.message}`),
       ...(tv.warnings || []).map((w) => `[${w.code}] ${w.message}`),
       ...(av.errors || []).map((e) => `[${e.code}] ${e.message}`),
+      ...(av.warnings || []).map((w) => `[${w.code}] ${w.message}`),
     ];
     pill.title = notes.length > 0 ? notes.join('\n') : 'All architectural and attack-chain invariants passed.';
   }
@@ -1321,7 +1344,7 @@
     deleteSelectedSavedTopology,
     deleteSelectedSavedScenario,
   } = window.createArchSimWorkspace({
-    state, $, t, escapeHtml, apiJson, renderCustomScenarioBar,
+    state, $, t, escapeHtml, apiJson, renderCustomScenarioBar, showError,
     syncThreatRatioUI: (...a) => syncThreatRatioUI(...a),
     syncScenarioChipsUI: (...a) => syncScenarioChipsUI(...a),
   });
@@ -1838,8 +1861,12 @@
         const itemsHtml = issues.slice(0, 8).map((i) => (
           `<li><strong class="mono">[${escapeHtml(i.severity)}] ${escapeHtml(i.target || 'general')}</strong>: ${escapeHtml(i.message)}${i.suggestion ? ` <span class="muted">→ ${escapeHtml(i.suggestion)}</span>` : ''}</li>`
         )).join('');
+        const tinv = res.deterministic_verification;
+        const tinvLine = tinv
+          ? ` <span class="badge mono">T-INV ${tinv.checks_passed}/${tinv.checks_total}</span>`
+          : '';
         box.innerHTML =
-          `<strong>${escapeHtml(srcTag)} · ${escapeHtml(res.score)}/100 (${escapeHtml(res.verdict)})</strong>` +
+          `<strong>${escapeHtml(srcTag)} · ${escapeHtml(res.score)}/100 (${escapeHtml(res.verdict)})</strong>${tinvLine}` +
           `<div style="margin-top:4px">${escapeHtml(res.summary)}</div>` +
           (itemsHtml ? `<ul style="margin-top:6px">${itemsHtml}</ul>` : '');
       } catch (err) {
@@ -2280,6 +2307,8 @@
         state.lastSimVerify = resp.verification || null;
         state.lastSimScore = resp.score || null;
         state.lastSimRanking = resp.candidate_ranking || [];
+        state.lastSelectedSeed = resp.selected_seed !== undefined ? resp.selected_seed : null;
+        state.lastTelemetryPlanSource = resp.telemetry_plan_source || 'fallback';
         state.exportFormat = resp.export_format || 'json';
         state.events = normalizeEventsPayload(resp);
         renderSimVerifyPill(state.lastSimVerify);

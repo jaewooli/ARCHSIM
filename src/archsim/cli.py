@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from itertools import islice
 from pathlib import Path
 from typing import Literal
 
@@ -13,6 +14,7 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
+from archsim.api.llm_routes import load_persisted_llm_config
 from archsim.catalog import ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, export_extension, write_events_stream
 from archsim.llm import LLMError
@@ -41,6 +43,7 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+load_persisted_llm_config()
 
 
 def _load_spec(
@@ -371,6 +374,8 @@ def _build_sink(
     password: str | None,
     index: str,
     verify_tls: bool,
+    sourcetype: str = "archsim:telemetry",
+    timeout_seconds: float = 10.0,
 ) -> TelemetrySink:
     if sink_kind in ("syslog-udp", "syslog-tcp"):
         resolved_fmt = export_fmt or "syslog"
@@ -381,15 +386,24 @@ def _build_sink(
         host, port = _parse_host_port(target)
         proto: Literal["udp", "tcp"] = "udp" if sink_kind == "syslog-udp" else "tcp"
         line_fmt: Literal["syslog", "cef"] = "cef" if resolved_fmt == "cef" else "syslog"
-        return SyslogSink(host=host, port=port, protocol=proto, line_format=line_fmt, strip_labels=strip_labels)
+        return SyslogSink(
+            host=host,
+            port=port,
+            protocol=proto,
+            line_format=line_fmt,
+            strip_labels=strip_labels,
+            timeout_seconds=timeout_seconds,
+        )
     if sink_kind == "splunk-hec":
         hec_token = (token if token is not None else (os.environ.get("SPLUNK_HEC_TOKEN") or "")).strip()
         return SplunkHECSink(
             url=target,
             token=hec_token,
             index=index,
+            sourcetype=sourcetype,
             export_format=export_fmt or "ocsf",
             strip_labels=strip_labels,
+            timeout_seconds=timeout_seconds,
             verify_tls=verify_tls,
         )
     if sink_kind == "opensearch":
@@ -418,6 +432,7 @@ def _build_sink(
             password=os_pwd,
             export_format=export_fmt or "ocsf",
             strip_labels=strip_labels,
+            timeout_seconds=timeout_seconds,
             verify_tls=verify_tls,
         )
     raise SinkError(f"Unsupported sink type: {sink_kind}")
@@ -449,6 +464,9 @@ def cmd_replay(
     username: str | None = typer.Option(None, "--username", help="OpenSearch Basic auth username."),
     password: str | None = typer.Option(None, "--password", help="OpenSearch Basic auth password."),
     index: str = typer.Option("archsim-telemetry", "--index", help="Target index name for Splunk/OpenSearch."),
+    sourcetype: str = typer.Option("archsim:telemetry", "--sourcetype", help="Splunk HEC sourcetype."),
+    max_events: int | None = typer.Option(None, "--max-events", min=1, help="Stop replay after sending at most N events."),
+    timeout: float = typer.Option(10.0, "--timeout", min=0.5, help="Sink network timeout in seconds."),
     speed: float = typer.Option(0.0, "--speed", help="Replay speed multiplier (0=burst, 1.0=real-time, 10.0=10x)."),
     batch_size: int = typer.Option(100, "--batch-size", min=1, help="Batch size per sink transmission."),
     max_sleep: float = typer.Option(5.0, "--max-sleep", min=0.0, help="Cap inter-event sleep in seconds during timed replay."),
@@ -476,6 +494,8 @@ def cmd_replay(
             username=username,
             password=password,
             index=index,
+            sourcetype=sourcetype,
+            timeout_seconds=timeout,
             verify_tls=not insecure,
         )
         with sink_client:
@@ -495,8 +515,9 @@ def cmd_replay(
                 allow_fallback=not strict_llm,
                 custom_scenarios=custom_map or None,
             )
+            event_iter = islice(stream, max_events) if max_events is not None else stream
             report = replay_events(
-                stream,
+                event_iter,
                 sink_client,
                 speed=speed,
                 batch_size=batch_size,

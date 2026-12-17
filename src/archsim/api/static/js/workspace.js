@@ -7,7 +7,7 @@
   const SIM_CACHE_KEY = 'archsim.last_sim.v1';
 
   global.createArchSimWorkspace = function createArchSimWorkspace(ctx) {
-    const { state, $, t, escapeHtml, apiJson, renderCustomScenarioBar } = ctx;
+    const { state, $, t, escapeHtml, apiJson, renderCustomScenarioBar, showError } = ctx;
 
     state.savedTopologies = [];
     state.savedScenarios = [];
@@ -110,6 +110,9 @@
           candidate_ranking: resp.candidate_ranking || [],
           export_format: resp.export_format || runConfig.exportFormat || 'json',
           telemetry_plan_source: resp.telemetry_plan_source || 'fallback',
+          selected_seed: resp.selected_seed,
+          events_truncated: Boolean(resp.events_truncated),
+          raw_output: typeof resp.raw_output === 'string' ? resp.raw_output.slice(0, 250000) : undefined,
           events: Array.isArray(resp.events) ? resp.events.slice(0, 500) : undefined,
         },
         savedAt: Date.now(),
@@ -134,11 +137,29 @@
         const cached = JSON.parse(raw);
         if (!cached || !cached.runConfig || !cached.resp || !cached.resp.summary) return null;
         const curContent = ($('arch-input') && $('arch-input').value.trim()) || '';
+        const curFormat = ($('input-format') && $('input-format').value) || 'topology';
         const curPreset = ($('scale-preset') && $('scale-preset').value) || 'tiny';
         const curScId = state.customScenarioId || null;
+        const curExport = ($('export-format') && $('export-format').value) || 'json';
+        const curStrip = $('strip-labels') ? Boolean($('strip-labels').checked) : false;
+        const curSeed = parseInt(($('seed-input') && $('seed-input').value) || '42', 10);
+        const curDur = parseInt(($('duration-min') && $('duration-min').value) || '60', 10);
+        const curEpa = parseFloat(($('events-per-actor') && $('events-per-actor').value) || '4');
+        const curRatio = parseFloat(($('threat-ratio') && $('threat-ratio').value) || '2') / 100;
+        const curSelected = Array.from(state.selectedScenarios || []).sort().join(',');
+        const sc = cached.runConfig.scale || {};
+        const cachedSelected = Array.isArray(sc.attack_scenarios) ? [...sc.attack_scenarios].sort().join(',') : '';
         if (
           cached.runConfig.content !== curContent ||
-          (cached.runConfig.scale && cached.runConfig.scale.preset) !== curPreset ||
+          (cached.runConfig.format || 'topology') !== curFormat ||
+          sc.preset !== curPreset ||
+          (sc.seed !== undefined && Number(sc.seed) !== curSeed) ||
+          (sc.duration_minutes !== undefined && Number(sc.duration_minutes) !== curDur) ||
+          (sc.events_per_actor !== undefined && Math.abs(Number(sc.events_per_actor) - curEpa) > 0.01) ||
+          (sc.threat_ratio !== undefined && Math.abs(Number(sc.threat_ratio) - curRatio) > 0.005) ||
+          cachedSelected !== curSelected ||
+          (cached.runConfig.exportFormat || 'json') !== curExport ||
+          Boolean(cached.runConfig.stripLabels) !== curStrip ||
           (cached.customScenarioId || null) !== curScId
         ) {
           return null;
@@ -315,9 +336,12 @@
         strip_labels: $('strip-labels') ? Boolean($('strip-labels').checked) : false,
       };
       try {
+        const selId = $('saved-topo-select') ? $('saved-topo-select').value : '';
+        const curItem = selId ? (state.savedTopologies || []).find((it) => it.id === selId) : null;
+        const updateId = curItem && curItem.name === name.trim() ? curItem.id : null;
         const resp = await apiJson('/api/v1/workspace/topologies', {
           method: 'POST',
-          body: JSON.stringify({ name: name.trim(), format, content, scale_config: scaleConfig }),
+          body: JSON.stringify({ id: updateId, name: name.trim(), format, content, scale_config: scaleConfig }),
         });
         saveDraft();
         await loadWorkspaceLibrary();
@@ -327,7 +351,8 @@
           badge.classList.remove('hidden');
         }
         return resp.item || null;
-      } catch (_) {
+      } catch (err) {
+        if (typeof showError === 'function') showError(`Failed to save topology: ${err.message || err}`);
         return null;
       }
     }
@@ -335,11 +360,16 @@
     async function saveScenarioToWorkspace(name, scenarioId, yamlText, stepCount) {
       if (!yamlText || !scenarioId) return null;
       const topoName = inferTopologyName($('arch-input') ? $('arch-input').value : '');
+      const cleanName = (name || scenarioId).slice(0, 80);
+      const selScId = $('saved-sc-select') ? $('saved-sc-select').value : '';
+      const curScItem = selScId ? (state.savedScenarios || []).find((it) => it.id === selScId) : null;
+      const updateScId = curScItem && curScItem.name === cleanName ? curScItem.id : null;
       try {
         const resp = await apiJson('/api/v1/workspace/scenarios', {
           method: 'POST',
           body: JSON.stringify({
-            name: (name || scenarioId).slice(0, 80),
+            id: updateScId,
+            name: cleanName,
             scenario_id: scenarioId,
             yaml: yamlText,
             step_count: stepCount || 0,
@@ -349,7 +379,8 @@
         saveDraft();
         await loadWorkspaceLibrary();
         return resp.item || null;
-      } catch (_) {
+      } catch (err) {
+        if (typeof showError === 'function') showError(`Failed to save scenario: ${err.message || err}`);
         return null;
       }
     }
@@ -375,8 +406,8 @@
           body: JSON.stringify({ name: nextName.trim() }),
         });
         await loadWorkspaceLibrary();
-      } catch (_) {
-        // ignore
+      } catch (err) {
+        if (typeof showError === 'function') showError(`Workspace operation failed: ${err.message || err}`);
       }
     }
 
@@ -393,8 +424,8 @@
           body: JSON.stringify({ name: nextName.trim() }),
         });
         await loadWorkspaceLibrary();
-      } catch (_) {
-        // ignore
+      } catch (err) {
+        if (typeof showError === 'function') showError(`Workspace operation failed: ${err.message || err}`);
       }
     }
 
@@ -434,6 +465,7 @@
       state.customScenarioId = found.scenario_id;
       state.customScenarioSteps = found.step_count || 0;
       renderCustomScenarioBar();
+      renderWorkspaceSelectors();
       saveDraft();
       return true;
     }
@@ -445,8 +477,8 @@
       try {
         await apiJson(`/api/v1/workspace/topologies/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
         await loadWorkspaceLibrary();
-      } catch (_) {
-        // ignore
+      } catch (err) {
+        if (typeof showError === 'function') showError(`Workspace operation failed: ${err.message || err}`);
       }
     }
 
@@ -457,8 +489,8 @@
       try {
         await apiJson(`/api/v1/workspace/scenarios/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
         await loadWorkspaceLibrary();
-      } catch (_) {
-        // ignore
+      } catch (err) {
+        if (typeof showError === 'function') showError(`Workspace operation failed: ${err.message || err}`);
       }
     }
 
