@@ -5,8 +5,18 @@
 
 ## Highlights (`v1.0.1`)
 
-- **Persistent Workspace Store (`POST/GET/DELETE /api/v1/workspace`) & Auto-Draft Recovery**:
-  - User-created topologies and AI-generated custom attack scenarios are now automatically saved to disk (`~/.archsim/workspace/`) and auto-restored on browser refresh (`localStorage` draft + Saved Library dropdowns).
+- **Persistent Workspace, LLM Config & Full Session Recovery**:
+  - User topologies (with bound `scale_config`), AI custom scenarios (tagged & grouped by `topology_name`), and LLM runtime config (`~/.archsim/llm_config.json`, `chmod 600`) persist across refreshes and server restarts.
+  - Refreshing the browser restores the active view, full parameter draft, and cached last simulation result without unnecessary re-runs.
+- **Separated Topology vs. Scenario UX & Global Quick Switcher**:
+  - Moved `Topology Scale` into the left Topology card and dedicated the right card to `Scenario Run Parameters`.
+  - Added a clickable topology indicator and global quick scenario switcher (`#quick-scenario-select`) in the top command bar, plus unified UI terminology to **Scenario (`시나리오`)** with full `ko`/`en`/`ja` localization (zero extra LLM calls).
+  - Added naming/rename (`PATCH`) for saved topologies and scenarios, 5-item structured prompt template, and Cloud vs. On-Premises 3-Tier architecture pattern selector.
+- **Architecture & Scenario Quality (T-INV-7, 50/50 Hybrid LLM Judge & Live Model Discovery)**:
+  - Fixed `WEB_APP` default (`private_app` + `internal`) and added `T-INV-7` zone/exposure & web ingress checks, plus `POST /api/v1/topology/review` (`🔍 AI Review`).
+  - Upgraded scenario scoring to **50% Normalized Rubric + 50% Purple-Team LLM-as-a-Judge** (runs on 1+ surviving candidates, outputs localized rationale directly inside the AI Scenario panel).
+  - Added `strict_llm` enforcement when LLM mode is active and `POST /api/v1/llm/models` for live provider `/models` discovery.
+  - Added provisioned instance-pool & rarity inspection (`singleton` / `ha_pair` / `scaled_fleet`) in the Asset Inspector, fixed baseline `iam_audit` target routing, and fixed `POST /api/v1/predict` 422 when a custom scenario is active.
 - **Human-Friendly Multilingual Asset Labels & Role Descriptions**:
   - Added a 29-type `ASSET_TYPE_INFO` glossary (`ko`/`en`/`ja`) across Asset Graph node cards, hover tooltips, Asset Inspector summary cards, attack playback HUD, and Simulation Replay Studio hop chains.
 - **Fast Initial Load & Deduplicated Best-of-N LLM Calls**:

@@ -38,7 +38,7 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
         NetworkZone.DMZ, "public", "aws_apigw", (LogSourceType.HTTP_ACCESS, LogSourceType.IAM_AUDIT)
     ),
     AssetType.WEB_APP: AssetMetadata(
-        NetworkZone.PRIVATE_APP, "public", "nginx", (LogSourceType.HTTP_ACCESS,)
+        NetworkZone.PRIVATE_APP, "internal", "nginx", (LogSourceType.HTTP_ACCESS,)
     ),
     AssetType.FIREWALL: AssetMetadata(
         NetworkZone.DMZ, "public", "paloalto", (LogSourceType.FIREWALL,)

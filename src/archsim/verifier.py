@@ -194,10 +194,10 @@ def verify_topology(
     spec: ArchitectureSpec,
     user_prompt: str | None = None,
 ) -> VerificationReport:
-    """Verify formal architectural invariants (T-INV-1..6) on an ArchitectureSpec."""
+    """Verify formal architectural invariants (T-INV-1..7) on an ArchitectureSpec."""
     errors: list[VerificationIssue] = []
     warnings: list[VerificationIssue] = []
-    checks_total = 6
+    checks_total = 7
     failed_checks: set[str] = set()
 
     # T-INV-1: Graph integrity (non-empty components, unique IDs, no self-loops/dangling edges)
@@ -332,6 +332,43 @@ def verify_topology(
                         ),
                     )
                 )
+
+    # T-INV-7: Zone/Exposure consistency & web ingress reachability
+    _ingress_types = {
+        AssetType.WAF,
+        AssetType.CDN,
+        AssetType.LOAD_BALANCER,
+        AssetType.API_GATEWAY,
+        AssetType.FIREWALL,
+    }
+    has_ingress = any(c.type in _ingress_types for c in spec.components)
+    for comp in spec.components:
+        if comp.zone in (NetworkZone.PRIVATE_APP, NetworkZone.CORPORATE, NetworkZone.MANAGEMENT) and comp.exposure == "public":
+            failed_checks.add("T-INV-7")
+            warnings.append(
+                VerificationIssue(
+                    code="T-INV-7",
+                    severity="warning",
+                    target=comp.id,
+                    message=(
+                        f"Component '{comp.id}' is in '{comp.zone.value}' zone but marked exposure='public'. "
+                        "Move to 'dmz' or set exposure='internal'."
+                    ),
+                )
+            )
+        elif comp.type == AssetType.WEB_APP and comp.zone == NetworkZone.PRIVATE_APP and not has_ingress:
+            failed_checks.add("T-INV-7")
+            warnings.append(
+                VerificationIssue(
+                    code="T-INV-7",
+                    severity="warning",
+                    target=comp.id,
+                    message=(
+                        f"Web app '{comp.id}' is in 'private_app' with no DMZ ingress (WAF/ALB/API GW). "
+                        "Add a DMZ ingress tier or place it in 'dmz'."
+                    ),
+                )
+            )
 
     hard_errors_count = len(errors)
     # Only hard errors fail `passed`; warnings still count against strict `checks_passed`

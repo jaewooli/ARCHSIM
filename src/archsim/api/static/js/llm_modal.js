@@ -28,6 +28,34 @@
         urlEl.value = '';
       }
     }
+    const stEl = $('llm-api-models-status');
+    if (stEl) stEl.textContent = '';
+  }
+
+  async function fetchLiveApiModels(silent = false) {
+    const provider = ($('llm-api-provider') && $('llm-api-provider').value) || 'custom';
+    const baseUrl = ($('llm-api-base-url') && $('llm-api-base-url').value.trim()) || '';
+    const apiKey = ($('llm-api-key') && $('llm-api-key').value.trim()) || '';
+    const stEl = $('llm-api-models-status');
+    const btn = $('btn-api-models-fetch');
+    if (btn) btn.disabled = true;
+    if (stEl) stEl.textContent = '…';
+    try {
+      const res = await apiJson('/api/v1/llm/models', {
+        method: 'POST',
+        body: JSON.stringify({ provider, base_url: baseUrl || null, api_key: apiKey || null }),
+      });
+      const models = Array.isArray(res.models) ? res.models : [];
+      const listEl = $('llm-api-models-list');
+      if (listEl && models.length > 0) {
+        listEl.innerHTML = models.map((m) => `<option value="${escapeHtml(m)}"></option>`).join('');
+      }
+      if (stEl) stEl.textContent = t('llm.fetch_ok', { n: models.length });
+    } catch (err) {
+      if (stEl) stEl.textContent = silent ? '' : (err.message || 'error').slice(0, 60);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
   }
 
   function selectLlmModalMode(mode) {
@@ -85,6 +113,7 @@
         if ($('llm-api-provider')) $('llm-api-provider').value = st.mode;
         if (st.llm_model) $('llm-api-model').value = st.llm_model;
         if (st.llm_base_url) $('llm-api-base-url').value = st.llm_base_url;
+        fetchLiveApiModels(true).catch(() => {});
       }
       selectLlmModalMode(st.mode || 'rule');
     } catch (_) {
@@ -129,6 +158,7 @@
       };
       renderHealthPill();
       $('use-llm').checked = Boolean(res.llm_enabled);
+      $('use-llm').dispatchEvent(new Event('change'));
       closeLlmModal();
     } catch (err) {
       msgEl.textContent = err.message;
@@ -142,6 +172,7 @@
 
     return {
       applyApiProviderPreset,
+      fetchLiveApiModels,
       selectLlmModalMode,
       refreshOllamaModelsList,
       openLlmModal,

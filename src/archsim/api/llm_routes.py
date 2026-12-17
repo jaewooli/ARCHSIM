@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import os
+from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
@@ -31,7 +34,7 @@ LLM_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
         "label": "DeepSeek",
         "base_url": "https://api.deepseek.com/v1",
         "default_model": "deepseek-chat",
-        "models": ["deepseek-chat", "deepseek-reasoner"],
+        "models": ["deepseek-chat", "deepseek-reasoner", "deepseek-flash"],
     },
     "kimi": {
         "label": "Kimi (Moonshot AI)",
@@ -170,6 +173,60 @@ def infer_llm_mode(cfg: LLMConfig | None) -> str:
     return "custom"
 
 
+class LLMModelsFetchRequest(BaseModel):
+    provider: str = Field(default="custom", max_length=64)
+    base_url: str | None = Field(default=None, max_length=300)
+    api_key: str | None = Field(default=None, max_length=300)
+
+
+@router.post("/api/v1/llm/models")
+def api_fetch_provider_models(req: LLMModelsFetchRequest) -> dict[str, Any]:
+    """Query an OpenAI-compatible provider's /models endpoint for all currently available models."""
+    preset = LLM_PROVIDER_PRESETS.get(req.provider)
+    raw_url = (req.base_url or "").strip() or (str(preset["base_url"]) if preset else "")
+    if raw_url and "://" not in raw_url:
+        raw_url = f"https://{raw_url}"
+    if not raw_url:
+        raise HTTPException(status_code=422, detail="Provide a provider endpoint URL to fetch models.")
+
+    key = (req.api_key or "").strip()
+    if not key:
+        try:
+            cur_cfg = LLMConfig.from_env()
+            if cur_cfg and cur_cfg.base_url == raw_url and cur_cfg.api_key is not None:
+                key = cur_cfg.api_key.get_secret_value()
+        except LLMError:
+            pass
+
+    headers: dict[str, str] = {"Accept": "application/json"}
+    if key:
+        headers["Authorization"] = f"Bearer {key}"
+    models_url = raw_url.rstrip("/") + "/models"
+
+    try:
+        with httpx.Client(timeout=8.0) as client:
+            resp = client.get(models_url, headers=headers)
+        if resp.status_code >= 400:
+            raise HTTPException(
+                status_code=502,
+                detail=f"Provider /models returned HTTP {resp.status_code} ({resp.text[:160]})",
+            )
+        payload = resp.json()
+        raw_list = payload.get("data", []) if isinstance(payload, dict) else []
+        ids = sorted(
+            {
+                str(m.get("id")).strip()
+                for m in raw_list
+                if isinstance(m, dict) and m.get("id") and str(m.get("id")).strip()
+            }
+        )
+        return {"models": ids, "count": len(ids), "source": "live"}
+    except HTTPException:
+        raise
+    except (httpx.HTTPError, ValueError) as exc:
+        raise HTTPException(status_code=502, detail=f"Failed to fetch models: {exc}") from exc
+
+
 @router.get("/api/v1/llm/status")
 def api_llm_status() -> dict[str, Any]:
     try:
@@ -189,10 +246,77 @@ def api_llm_status() -> dict[str, Any]:
     }
 
 
+def _llm_config_path() -> Path:
+    env_p = os.environ.get("ARCHSIM_LLM_CONFIG_PATH", "").strip()
+    if env_p:
+        return Path(env_p)
+    return Path.home() / ".archsim" / "llm_config.json"
+
+
+def _save_persisted_llm_config(mode: str, cfg: LLMConfig | None) -> None:
+    if os.environ.get("ARCHSIM_LLM_DISABLED") == "1":
+        return
+    path = _llm_config_path()
+    try:
+        if mode == "rule" or cfg is None:
+            if path.is_file():
+                path.unlink()
+            return
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "mode": mode,
+            "model": cfg.model,
+            "base_url": cfg.base_url,
+            "api_key": cfg.api_key.get_secret_value() if cfg.api_key is not None else "",
+            "timeout_seconds": cfg.timeout_seconds,
+        }
+        tmp = path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        try:
+            os.chmod(tmp, 0o600)
+        except OSError:
+            pass
+        tmp.replace(path)
+    except OSError:
+        pass
+
+
+def load_persisted_llm_config() -> None:
+    """Restore persisted runtime LLM config on server startup (owner-readable only)."""
+    if os.environ.get("ARCHSIM_LLM_DISABLED") == "1":
+        return
+    if os.environ.get("OPENAI_API_KEY") or os.environ.get("ARCHSIM_LLM_API_KEY"):
+        return
+    path = _llm_config_path()
+    if not path.is_file():
+        return
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("mode") == "rule":
+            return
+        model = str(data.get("model") or "").strip()
+        base_url = str(data.get("base_url") or "").strip()
+        raw_key = str(data.get("api_key") or "").strip()
+        timeout = float(data.get("timeout_seconds") or 60.0)
+        if not model or not base_url:
+            return
+        set_runtime_llm_config(
+            LLMConfig(
+                api_key=SecretStr(raw_key) if raw_key else None,
+                base_url=base_url,
+                model=model,
+                timeout_seconds=timeout,
+            )
+        )
+    except (OSError, ValueError, TypeError, LLMError):
+        pass
+
+
 @router.post("/api/v1/llm/config")
 def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
     if req.mode == "rule":
         set_runtime_llm_config(None)
+        _save_persisted_llm_config("rule", None)
     elif req.mode == "ollama":
         ollama_ok, ollama_models = probe_local_ollama_models()
         chosen_model = (req.model or "").strip() or (ollama_models[0] if ollama_models else "llama3.1:latest")
@@ -200,14 +324,14 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
         if raw_url and "://" not in raw_url:
             raw_url = f"http://{raw_url}"
         base_url = raw_url or "http://127.0.0.1:11434/v1"
-        set_runtime_llm_config(
-            LLMConfig(
-                api_key=SecretStr("ollama"),
-                base_url=base_url,
-                model=chosen_model,
-                timeout_seconds=90.0,
-            )
+        new_cfg = LLMConfig(
+            api_key=SecretStr("ollama"),
+            base_url=base_url,
+            model=chosen_model,
+            timeout_seconds=90.0,
         )
+        set_runtime_llm_config(new_cfg)
+        _save_persisted_llm_config("ollama", new_cfg)
         return {
             "version": __version__,
             "mode": "ollama",
@@ -220,16 +344,23 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
     elif req.mode in LLM_PROVIDER_PRESETS:
         preset = LLM_PROVIDER_PRESETS[req.mode]
         key = (req.api_key or "").strip()
-        if not key:
-            raise HTTPException(status_code=422, detail=f"{preset['label']} requires an API key.")
-        model = (req.model or "").strip() or str(preset["default_model"])
         raw_url = (req.base_url or "").strip()
         if raw_url and "://" not in raw_url:
             raw_url = f"https://{raw_url}"
         base_url = raw_url or str(preset["base_url"])
-        set_runtime_llm_config(
-            LLMConfig(api_key=SecretStr(key), base_url=base_url, model=model, timeout_seconds=60.0)
-        )
+        if not key:
+            try:
+                cur_cfg = LLMConfig.from_env()
+                if cur_cfg and cur_cfg.base_url == base_url and cur_cfg.api_key is not None:
+                    key = cur_cfg.api_key.get_secret_value()
+            except LLMError:
+                pass
+        if not key:
+            raise HTTPException(status_code=422, detail=f"{preset['label']} requires an API key.")
+        model = (req.model or "").strip() or str(preset["default_model"])
+        new_cfg = LLMConfig(api_key=SecretStr(key), base_url=base_url, model=model, timeout_seconds=60.0)
+        set_runtime_llm_config(new_cfg)
+        _save_persisted_llm_config(req.mode, new_cfg)
     else:
         raw_url = (req.base_url or "").strip()
         if raw_url and "://" not in raw_url:
@@ -238,14 +369,14 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
         if not raw_url or not model:
             raise HTTPException(status_code=422, detail="Custom mode requires both base_url and model.")
         key = (req.api_key or "").strip()
-        set_runtime_llm_config(
-            LLMConfig(
-                api_key=SecretStr(key) if key else None,
-                base_url=raw_url,
-                model=model,
-                timeout_seconds=60.0,
-            )
+        new_cfg = LLMConfig(
+            api_key=SecretStr(key) if key else None,
+            base_url=raw_url,
+            model=model,
+            timeout_seconds=60.0,
         )
+        set_runtime_llm_config(new_cfg)
+        _save_persisted_llm_config("custom", new_cfg)
 
     cfg = LLMConfig.from_env()
     return {

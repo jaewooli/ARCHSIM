@@ -39,7 +39,7 @@
 
   const VIEW_BREADCRUMBS = {
     dashboard: 'Operations / <strong>Dashboard</strong>',
-    simulation: 'Operations / <strong>Simulation</strong>',
+    simulation: 'Operations / <strong>Scenario</strong>',
     graph: 'Operations / <strong>Asset Graph</strong>',
     events: 'Operations / <strong>Events &amp; Traffic</strong>',
     mitre: 'Operations / <strong>MITRE Matrix</strong>',
@@ -286,6 +286,11 @@
     if (!VIEW_BREADCRUMBS[viewName]) return;
     state.activeView = viewName;
     renderBreadcrumb(viewName);
+    try {
+      if (typeof saveDraft === 'function') saveDraft();
+    } catch (_) {
+      // ignore before workspace init
+    }
 
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
@@ -1071,6 +1076,7 @@
           include_architecture: true,
           candidates: fastInit ? 1 : 3,
           use_llm: useLlm,
+          lang: state.lang,
         }),
       });
 
@@ -1130,6 +1136,8 @@
       }
 
       renderAllViews(animate);
+      saveDraft();
+      saveLastSimulation(runConfig, resp);
 
       if (animate) {
         const sum = state.summary || {};
@@ -1299,6 +1307,8 @@
   const {
     saveDraft,
     restoreDraft,
+    saveLastSimulation,
+    restoreLastSimulation,
     renderWorkspaceSelectors,
     loadWorkspaceLibrary,
     saveTopologyToWorkspace,
@@ -1332,13 +1342,21 @@
     statusEl.textContent = t('scope.gen_running');
     try {
       const customTopoName = ($('topo-gen-name') && $('topo-gen-name').value.trim()) || null;
+      const genScaleVal = ($('topo-gen-scale') && $('topo-gen-scale').value) || ($('scale-preset') && $('scale-preset').value) || 'tiny';
+      const genPatternVal = ($('topo-gen-pattern') && $('topo-gen-pattern').value) || 'auto';
+      if ($('scale-preset')) $('scale-preset').value = genScaleVal;
+      const useLlm = $('use-llm').checked;
+      const isLlmActive = Boolean(useLlm && state.health && state.health.llm_enabled);
       const resp = await apiJson('/api/v1/topology/generate', {
         method: 'POST',
         body: JSON.stringify({
           prompt,
           name: customTopoName,
-          scale_preset: ($('scale-preset') && $('scale-preset').value) || 'tiny',
-          use_llm: $('use-llm').checked,
+          scale_preset: genScaleVal,
+          arch_pattern: genPatternVal !== 'auto' ? genPatternVal : null,
+          use_llm: useLlm,
+          strict_llm: isLlmActive,
+          lang: state.lang,
         }),
       });
       $('input-format').value = 'topology';
@@ -1395,6 +1413,8 @@
     statusEl.textContent = t('scope.sc_gen_running');
     try {
       const archContent = $('arch-input').value.trim();
+      const useLlm = $('use-llm').checked;
+      const isLlmActive = Boolean(useLlm && state.health && state.health.llm_enabled);
       const resp = await apiJson('/api/v1/scenarios/compile', {
         method: 'POST',
         body: JSON.stringify({
@@ -1403,7 +1423,9 @@
           format: $('input-format').value,
           architecture: archContent ? null : state.architecture,
           num_candidates: 3,
-          use_llm: $('use-llm').checked,
+          use_llm: useLlm,
+          strict_llm: isLlmActive,
+          lang: state.lang,
         }),
       });
       const firstSc = (resp.scenarios && resp.scenarios[0]) || null;
@@ -1421,6 +1443,38 @@
           : `Best-of-${cands.length}: ${firstSc.id} (${bestScScore.total}/100 · ${state.customScenarioSteps} steps)`;
       } else {
         statusEl.textContent = firstSc ? `${firstSc.id} (${state.customScenarioSteps} steps)` : '';
+      }
+      const judgeBox = $('sc-llm-judge-box');
+      if (judgeBox && bestScScore) {
+        const isKo = state.lang === 'ko';
+        const modeLbl = bestScScore.mode === 'hybrid_rubric_llm'
+          ? (isKo ? `정량 50%(${bestScScore.rubric_score}) + LLM 심사 50%(${bestScScore.llm_judge_score})` : `Rubric 50%(${bestScScore.rubric_score}) + LLM Judge 50%(${bestScScore.llm_judge_score})`)
+          : (isKo ? '정량 루브릭 100%' : 'Normalized Rubric 100%');
+        const metricLabels = {
+          path_realism: isKo ? '경로 현실성' : 'Path Realism',
+          kill_chain_progression: isKo ? '킬체인 전개' : 'Kill-Chain',
+          telemetry_visibility: isKo ? '로그 가시성' : 'Telemetry',
+          signal_realism: isKo ? '배경 현실성' : 'Signal',
+        };
+        const mHtml = (bestScScore.metrics || []).map((m) => (
+          `<span class="badge mono">${escapeHtml(metricLabels[m.key] || m.key)} ${Math.round((m.raw_ratio || 0) * 100)}%</span>`
+        )).join(' ');
+        const candListHtml = cands.length > 1
+          ? `<div style="margin-top:4px; font-size:11.5px;" class="muted">` +
+            cands.map((c, idx) => `#${idx + 1} ${escapeHtml(c.id)}: ${c.score && c.score.disqualified ? 'DISQ' : `${escapeHtml(c.score ? c.score.total : '-')}점`}`).join(' · ') +
+            `</div>`
+          : '';
+        const rationaleHtml = bestScScore.llm_rationale
+          ? `<div style="margin-top:5px;"><strong>${isKo ? '심사관(Purple-Team LLM) 총평:' : 'LLM Judge:'}</strong> ${escapeHtml(bestScScore.llm_rationale)}</div>`
+          : '';
+        judgeBox.classList.remove('hidden', 'is-warn', 'is-err');
+        if (!bestScScore.gate_passed) judgeBox.classList.add('is-err');
+        else if (bestScScore.total < 60) judgeBox.classList.add('is-warn');
+        judgeBox.innerHTML =
+          `<strong>${escapeHtml(bestScScore.total)}/100 · ${escapeHtml(modeLbl)}</strong>` +
+          (mHtml ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${mHtml}</div>` : '') +
+          candListHtml +
+          rationaleHtml;
       }
       const customScName = ($('sc-gen-name') && $('sc-gen-name').value.trim()) || null;
       await saveScenarioToWorkspace(
@@ -1441,6 +1495,7 @@
 
   const {
     applyApiProviderPreset,
+    fetchLiveApiModels,
     selectLlmModalMode,
     refreshOllamaModelsList,
     openLlmModal,
@@ -1477,6 +1532,35 @@
     });
 
     $('btn-view-all-events').addEventListener('click', () => switchView('events'));
+    $('active-context-pill').addEventListener('click', () => switchView('scope'));
+    $('quick-scenario-select').addEventListener('change', (e) => {
+      const val = e.target.value;
+      if (val === 'multi' || val === 'custom_active') return;
+      if (val === 'auto') {
+        state.selectedScenarios.clear();
+        state.customScenarioYaml = null;
+        state.customScenarioId = null;
+        state.customScenarioSteps = 0;
+        if ($('saved-sc-select')) $('saved-sc-select').value = '';
+      } else if (val.startsWith('custom:')) {
+        const itemId = val.slice('custom:'.length);
+        state.selectedScenarios.clear();
+        loadSelectedSavedScenario(itemId);
+        if ($('saved-sc-select')) $('saved-sc-select').value = itemId;
+      } else if (val.startsWith('builtin:')) {
+        const scId = val.slice('builtin:'.length);
+        state.customScenarioYaml = null;
+        state.customScenarioId = null;
+        state.customScenarioSteps = 0;
+        if ($('saved-sc-select')) $('saved-sc-select').value = '';
+        state.selectedScenarios = new Set([scId]);
+      }
+      syncScenarioChipsUI();
+      renderCustomScenarioBar();
+      saveDraft();
+      renderWorkspaceSelectors();
+      runSimulation({ animate: false });
+    });
     $('btn-sim-play').addEventListener('click', toggleSimReplay);
     $('btn-sim-prev').addEventListener('click', () => {
       stopSimReplay();
@@ -1544,6 +1628,9 @@
     });
     $('btn-ollama-refresh').addEventListener('click', () => {
       refreshOllamaModelsList().catch(() => {});
+    });
+    $('btn-api-models-fetch').addEventListener('click', () => {
+      fetchLiveApiModels(false).catch(() => {});
     });
     wireBackdropClose($('llm-config-modal'), closeLlmModal);
     document.querySelectorAll('.llm-mode-tab[data-llm-mode]').forEach((btn) => {
@@ -1711,6 +1798,57 @@
       });
     });
     $('btn-gen-topology').addEventListener('click', generateNewTopology);
+    $('btn-fill-topo-template').addEventListener('click', () => {
+      const tpl = state.lang === 'ko'
+        ? [
+            '1. 서비스/업종: (예: 대형 병원 EMR / 핀테크 결제 / 이커머스)',
+            '2. 외부 진입 · DMZ: (예: AWS WAF, ALB, 공개 웹서버)',
+            '3. 내부 앱 · 워크로드: (예: EKS/K8s, Spring WAS, 결제 마이크로서비스)',
+            '4. 데이터 · 시크릿: (예: PostgreSQL DB, S3 백업, Redis, Vault)',
+            '5. 임직원 · 보안/운영: (예: Okta SSO, AD, VPN, Bastion, EDR, SIEM, CI/CD)',
+          ].join('\n')
+        : [
+            '1. Service/Industry: (e.g. Fintech payment / Hospital EMR)',
+            '2. Perimeter / DMZ: (e.g. WAF, ALB, public web server)',
+            '3. Internal App / Workloads: (e.g. EKS/K8s, Spring WAS, microservices)',
+            '4. Data / Secrets: (e.g. PostgreSQL DB, S3 backups, Redis, Vault)',
+            '5. Workforce / Security / Ops: (e.g. Okta SSO, AD, VPN, Bastion, EDR, SIEM, CI/CD)',
+          ].join('\n');
+      $('topo-gen-prompt').value = tpl;
+      $('topo-gen-prompt').focus();
+    });
+    $('btn-review-topo').addEventListener('click', async () => {
+      const content = $('arch-input').value.trim();
+      const box = $('topo-llm-review');
+      if (!content || !box) return;
+      const btn = $('btn-review-topo');
+      btn.disabled = true;
+      box.classList.remove('hidden', 'is-warn', 'is-err');
+      box.innerHTML = `<strong>${state.lang === 'ko' ? '🔍 아키텍처 보안 검수 중…' : '🔍 Reviewing architecture…'}</strong>`;
+      try {
+        const res = await apiJson('/api/v1/topology/review', {
+          method: 'POST',
+          body: JSON.stringify({ content, format: $('input-format').value, lang: state.lang }),
+        });
+        const issues = Array.isArray(res.issues) ? res.issues : [];
+        const hasHigh = issues.some((i) => i.severity === 'high' || i.severity === 'error');
+        if (hasHigh) box.classList.add('is-err');
+        else if (issues.length > 0) box.classList.add('is-warn');
+        const srcTag = res.used_llm ? `LLM (${res.model})` : 'Rule T-INV';
+        const itemsHtml = issues.slice(0, 8).map((i) => (
+          `<li><strong class="mono">[${escapeHtml(i.severity)}] ${escapeHtml(i.target || 'general')}</strong>: ${escapeHtml(i.message)}${i.suggestion ? ` <span class="muted">→ ${escapeHtml(i.suggestion)}</span>` : ''}</li>`
+        )).join('');
+        box.innerHTML =
+          `<strong>${escapeHtml(srcTag)} · ${escapeHtml(res.score)}/100 (${escapeHtml(res.verdict)})</strong>` +
+          `<div style="margin-top:4px">${escapeHtml(res.summary)}</div>` +
+          (itemsHtml ? `<ul style="margin-top:6px">${itemsHtml}</ul>` : '');
+      } catch (err) {
+        box.classList.add('is-err');
+        box.textContent = err.message || String(err);
+      } finally {
+        btn.disabled = false;
+      }
+    });
     $('btn-next-ai-scenario').addEventListener('click', () => {
       const panel = $('sc-gen-panel');
       panel.classList.remove('hidden');
@@ -1740,6 +1878,7 @@
       state.customScenarioSteps = 0;
       state.lastScVerify = null;
       renderCustomScenarioBar();
+      renderWorkspaceSelectors();
       renderVerifyStrip($('sc-verify-badge'), null);
       saveDraft();
     });
@@ -1756,7 +1895,10 @@
     });
     $('btn-rename-saved-sc').addEventListener('click', () => renameSelectedSavedScenario());
     $('btn-del-saved-sc').addEventListener('click', () => deleteSelectedSavedScenario());
-    $('arch-input').addEventListener('input', () => saveDraft());
+    $('arch-input').addEventListener('input', () => {
+      saveDraft();
+      renderWorkspaceSelectors();
+    });
     $('input-format').addEventListener('change', () => saveDraft());
 
     $('example-select').addEventListener('change', (e) => {
@@ -1765,14 +1907,25 @@
         $('input-format').value = chosen.format;
         $('arch-input').value = chosen.content;
         saveDraft();
+        renderWorkspaceSelectors();
       }
     });
 
-    $('scale-preset').addEventListener('change', () => {
+    $('topo-gen-scale').addEventListener('change', (e) => {
+      $('scale-preset').value = e.target.value;
       $('total-actors').value = '';
       saveDraft();
+      renderWorkspaceSelectors();
     });
-    ['total-actors', 'duration-min', 'events-per-actor', 'seed-input', 'export-format', 'max-events', 'strip-labels'].forEach((id) => {
+    $('scale-preset').addEventListener('change', (e) => {
+      $('total-actors').value = '';
+      if (['tiny', 'startup', 'small', 'medium', 'enterprise'].includes(e.target.value)) {
+        $('topo-gen-scale').value = e.target.value;
+      }
+      saveDraft();
+      renderWorkspaceSelectors();
+    });
+    ['total-actors', 'duration-min', 'events-per-actor', 'seed-input', 'export-format', 'max-events', 'strip-labels', 'use-llm'].forEach((id) => {
       $(id).addEventListener('change', () => saveDraft());
     });
 
@@ -2029,6 +2182,11 @@
       btn.classList.toggle('active', state.selectedScenarios.has(id));
     });
     updateScenarioBadge();
+    try {
+      if (typeof renderWorkspaceSelectors === 'function') renderWorkspaceSelectors();
+    } catch (_) {
+      // ignore before workspace init
+    }
   }
 
   async function init() {
@@ -2097,13 +2255,39 @@
         .map((ex) => `<option value="${escapeHtml(ex.id)}">${escapeHtml(ex.label)}</option>`)
         .join('');
       await loadWorkspaceLibrary();
-      const restored = restoreDraft();
-      if (!restored && state.examples.length > 0) {
+      const restoredDraft = restoreDraft();
+      if (!restoredDraft && state.examples.length > 0) {
         $('input-format').value = state.examples[0].format;
         $('arch-input').value = state.examples[0].content;
       }
+      renderWorkspaceSelectors();
+      if (restoredDraft && restoredDraft.activeView && VIEW_BREADCRUMBS[restoredDraft.activeView]) {
+        switchView(restoredDraft.activeView);
+      }
 
-      await runSimulation({ animate: false, fastInit: true });
+      const cachedSim = restoreLastSimulation();
+      if (cachedSim) {
+        const resp = cachedSim.resp;
+        state.lastRunConfig = cachedSim.runConfig;
+        state.architecture = resp.architecture || null;
+        state.fleet = resp.fleet || null;
+        state.campaigns = resp.campaigns || [];
+        state.campaignsStripped = Boolean(resp.campaigns_stripped);
+        state.simCampaignIdx = 0;
+        state.simStepIdx = 0;
+        state.cohorts = resp.cohorts || [];
+        state.summary = resp.summary || null;
+        state.lastSimVerify = resp.verification || null;
+        state.lastSimScore = resp.score || null;
+        state.lastSimRanking = resp.candidate_ranking || [];
+        state.exportFormat = resp.export_format || 'json';
+        state.events = normalizeEventsPayload(resp);
+        renderSimVerifyPill(state.lastSimVerify);
+        state.topoNeedsFit = true;
+        renderAllViews(false);
+      } else {
+        await runSimulation({ animate: false, fastInit: true });
+      }
       try {
         if (!localStorage.getItem('archsim.tour_seen')) {
           setTimeout(() => startTour(0), 420);

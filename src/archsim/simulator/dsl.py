@@ -771,6 +771,7 @@ def generate_scenarios_best_of_n(
     llm_client: LLMClient | None = None,
     use_llm: bool = True,
     allow_fallback: bool = True,
+    lang: str = "en",
 ) -> tuple[CustomAttackScenario, Any, list[dict[str, Any]]]:
     """Generate N scenario candidates, verify & score each (0-100), and select the highest-scoring one."""
     from archsim.scoring import score_scenario_candidate
@@ -780,6 +781,10 @@ def generate_scenarios_best_of_n(
     cleaned_prompt = prompt.strip()
     if not cleaned_prompt:
         raise ValueError("Scenario prompt must not be empty.")
+    if lang == "ko":
+        cleaned_prompt += "\n[Output Language] Write scenario 'name' and 'description' in Korean (keep 'id', 'mitre_tactic', 'mitre_technique', 'action', and 'log_source' in English)."
+    elif lang == "ja":
+        cleaned_prompt += "\n[Output Language] Write scenario 'name' and 'description' in Japanese (keep 'id', 'mitre_tactic', 'mitre_technique', 'action', and 'log_source' in English)."
 
     pool: list[tuple[CustomAttackScenario, Any]] = []
     seen_ids: set[str] = set()
@@ -893,7 +898,7 @@ def generate_scenarios_best_of_n(
         }
         for sc, _ in pool
     ]
-    apply_llm_judge_to_scores(judge_inputs, scores_by_id, spec, llm_client=llm_client, use_llm=use_llm)
+    apply_llm_judge_to_scores(judge_inputs, scores_by_id, spec, llm_client=llm_client, use_llm=use_llm, lang=lang)
 
     scored = [(sc, rep, scores_by_id[sc.id]) for sc, rep in pool]
     scored.sort(key=lambda item: (item[2].gate_passed, item[2].total), reverse=True)

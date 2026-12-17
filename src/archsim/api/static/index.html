@@ -41,7 +41,7 @@
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <polygon points="5 3 19 12 5 21 5 3"/>
           </svg>
-          <span data-i18n="nav.simulation">Simulation</span>
+          <span data-i18n="nav.simulation">Scenario</span>
           <span id="nav-badge-campaigns" class="nav-badge">0</span>
         </button>
 
@@ -106,7 +106,8 @@
       <header class="cmdbar">
         <div class="cmdbar-left">
           <div id="view-breadcrumb" class="breadcrumb">Operations / <strong>Dashboard</strong></div>
-          <span id="active-context-pill" class="context-pill mono">Initializing…</span>
+          <span id="active-context-pill" class="context-pill mono" style="cursor:pointer;" title="Click to open Topology &amp; Scope">Initializing…</span>
+          <select id="quick-scenario-select" class="input input-sm" style="max-width:210px;" aria-label="Quick switch active scenario" title="Active scenario — switch from any view"></select>
           <span id="sim-verify-pill" class="verify-pill mono hidden"></span>
         </div>
 
@@ -119,7 +120,7 @@
           <button id="btn-predict" class="btn btn-secondary" type="button" data-i18n="action.predict">Predict</button>
           <button id="btn-simulate" class="btn btn-primary" type="button">
             <span id="btn-simulate-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
-            <span id="btn-simulate-label" data-i18n="action.simulate">Run Simulation</span>
+            <span id="btn-simulate-label" data-i18n="action.simulate">Run Scenario</span>
           </button>
           <button id="btn-download" class="btn btn-secondary" type="button" data-i18n="action.export">Export</button>
           <button id="btn-replay-siem" class="btn btn-secondary" type="button" data-i18n="action.replay">SIEM Replay</button>
@@ -489,6 +490,7 @@
                 <h2 data-i18n="scope.arch_title">Target Architecture Specification</h2>
                 <div class="btn-group">
                   <button id="btn-open-topo-gen" class="btn btn-mini btn-ai" type="button" data-i18n="scope.new_topo_btn">&#10024; New Topology (AI)</button>
+                  <button id="btn-review-topo" class="btn btn-mini btn-secondary" type="button" data-i18n="topo.review_btn" title="Run T-INV + LLM security architecture audit">&#128269; AI Review</button>
                   <button id="btn-save-topo" class="btn btn-mini btn-secondary" type="button" data-i18n="ws.save_btn">Save</button>
                   <select id="example-select" class="input input-sm" aria-label="Load example architecture"></select>
                 </div>
@@ -511,8 +513,23 @@
                   <button type="button" class="gen-preset-chip" data-gen-tpl="fintech" data-i18n="scope.tpl_fintech">Fintech Payment</button>
                   <button type="button" class="gen-preset-chip" data-gen-tpl="hospital" data-i18n="scope.tpl_hospital">Hospital EMR</button>
                   <button type="button" class="gen-preset-chip" data-gen-tpl="startup" data-i18n="scope.tpl_startup">K8s SaaS Startup</button>
+                  <button id="btn-fill-topo-template" type="button" class="gen-preset-chip" data-i18n="topo.fill_tpl">&#128203; 5-Item Template</button>
                 </div>
-                <input id="topo-gen-name" class="input" type="text" style="margin-bottom:8px;" data-i18n-placeholder="ws.topo_name_ph" placeholder="Topology name (optional, e.g. Fintech Prod)">
+                <div class="grid-3" style="margin-bottom:8px;">
+                  <input id="topo-gen-name" class="input" type="text" data-i18n-placeholder="ws.topo_name_ph" placeholder="Topology name (optional)">
+                  <select id="topo-gen-scale" class="input" aria-label="Target scale preset">
+                    <option value="tiny">tiny (25)</option>
+                    <option value="startup">startup (80)</option>
+                    <option value="small">small (250)</option>
+                    <option value="medium">medium (1,000)</option>
+                    <option value="enterprise">enterprise (5,000)</option>
+                  </select>
+                  <select id="topo-gen-pattern" class="input" aria-label="Network architecture pattern">
+                    <option value="auto" data-i18n="topo.pat_auto">Pattern: Auto</option>
+                    <option value="cloud_standard" data-i18n="topo.pat_cloud">Cloud (ALB=DMZ, Web=Private)</option>
+                    <option value="onprem_3tier" data-i18n="topo.pat_onprem">On-Prem 3-Tier (Web=DMZ, WAS=Private)</option>
+                  </select>
+                </div>
                 <textarea id="topo-gen-prompt" class="code-textarea topo-gen-input" rows="4" data-i18n-placeholder="scope.gen_ph" placeholder="e.g. AWS fintech payment platform with WAF, ALB, EKS cluster, PostgreSQL RDS, S3, Okta SSO, VPN, CrowdStrike EDR, and Splunk SIEM."></textarea>
                 <div class="topo-gen-footer">
                   <span id="topo-gen-status" class="muted mono topo-gen-status"></span>
@@ -528,19 +545,31 @@
                   </div>
                 </div>
               </div>
-              <label class="field-label" for="input-format">
-                <span data-i18n="scope.input_format">Input Format</span>
-                <span class="help-tip" tabindex="0" data-i18n-tip="tip.input_format" data-tip="Choose how to parse your input (YAML, Terraform, Kubernetes, Docker Compose, or natural language).">?</span>
-              </label>
-              <select id="input-format" class="input">
-                <option value="auto" selected data-i18n="fmt.auto">Auto-detect</option>
-                <option value="topology" data-i18n="fmt.topology">Topology (YAML / JSON)</option>
-                <option value="terraform" data-i18n="fmt.terraform">Terraform HCL / Plan</option>
-                <option value="kubernetes" data-i18n="fmt.kubernetes">Kubernetes YAML</option>
-                <option value="docker_compose" data-i18n="fmt.docker_compose">Docker Compose</option>
-                <option value="natural_language" data-i18n="fmt.natural_language">Natural Language (KR/EN)</option>
-              </select>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="input-format">
+                    <span data-i18n="scope.input_format">Input Format</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.input_format" data-tip="Choose how to parse your input (YAML, Terraform, Kubernetes, Docker Compose, or natural language).">?</span>
+                  </label>
+                  <select id="input-format" class="input">
+                    <option value="auto" selected data-i18n="fmt.auto">Auto-detect</option>
+                    <option value="topology" data-i18n="fmt.topology">Topology (YAML / JSON)</option>
+                    <option value="terraform" data-i18n="fmt.terraform">Terraform HCL / Plan</option>
+                    <option value="kubernetes" data-i18n="fmt.kubernetes">Kubernetes YAML</option>
+                    <option value="docker_compose" data-i18n="fmt.docker_compose">Docker Compose</option>
+                    <option value="natural_language" data-i18n="fmt.natural_language">Natural Language (KR/EN)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="scale-preset">
+                    <span data-i18n="scope.scale_preset">Topology Scale</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.scale_preset" data-tip="Preset organization size from tiny (25 actors) to enterprise (5,000 actors). Used when generating topologies and sizing instances.">?</span>
+                  </label>
+                  <select id="scale-preset" class="input"></select>
+                </div>
+              </div>
 
+              <div id="topo-llm-review" class="verify-strip hidden" style="margin-bottom:10px;"></div>
               <label class="field-label" for="arch-input">
                 <span data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</span>
                 <span class="help-tip" tabindex="0" data-i18n-tip="tip.arch_input" data-tip="Paste your own infrastructure spec or describe it in Korean/English sentences.">?</span>
@@ -551,23 +580,16 @@
             <div class="scope-right">
               <section id="scope-params-card" class="card">
                 <div class="card-header">
-                  <h2 data-i18n="scope.params_title">Scale &amp; Simulation Parameters</h2>
+                  <h2 data-i18n="scope.params_title">Scenario Run Parameters</h2>
+                  <span id="scope-bound-topo-badge" class="badge mono"></span>
                 </div>
-                <div class="grid-2">
-                  <div>
-                    <label class="field-label" for="scale-preset">
-                      <span data-i18n="scope.scale_preset">Scale Preset</span>
-                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.scale_preset" data-tip="Preset organization size from tiny (20 actors) to enterprise (5,000 actors).">?</span>
-                    </label>
-                    <select id="scale-preset" class="input"></select>
-                  </div>
-                  <div>
-                    <label class="field-label" for="total-actors">
-                      <span data-i18n="scope.total_actors">Total Actors Override</span>
-                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.total_actors" data-tip="Leave blank to use the Scale Preset, or type an exact total actor count.">?</span>
-                    </label>
-                    <input id="total-actors" class="input" type="number" min="1" max="5000" data-i18n-placeholder="scope.total_actors_ph" placeholder="Auto (Preset)">
-                  </div>
+                <p class="hint" style="margin-top:-4px; margin-bottom:10px;" data-i18n="ws.params_bound_hint">Applied when running a scenario (log generation). Does not alter topology nodes; saved with the active topology.</p>
+                <div>
+                  <label class="field-label" for="total-actors">
+                    <span data-i18n="scope.total_actors">Total Actors Override</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.total_actors" data-tip="Leave blank to use the Scale Preset, or type an exact total actor count.">?</span>
+                  </label>
+                  <input id="total-actors" class="input" type="number" min="1" max="5000" data-i18n-placeholder="scope.total_actors_ph" placeholder="Auto (Preset)">
                 </div>
 
                 <div class="range-row">
@@ -673,6 +695,7 @@
                     <button id="btn-gen-scenario" class="btn btn-primary btn-mini" type="button" data-i18n="scope.sc_gen_run">Compile &amp; Verify</button>
                   </div>
                   <div id="sc-verify-badge" class="verify-strip hidden"></div>
+                  <div id="sc-llm-judge-box" class="verify-strip hidden" style="margin-top:6px;"></div>
                 </div>
                 <div id="custom-sc-active-bar" class="custom-sc-bar hidden">
                   <span id="custom-sc-active-label" class="mono"></span>
@@ -754,8 +777,14 @@
           </select>
           <label class="field-label" for="llm-api-key" data-i18n="llm.api_key">API Key (in-memory only)</label>
           <input id="llm-api-key" class="input" type="password" autocomplete="off" placeholder="AIza... / sk-...">
-          <label class="field-label" for="llm-api-model" data-i18n="llm.model_name">Model Name (pick or edit)</label>
-          <input id="llm-api-model" class="input" type="text" list="llm-api-models-list" autocomplete="off" placeholder="gemini-2.5-flash / deepseek-chat / kimi-k2">
+          <div class="topo-gen-head" style="margin-top:8px;">
+            <label class="field-label" style="margin:0;" for="llm-api-model" data-i18n="llm.model_name">Model Name (pick or edit)</label>
+            <div style="display:flex; align-items:center; gap:8px;">
+              <span id="llm-api-models-status" class="muted mono" style="font-size:11px;"></span>
+              <button id="btn-api-models-fetch" class="btn-link" type="button" data-i18n="llm.fetch_models">↻ Fetch Live Models</button>
+            </div>
+          </div>
+          <input id="llm-api-model" class="input" type="text" list="llm-api-models-list" autocomplete="off" placeholder="gemini-2.5-flash / deepseek-flash / kimi-k2">
           <datalist id="llm-api-models-list"></datalist>
           <div id="llm-api-url-wrap">
             <label class="field-label" for="llm-api-base-url" data-i18n="llm.endpoint_url">API Endpoint URL</label>

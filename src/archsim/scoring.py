@@ -300,9 +300,10 @@ def apply_llm_judge_to_scores(
     *,
     llm_client: LLMClient | None = None,
     use_llm: bool = True,
+    lang: str = "en",
 ) -> None:
-    """Stage 3 (Optional): Single-call Listwise LLM-as-a-Judge (30% weight) on Hard-Gate survivors."""
-    if not use_llm or len(candidates_for_judge) < 2:
+    """Stage 3 (Optional): Single-call LLM-as-a-Judge (50% weight) on Hard-Gate survivors."""
+    if not use_llm or len(candidates_for_judge) < 1:
         return
 
     client = llm_client
@@ -316,16 +317,21 @@ def apply_llm_judge_to_scores(
             return
 
     survivors = [c for c in candidates_for_judge if scores_by_id[c["candidate_id"]].gate_passed]
-    if len(survivors) < 2:
+    if len(survivors) < 1:
         return
 
+    lang_note = (
+        "\nWrite each 'rationale' in natural Korean."
+        if lang == "ko"
+        else ("\nWrite each 'rationale' in natural Japanese." if lang == "ja" else "")
+    )
     payload = {
         "architecture": spec.name,
         "components": [f"{c.id}({c.type.value},{c.zone.value})" for c in spec.components[:25]],
         "candidates": survivors,
     }
     try:
-        raw = client.complete_json(_LLM_JUDGE_SYSTEM_PROMPT, json.dumps(payload, ensure_ascii=False))
+        raw = client.complete_json(_LLM_JUDGE_SYSTEM_PROMPT + lang_note, json.dumps(payload, ensure_ascii=False))
     except LLMError:
         return
 
@@ -348,13 +354,13 @@ def apply_llm_judge_to_scores(
         judge_100 = round(((r1 + r2 + r3) / 15.0) * 100.0, 1)
         rationale = str(item.get("rationale") or "").strip()[:220]
         base = scores_by_id[cid]
-        blended = round(base.rubric_score * 0.7 + judge_100 * 0.3, 1)
+        blended = round(base.rubric_score * 0.5 + judge_100 * 0.5, 1)
         scores_by_id[cid] = base.model_copy(
             update={
                 "mode": "hybrid_rubric_llm",
                 "llm_judge_score": judge_100,
                 "llm_rationale": rationale,
                 "total": blended,
-                "summary": f"Gate PASS · Hybrid {blended}/100 (Rubric {base.rubric_score} × 0.7 + LLM {judge_100} × 0.3)",
+                "summary": f"Gate PASS · Hybrid {blended}/100 (Rubric {base.rubric_score} × 0.5 + LLM {judge_100} × 0.5)",
             }
         )

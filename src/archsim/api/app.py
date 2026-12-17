@@ -14,7 +14,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from archsim import __version__
-from archsim.api.llm_routes import redact_url_for_health
+from archsim.api.llm_routes import load_persisted_llm_config, redact_url_for_health
 from archsim.api.llm_routes import router as llm_router
 from archsim.api.replay_routes import router as replay_router
 from archsim.api.simulation_helpers import (
@@ -70,6 +70,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(llm_router)
 app.include_router(replay_router)
 app.include_router(workspace_router)
+load_persisted_llm_config()
 
 
 @app.middleware("http")
@@ -121,14 +122,24 @@ class ParseRequest(BaseModel):
     name: str | None = Field(default=None, max_length=200)
     use_llm: bool = True
     strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
 
 
 class TopologyGenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=3, max_length=8_000)
     name: str | None = Field(default=None, max_length=120)
     scale_preset: str | None = Field(default=None, max_length=32)
+    arch_pattern: str | None = Field(default=None, max_length=32)
     use_llm: bool = True
     strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
+
+
+class TopologyReviewRequest(BaseModel):
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    lang: str = Field(default="ko", max_length=8)
 
 
 class PredictRequest(BaseModel):
@@ -142,6 +153,7 @@ class PredictRequest(BaseModel):
     actor_limit: int = Field(default=500, ge=1, le=10000)
     use_llm: bool = True
     strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
 
 
 class _BaseSimulateRequest(BaseModel):
@@ -155,12 +167,14 @@ class _BaseSimulateRequest(BaseModel):
     strip_labels: bool = False
     use_llm: bool = True
     strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
 
 
 class SimulateRequest(_BaseSimulateRequest):
     max_events_returned: int = Field(default=1000, ge=1, le=20000)
     include_architecture: bool = False
     candidates: int = Field(default=1, ge=1, le=5)
+    lang: str = Field(default="en", max_length=8)
 
 
 class StreamSimulateRequest(_BaseSimulateRequest):
@@ -178,6 +192,7 @@ class ScenarioCompileRequest(BaseModel):
     num_candidates: int = Field(default=3, ge=1, le=5)
     use_llm: bool = True
     strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
 
 
 def _resolve_custom_scenarios(
@@ -318,6 +333,20 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
             prompt_text
             + "\n[Target Organization Scale: small] Include standard production perimeter, app, data, identity, and endpoint security tiers."
         )
+    if req.arch_pattern == "onprem_3tier":
+        prompt_text += (
+            "\n[Architecture Pattern: On-Premises 3-Tier] Place public-facing Web Server / Reverse Proxy in 'dmz' (exposure: public), "
+            "WAS / App / Business logic in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
+        )
+    elif req.arch_pattern == "cloud_standard":
+        prompt_text += (
+            "\n[Architecture Pattern: Cloud Standard] Place WAF/CDN/ALB/API Gateway in 'dmz' (exposure: public), "
+            "keep web_app and backend services in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
+        )
+    if req.lang == "ko":
+        prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Korean (keep component 'id', 'type', 'zone', 'exposure' in English)."
+    elif req.lang == "ja":
+        prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Japanese (keep component 'id', 'type', 'zone', 'exposure' in English)."
     try:
         spec, topo_report = generate_topology_with_harness(
             prompt_text,
@@ -375,6 +404,82 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
     }
 
 
+@app.post("/api/v1/topology/review")
+def api_review_topology(req: TopologyReviewRequest) -> dict[str, Any]:
+    """Run deterministic T-INV verification plus an optional LLM security-architecture review."""
+    from archsim.llm import OpenAICompatibleLLMClient
+
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content:
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        raise HTTPException(status_code=400, detail="Provide either 'content' or 'architecture'.")
+
+    det_report = verify_topology(spec)
+    cfg = None
+    try:
+        cfg = LLMConfig.from_env()
+    except (LLMError, ValueError, TypeError):
+        cfg = None
+
+    if cfg is None:
+        return {
+            "used_llm": False,
+            "score": round(100 * det_report.checks_passed / max(1, det_report.checks_total)),
+            "verdict": "Rule Check Only",
+            "summary": (
+                "LLM 모드가 연결되어 있지 않아 규칙 기반 불변식 검사(T-INV-1..7)만 수행했습니다."
+                if req.lang == "ko"
+                else "No LLM configured; showing deterministic T-INV-1..7 report only."
+            ),
+            "issues": [
+                {"severity": i.severity, "target": i.target, "message": f"[{i.code}] {i.message}", "suggestion": ""}
+                for i in (*det_report.errors, *det_report.warnings)
+            ],
+            "deterministic": det_report.model_dump(mode="json"),
+        }
+
+    lang_name = "Korean" if req.lang == "ko" else ("Japanese" if req.lang == "ja" else "English")
+    topo_brief = {
+        "name": spec.name,
+        "components": [
+            {"id": c.id, "type": c.type.value, "zone": c.zone.value, "exposure": c.exposure, "vendor": c.vendor}
+            for c in spec.components
+        ],
+        "edges": [{"source": e.source, "target": e.target, "protocol": e.protocol} for e in spec.edges],
+        "deterministic_issues": [f"[{i.code}] {i.target}: {i.message}" for i in (*det_report.errors, *det_report.warnings)],
+    }
+    sys_prompt = (
+        f"You are a senior security architect auditing an infrastructure topology for realistic network segmentation, "
+        f"DMZ vs internal placement, missing security controls, and logical attack-path soundness. "
+        f"Respond ONLY with raw JSON in {lang_name}: "
+        '{"score": 0-100, "verdict": "short label", "summary": "1-2 sentence summary", '
+        '"issues": [{"severity": "high|medium|low", "target": "component_id or general", "message": "...", "suggestion": "..."}]}.'
+    )
+    try:
+        client = OpenAICompatibleLLMClient(cfg)
+        review = client.complete_json(sys_prompt, f"Review this topology:\n{topo_brief}")
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=f"LLM review failed: {exc}") from exc
+
+    if not isinstance(review, dict):
+        raise HTTPException(status_code=502, detail="LLM review returned invalid JSON.")
+
+    return {
+        "used_llm": True,
+        "model": cfg.model,
+        "score": int(max(0, min(100, review.get("score", 70)))),
+        "verdict": str(review.get("verdict") or ""),
+        "summary": str(review.get("summary") or ""),
+        "issues": review.get("issues") if isinstance(review.get("issues"), list) else [],
+        "deterministic": det_report.model_dump(mode="json"),
+    }
+
+
 @app.post("/api/v1/scenarios/compile")
 def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
     if not req.yaml_content and not req.prompt:
@@ -414,6 +519,7 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
                 num_candidates=req.num_candidates,
                 use_llm=req.use_llm,
                 allow_fallback=not req.strict_llm,
+                lang=req.lang,
             )
             compiled[sc_obj.id] = sc_obj
     except LLMError as exc:
@@ -562,7 +668,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
             }
             for item in evaluated
         ]
-        apply_llm_judge_to_scores(judge_inputs, scores_by_seed, spec, use_llm=req.use_llm)
+        apply_llm_judge_to_scores(judge_inputs, scores_by_seed, spec, use_llm=req.use_llm, lang=req.lang)
         for item in evaluated:
             item["score"] = scores_by_seed[str(item["seed"])]
 

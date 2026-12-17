@@ -48,15 +48,24 @@
     const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (step.mitre_tactic || '-');
     const shortTs = step.timestamp ? step.timestamp.replace('T', ' ').slice(0, 19) : '-';
 
+    const isKo = state.lang === 'ko';
+    const isJa = state.lang === 'ja';
+    const lblTs = isKo ? '발생 시각' : (isJa ? '発生時刻' : 'Timestamp');
+    const lblSc = isKo ? '시나리오' : (isJa ? 'シナリオ' : 'Scenario');
+    const lblAct = isKo ? '행위자' : (isJa ? 'アクター' : 'Actor');
+    const lblRoute = isKo ? '공격 경로' : (isJa ? '攻撃経路' : 'Route');
+    const lblAction = isKo ? '행위 · 결과' : (isJa ? 'アクション' : 'Action');
+    const lblSrc = isKo ? '로그 소스' : (isJa ? 'ログソース' : 'Log Source');
+
     insp.innerHTML = `
       <div class="sim-insp-kv">
-        <span class="muted">Timestamp</span><strong class="mono">${escapeHtml(shortTs)} UTC</strong>
-        <span class="muted">Scenario</span><strong>${escapeHtml(camp.scenario_name)} (${escapeHtml(camp.scenario_id)})</strong>
-        <span class="muted">Actor</span><span class="mono">${escapeHtml(camp.username)} (${escapeHtml(camp.actor_category)})</span>
-        <span class="muted">Route</span><strong class="mono">${escapeHtml(fmtComp(step.src_component))} (${escapeHtml(step.src_ip)}) → ${escapeHtml(fmtComp(step.dst_component))} (${escapeHtml(step.dst_ip || '-')})</strong>
+        <span class="muted">${lblTs}</span><strong class="mono">${escapeHtml(shortTs)} UTC</strong>
+        <span class="muted">${lblSc}</span><strong>${escapeHtml(camp.scenario_name)} (${escapeHtml(camp.scenario_id)})</strong>
+        <span class="muted">${lblAct}</span><span class="mono">${escapeHtml(camp.username)} (${escapeHtml(camp.actor_category)})</span>
+        <span class="muted">${lblRoute}</span><strong class="mono">${escapeHtml(fmtComp(step.src_component))} (${escapeHtml(step.src_ip)}) → ${escapeHtml(fmtComp(step.dst_component))} (${escapeHtml(step.dst_ip || '-')})</strong>
         <span class="muted">MITRE</span><span><strong>${escapeHtml(tacticName)}</strong> · <span class="badge mono">${escapeHtml(step.mitre_technique || '-')}</span></span>
-        <span class="muted">Action</span><span class="mono">${escapeHtml(step.action)} · <span class="pill pill-sev-${escapeHtml(step.severity)}">${escapeHtml(step.severity)}</span> · ${escapeHtml(step.outcome)}</span>
-        <span class="muted">Log Source</span><span class="mono">${escapeHtml(step.log_source)} (${escapeHtml(step.vendor)})</span>
+        <span class="muted">${lblAction}</span><span class="mono">${escapeHtml(step.action)} · <span class="pill pill-sev-${escapeHtml(step.severity)}">${escapeHtml(step.severity)}</span> · ${escapeHtml(step.outcome)}</span>
+        <span class="muted">${lblSrc}</span><span class="mono">${escapeHtml(step.log_source)} (${escapeHtml(step.vendor)})</span>
       </div>
       ${techNote ? `<div class="sim-narrative"><strong>${escapeHtml(techNote[0])}</strong> — ${escapeHtml(techNote[1])}</div>` : ''}
       ${step.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(step.snippet)}</div>` : ''}
@@ -205,7 +214,7 @@
           ? (state.lang === 'ko' ? '✓ Hard Gate 통과' : '✓ Hard Gate PASS')
           : (state.lang === 'ko' ? '✕ Hard Gate 탈락' : '✕ Hard Gate FAIL');
         const modeText = best.mode === 'hybrid_rubric_llm'
-          ? (state.lang === 'ko' ? `정량 70%(${best.rubric_score}) + LLM 심사 30%(${best.llm_judge_score})` : `Rubric 70%(${best.rubric_score}) + LLM Judge 30%(${best.llm_judge_score})`)
+          ? (state.lang === 'ko' ? `정량 50%(${best.rubric_score}) + LLM 심사 50%(${best.llm_judge_score})` : `Rubric 50%(${best.rubric_score}) + LLM Judge 50%(${best.llm_judge_score})`)
           : (state.lang === 'ko' ? '정량 Rubric 100%' : 'Normalized Rubric 100%');
         const headline = state.lang === 'ko'
           ? `${gateText} · Best-of-${rankList.length} 최고점 ${best.total}/100점 (${modeText})`
