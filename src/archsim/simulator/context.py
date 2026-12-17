@@ -270,6 +270,26 @@ class TopologyContext:
         if not candidates:
             candidates = list(self.by_log_source.get(source, []))
 
+        _pref_map: dict[LogSourceType, tuple[AssetType, ...]] = {
+            LogSourceType.IAM_AUDIT: (AssetType.IAM, AssetType.ACTIVE_DIRECTORY, AssetType.SECRETS_MANAGER),
+            LogSourceType.EDR_PROCESS: (AssetType.WORKSTATION, AssetType.EDR),
+            LogSourceType.EDR_FILE: (AssetType.WORKSTATION, AssetType.EDR),
+            LogSourceType.EDR_DNS: (AssetType.WORKSTATION, AssetType.EDR),
+            LogSourceType.EDR_NETWORK: (AssetType.WORKSTATION, AssetType.EDR),
+        }
+        pref_types = _pref_map.get(source)
+        if pref_types:
+            all_for_src = list(self.by_log_source.get(source, []))
+            for ptype in pref_types:
+                in_cands = [c for c in candidates if c.type == ptype]
+                if in_cands:
+                    candidates = in_cands
+                    break
+                in_all = [c for c in all_for_src if c.type == ptype]
+                if in_all:
+                    candidates = in_all
+                    break
+
         if candidates:
             comp = rng.choice(candidates)
             ep = self.pick_instance(comp, rng=rng)

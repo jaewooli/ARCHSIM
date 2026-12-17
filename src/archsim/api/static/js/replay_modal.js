@@ -64,6 +64,7 @@
         content,
         format: $('input-format').value,
         scale: buildScalePayload(),
+        custom_scenarios_yaml: state.customScenarioYaml || null,
         use_llm: $('use-llm').checked,
         strip_labels: stripLabels,
         max_events: maxEvents,

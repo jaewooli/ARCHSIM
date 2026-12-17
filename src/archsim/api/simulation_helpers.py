@@ -6,7 +6,7 @@ from typing import Any
 
 from archsim.catalog import ATTACK_SCENARIOS
 from archsim.models import ActorCategory, ArchitectureSpec, AssetType, PredictionResult, ScaleConfig, SecurityEvent
-from archsim.simulator.context import compute_component_fleet_counts
+from archsim.simulator.context import _build_instance_pools, compute_component_fleet_counts
 
 ASSET_ROLE_BY_TYPE: dict[AssetType, str] = {
     AssetType.WAF: "network",
@@ -56,6 +56,7 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
 
     human_endpoints = sum(c.count for c in prediction.cohorts if c.category in _ENDPOINT_COHORT_CATS)
     counts = compute_component_fleet_counts(spec, total_actors, human_endpoints=human_endpoints)
+    pools, _ = _build_instance_pools(spec, counts, corporate_domain=None)
 
     by_component: dict[str, dict[str, Any]] = {}
     by_role: dict[str, int] = {
@@ -69,11 +70,25 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
     for comp in spec.components:
         role = ASSET_ROLE_BY_TYPE.get(comp.type, "workload")
         count = counts.get(comp.id, 1)
+        rarity = "singleton" if count == 1 else ("ha_pair" if count == 2 else "scaled_fleet")
+        comp_pool = pools.get(comp.id, [])
+        instances = [
+            {
+                "instance_id": ep.instance_id,
+                "ip_address": ep.ip_address,
+                "fqdn": ep.fqdn,
+            }
+            for ep in comp_pool[:24]
+        ]
         by_component[comp.id] = {
             "count": count,
             "role": role,
+            "rarity": rarity,
             "type": comp.type.value,
             "zone": comp.zone.value,
+            "subnet_cidr": (comp.metadata or {}).get("subnet_cidr"),
+            "instances": instances,
+            "instances_truncated": count > len(instances),
         }
         by_role[role] = by_role.get(role, 0) + count
 

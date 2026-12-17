@@ -937,15 +937,39 @@
     const role = getDeviceRole(comp);
     const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
     const roleLabel = (roleSt.label && (roleSt.label[state.lang] || roleSt.label.en)) || roleSt.tag;
-    const fleetCount = getComponentFleetCount(comp.id);
+    const fleetEntry = (state.fleet && state.fleet.by_component && state.fleet.by_component[comp.id]) || null;
+    const fleetCount = (fleetEntry && fleetEntry.count) || 1;
     const presetName = (state.fleet && state.fleet.preset) || $('scale-preset').value || 'tiny';
     const typeInfo = getAssetTypeInfo ? getAssetTypeInfo(comp.type) : { label: comp.type, desc: '' };
+    const rarityKey = (fleetEntry && fleetEntry.rarity) || (fleetCount === 1 ? 'singleton' : (fleetCount === 2 ? 'ha_pair' : 'scaled_fleet'));
+    const rarityLabel = state.lang === 'ko'
+      ? (rarityKey === 'singleton' ? '단일 핵심 자산 (희소)' : (rarityKey === 'ha_pair' ? '이중화 (HA ×2)' : `확장 플릿 (×${fleetCount})`))
+      : (rarityKey === 'singleton' ? 'Singleton Core' : (rarityKey === 'ha_pair' ? 'HA Pair (×2)' : `Scaled Fleet (×${fleetCount})`));
+    const instances = (fleetEntry && Array.isArray(fleetEntry.instances)) ? fleetEntry.instances : [];
+    const instHtml = instances.length > 0
+      ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">` +
+          `<div class="kv-key" style="margin-bottom:4px">${state.lang === 'ko' ? `프로비저닝된 내부 인스턴스 (${instances.length}/${fleetCount})` : `Provisioned Instances (${instances.length}/${fleetCount})`}</div>` +
+          `<div style="max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:3px;">` +
+            instances.map((inst) => (
+              `<div class="mono" style="font-size:11px; display:flex; justify-content:space-between; gap:8px; padding:2px 6px; border-radius:4px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
+                `<span title="${escapeHtml(inst.fqdn || '')}">${escapeHtml(inst.instance_id)}</span>` +
+                `<span class="muted">${escapeHtml(inst.ip_address)}</span>` +
+              `</div>`
+            )).join('') +
+            (fleetEntry && fleetEntry.instances_truncated
+              ? `<div class="muted mono" style="font-size:10.5px; padding-left:4px;">+ ${fleetCount - instances.length} more…</div>`
+              : '') +
+          `</div>` +
+        `</div>`
+      : '';
 
     pane.innerHTML = `
       ${typeInfo.desc ? `<div class="sim-narrative" style="margin-bottom:10px"><strong>${escapeHtml(typeInfo.label)}</strong><div style="margin-top:3px">${escapeHtml(typeInfo.desc)}</div></div>` : ''}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fleet'))}</span><strong class="mono">${escapeHtml(t('insp.fleet_val', { n: fleetCount, preset: presetName }))}</strong></div>
+      <div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '배치 형태' : 'Topology Tier'}</span><span class="badge">${escapeHtml(rarityLabel)}</span></div>
+      ${fleetEntry && fleetEntry.subnet_cidr ? `<div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '서브넷' : 'Subnet CIDR'}</span><span class="mono">${escapeHtml(fleetEntry.subnet_cidr)}</span></div>` : ''}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(typeInfo.label)} <span class="muted mono">(${escapeHtml(comp.type)})</span></span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
@@ -956,6 +980,7 @@
       <div><span class="kv-key">${escapeHtml(t('insp.sources'))}</span><div class="muted mono">${escapeHtml((comp.log_sources || []).join(', ') || '-')}</div></div>
       <div><span class="kv-key">${escapeHtml(t('insp.inbound'))}</span><div class="muted">${escapeHtml(inbound.join(', ') || t('insp.none'))}</div></div>
       <div><span class="kv-key">${escapeHtml(t('insp.outbound'))}</span><div class="muted">${escapeHtml(outbound.join(', ') || t('insp.none'))}</div></div>
+      ${instHtml}
     `;
   }
 

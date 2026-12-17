@@ -929,7 +929,13 @@
       const pred = await apiJson('/api/v1/predict', {
         method: 'POST',
         signal: run.signal,
-        body: JSON.stringify({ architecture: parsedSpec, scale, include_actors: false, use_llm: useLlm }),
+        body: JSON.stringify({
+          architecture: parsedSpec,
+          scale,
+          custom_scenarios_yaml: state.customScenarioYaml || null,
+          include_actors: false,
+          use_llm: useLlm,
+        }),
       });
       if (state.runSeq !== run.seq) return;
       state.architecture = parsedSpec;
@@ -1297,11 +1303,18 @@
     loadWorkspaceLibrary,
     saveTopologyToWorkspace,
     saveScenarioToWorkspace,
+    saveCurrentScenarioWithPrompt,
+    renameSelectedSavedTopology,
+    renameSelectedSavedScenario,
     loadSelectedSavedTopology,
     loadSelectedSavedScenario,
     deleteSelectedSavedTopology,
     deleteSelectedSavedScenario,
-  } = window.createArchSimWorkspace({ state, $, t, escapeHtml, apiJson, renderCustomScenarioBar });
+  } = window.createArchSimWorkspace({
+    state, $, t, escapeHtml, apiJson, renderCustomScenarioBar,
+    syncThreatRatioUI: (...a) => syncThreatRatioUI(...a),
+    syncScenarioChipsUI: (...a) => syncScenarioChipsUI(...a),
+  });
 
   async function generateNewTopology() {
     clearError();
@@ -1318,10 +1331,13 @@
     genBtn.textContent = t('scope.gen_running');
     statusEl.textContent = t('scope.gen_running');
     try {
+      const customTopoName = ($('topo-gen-name') && $('topo-gen-name').value.trim()) || null;
       const resp = await apiJson('/api/v1/topology/generate', {
         method: 'POST',
         body: JSON.stringify({
           prompt,
+          name: customTopoName,
+          scale_preset: ($('scale-preset') && $('scale-preset').value) || 'tiny',
           use_llm: $('use-llm').checked,
         }),
       });
@@ -1353,7 +1369,7 @@
         }
       }
       if (nextBar) nextBar.classList.remove('hidden');
-      const autoName = (resp.architecture && resp.architecture.name) || prompt.slice(0, 40);
+      const autoName = customTopoName || (resp.architecture && resp.architecture.name) || prompt.slice(0, 40);
       await saveTopologyToWorkspace(autoName);
     } catch (err) {
       statusEl.textContent = '';
@@ -1406,8 +1422,9 @@
       } else {
         statusEl.textContent = firstSc ? `${firstSc.id} (${state.customScenarioSteps} steps)` : '';
       }
+      const customScName = ($('sc-gen-name') && $('sc-gen-name').value.trim()) || null;
       await saveScenarioToWorkspace(
-        (firstSc && (firstSc.name || firstSc.id)) || prompt.slice(0, 48),
+        customScName || (firstSc && (firstSc.name || firstSc.id)) || prompt.slice(0, 48),
         state.customScenarioId,
         state.customScenarioYaml,
         state.customScenarioSteps
@@ -1662,12 +1679,14 @@
 
     $('threat-ratio').addEventListener('input', (e) => {
       syncThreatRatioUI(e.target.value);
+      saveDraft();
     });
     document.querySelectorAll('.ratio-pill[data-ratio]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const val = btn.getAttribute('data-ratio');
         $('threat-ratio').value = val;
         syncThreatRatioUI(val);
+        saveDraft();
       });
     });
 
@@ -1729,10 +1748,13 @@
     $('saved-topo-select').addEventListener('change', (e) => {
       if (e.target.value) loadSelectedSavedTopology(e.target.value);
     });
+    $('btn-rename-saved-topo').addEventListener('click', () => renameSelectedSavedTopology());
     $('btn-del-saved-topo').addEventListener('click', () => deleteSelectedSavedTopology());
+    $('btn-save-sc').addEventListener('click', () => saveCurrentScenarioWithPrompt());
     $('saved-sc-select').addEventListener('change', (e) => {
       if (e.target.value) loadSelectedSavedScenario(e.target.value);
     });
+    $('btn-rename-saved-sc').addEventListener('click', () => renameSelectedSavedScenario());
     $('btn-del-saved-sc').addEventListener('click', () => deleteSelectedSavedScenario());
     $('arch-input').addEventListener('input', () => saveDraft());
     $('input-format').addEventListener('change', () => saveDraft());
@@ -1748,6 +1770,10 @@
 
     $('scale-preset').addEventListener('change', () => {
       $('total-actors').value = '';
+      saveDraft();
+    });
+    ['total-actors', 'duration-min', 'events-per-actor', 'seed-input', 'export-format', 'max-events', 'strip-labels'].forEach((id) => {
+      $(id).addEventListener('change', () => saveDraft());
     });
 
     $('btn-auto-scenarios').addEventListener('click', async () => {
@@ -1777,11 +1803,13 @@
         }
       }
       syncScenarioChipsUI();
+      saveDraft();
     });
 
     $('btn-clear-scenarios').addEventListener('click', () => {
       state.selectedScenarios.clear();
       syncScenarioChipsUI();
+      saveDraft();
     });
 
     $('btn-zoom-in').addEventListener('click', () => {
@@ -2059,6 +2087,7 @@
             state.selectedScenarios.add(id);
           }
           syncScenarioChipsUI();
+          saveDraft();
         });
       });
       updateScenarioBadge();

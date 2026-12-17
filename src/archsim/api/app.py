@@ -126,6 +126,7 @@ class ParseRequest(BaseModel):
 class TopologyGenerateRequest(BaseModel):
     prompt: str = Field(..., min_length=3, max_length=8_000)
     name: str | None = Field(default=None, max_length=120)
+    scale_preset: str | None = Field(default=None, max_length=32)
     use_llm: bool = True
     strict_llm: bool = False
 
@@ -304,9 +305,22 @@ def api_parse(req: ParseRequest) -> ArchitectureSpec:
 
 @app.post("/api/v1/topology/generate")
 def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
+    prompt_text = req.prompt.strip()
+    if req.scale_preset in ("medium", "enterprise"):
+        scale_note = (
+            f"\n[Target Organization Scale: {req.scale_preset}] "
+            "Include enterprise-grade specialized/singleton control-plane & security assets appropriate for this scale "
+            "(such as Bastion, Secrets Manager/Vault, SIEM, DLP, Data Warehouse, IdP/SSO, IAM) where relevant."
+        )
+        prompt_text = prompt_text + scale_note
+    elif req.scale_preset == "small":
+        prompt_text = (
+            prompt_text
+            + "\n[Target Organization Scale: small] Include standard production perimeter, app, data, identity, and endpoint security tiers."
+        )
     try:
         spec, topo_report = generate_topology_with_harness(
-            req.prompt,
+            prompt_text,
             name=req.name or "Natural Language Architecture",
             use_llm=req.use_llm,
             allow_fallback=not req.strict_llm,

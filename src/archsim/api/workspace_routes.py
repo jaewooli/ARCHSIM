@@ -67,6 +67,7 @@ class SaveTopologyRequest(BaseModel):
     name: str = Field(..., min_length=1, max_length=120)
     format: InputFormat = "topology"
     content: str = Field(..., min_length=1, max_length=512_000)
+    scale_config: dict[str, Any] | None = None
 
 
 class SaveScenarioRequest(BaseModel):
@@ -75,6 +76,11 @@ class SaveScenarioRequest(BaseModel):
     scenario_id: str = Field(..., min_length=1, max_length=120)
     yaml: str = Field(..., min_length=1, max_length=256_000)
     step_count: int = Field(default=0, ge=0, le=500)
+    topology_name: str | None = Field(default=None, max_length=120)
+
+
+class RenameItemRequest(BaseModel):
+    name: str = Field(..., min_length=1, max_length=120)
 
 
 @router.get("/api/v1/workspace")
@@ -99,12 +105,27 @@ def api_save_topology(req: SaveTopologyRequest) -> dict[str, Any]:
         "name": req.name.strip(),
         "format": req.format,
         "content": req.content,
+        "scale_config": req.scale_config,
         "created_at": existing.get("created_at", now) if existing else now,
         "updated_at": now,
     }
     items = [record, *[it for it in items if it.get("id") != item_id]]
     _save_items("topologies", items)
     return {"item": record, "count": len(items)}
+
+
+@router.patch("/api/v1/workspace/topologies/{item_id}")
+def api_rename_topology(item_id: str, req: RenameItemRequest) -> dict[str, Any]:
+    if not _ID_RE.fullmatch(item_id):
+        raise HTTPException(status_code=400, detail="Invalid topology item ID.")
+    items = _load_items("topologies")
+    target = next((it for it in items if it.get("id") == item_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Topology '{item_id}' not found.")
+    target["name"] = req.name.strip()
+    target["updated_at"] = _now_iso()
+    _save_items("topologies", items)
+    return {"item": target}
 
 
 @router.delete("/api/v1/workspace/topologies/{item_id}")
@@ -132,12 +153,27 @@ def api_save_scenario(req: SaveScenarioRequest) -> dict[str, Any]:
         "scenario_id": req.scenario_id.strip(),
         "yaml": req.yaml,
         "step_count": req.step_count,
+        "topology_name": req.topology_name.strip() if req.topology_name else None,
         "created_at": existing.get("created_at", now) if existing else now,
         "updated_at": now,
     }
     items = [record, *[it for it in items if it.get("id") != item_id]]
     _save_items("scenarios", items)
     return {"item": record, "count": len(items)}
+
+
+@router.patch("/api/v1/workspace/scenarios/{item_id}")
+def api_rename_scenario(item_id: str, req: RenameItemRequest) -> dict[str, Any]:
+    if not _ID_RE.fullmatch(item_id):
+        raise HTTPException(status_code=400, detail="Invalid scenario item ID.")
+    items = _load_items("scenarios")
+    target = next((it for it in items if it.get("id") == item_id), None)
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"Scenario '{item_id}' not found.")
+    target["name"] = req.name.strip()
+    target["updated_at"] = _now_iso()
+    _save_items("scenarios", items)
+    return {"item": target}
 
 
 @router.delete("/api/v1/workspace/scenarios/{item_id}")

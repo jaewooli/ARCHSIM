@@ -454,20 +454,31 @@ def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
     assert r_save_t.status_code == 200
     topo_id = r_save_t.json()["item"]["id"]
 
-    # Save custom scenario
+    # Save custom scenario with topology_name
     r_save_s = client.post(
         "/api/v1/workspace/scenarios",
-        json={"name": "Custom SSRF", "scenario_id": "custom_ssrf", "yaml": "scenarios: []\n", "step_count": 3},
+        json={
+            "name": "Custom SSRF",
+            "scenario_id": "custom_ssrf",
+            "yaml": "scenarios: []\n",
+            "step_count": 3,
+            "topology_name": "My Fintech",
+        },
     )
     assert r_save_s.status_code == 200
     sc_id = r_save_s.json()["item"]["id"]
 
-    # Reload workspace and verify both persisted to disk
+    # Rename both via PATCH
+    assert client.patch(f"/api/v1/workspace/topologies/{topo_id}", json={"name": "Renamed Fintech"}).status_code == 200
+    assert client.patch(f"/api/v1/workspace/scenarios/{sc_id}", json={"name": "Renamed SSRF"}).status_code == 200
+
+    # Reload workspace and verify both persisted to disk with new names
     r1 = client.get("/api/v1/workspace")
     assert len(r1.json()["topologies"]) == 1
-    assert r1.json()["topologies"][0]["name"] == "My Fintech"
+    assert r1.json()["topologies"][0]["name"] == "Renamed Fintech"
     assert len(r1.json()["scenarios"]) == 1
-    assert r1.json()["scenarios"][0]["scenario_id"] == "custom_ssrf"
+    assert r1.json()["scenarios"][0]["name"] == "Renamed SSRF"
+    assert r1.json()["scenarios"][0]["topology_name"] == "My Fintech"
 
     # Delete both
     assert client.delete(f"/api/v1/workspace/topologies/{topo_id}").status_code == 200
