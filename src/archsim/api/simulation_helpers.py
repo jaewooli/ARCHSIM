@@ -154,6 +154,9 @@ def _extract_step_snippet(ev: SecurityEvent) -> str:
             if isinstance(val, list):
                 return ", ".join(str(x) for x in val[:3])[:180]
             return str(val)[:180]
+    if d.get("verb") and d.get("resource"):
+        ns = d.get("namespace")
+        return f"{d['verb']} {d['resource']}" + (f" (ns={ns})" if ns else "")
     return ""
 
 

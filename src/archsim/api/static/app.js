@@ -1861,7 +1861,7 @@
         const itemsHtml = issues.slice(0, 8).map((i) => (
           `<li><strong class="mono">[${escapeHtml(i.severity)}] ${escapeHtml(i.target || 'general')}</strong>: ${escapeHtml(i.message)}${i.suggestion ? ` <span class="muted">→ ${escapeHtml(i.suggestion)}</span>` : ''}</li>`
         )).join('');
-        const tinv = res.deterministic_verification;
+        const tinv = res.deterministic || res.deterministic_verification;
         const tinvLine = tinv
           ? ` <span class="badge mono">T-INV ${tinv.checks_passed}/${tinv.checks_total}</span>`
           : '';

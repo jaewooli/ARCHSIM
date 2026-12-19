@@ -42,7 +42,10 @@ jobs:
         run: mypy src
 
       - name: Dashboard JS syntax check
-        run: node --check src/archsim/api/static/app.js src/archsim/api/static/js/*.js
+        run: |
+          for f in src/archsim/api/static/app.js src/archsim/api/static/js/*.js; do
+            node --check "$f"
+          done
 
       - name: Wheel build & install smoke test
         run: |

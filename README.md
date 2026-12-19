@@ -10,7 +10,7 @@ Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.t
 
 | Layer | Implemented Capabilities |
 | :--- | :--- |
-| **Input Parsers (6)** | YAML/JSON Topology, Terraform (HCL + `.tf.json` + Plan/State JSON + variables/locals/modules), Kubernetes (2-pass Service/Ingress/RBAC/PodSecurity), Docker Compose (`ports`, privileges, `depends_on`), Natural Language (Korean & English + optional OpenAI-compatible LLM with strict guardrails & deterministic offline fallback) |
+| **Input Parsers (5)** | YAML/JSON Topology, Terraform (HCL + `.tf.json` + Plan/State JSON + variables/locals/modules), Kubernetes (2-pass Service/Ingress/RBAC/PodSecurity), Docker Compose (`ports`, privileges, `depends_on`), Natural Language (Korean & English + optional OpenAI-compatible LLM with strict guardrails & deterministic offline fallback) |
 | **Actor Prediction (13 Categories)** | External Customers, Anonymous Crawlers/Visitors, Internal Employees (EDR workstations), Developers, Privileged Admins, Service Accounts, CI/CD Runners, Security Agents, B2B Partners + 4 Threat Categories (`external_attacker`, `compromised_endpoint`, `insider_threat`, `compromised_service`) with collision-free hostnames, zone-aligned IPs, MACs, and EDR Agent IDs |
 | **Threat Chains & Custom DSL** | 10 built-in MITRE ATT&CK scenarios (Phishing+C2, Web Exploit/Bruteforce, K8s Secrets/IMDS, Insider Exfil, Ransomware, CI/CD Supply Chain, Cloud IMDS/SSRF, DNS Tunneling, Impossible Travel, Container Escape) + YAML/NL Custom Attack Scenario DSL (`examples/custom_scenario.yaml`) + blind-probing resilience |
 | **Streaming & 9 Export Formats** | Bounded-memory 64-way external merge sort (`O(chunk_size)` RAM, ~9.1 MiB at 5,000 actors / 35k+ events) or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), and `native` auto-router (`--strip-labels` supported across all 9) |
@@ -49,7 +49,7 @@ docker compose exec archsim archsim replay /app/examples/enterprise_saas.yaml \
 
 ---
 
-## CLI Reference (All 7 Commands)
+## CLI Reference (All 6 Commands)
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
@@ -73,10 +73,15 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
 | `GET /api/v1/examples` | Built-in example topologies (YAML, Terraform, K8s, Korean NL) |
 | `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |
-| `POST /api/v1/scenarios/compile` | Validate YAML custom attack DSL or compile NL attack prompt |
-| `POST /api/v1/predict` | Predict actor cohorts and sampled `MockActor` profiles |
-| `POST /api/v1/simulate` | Run simulation and return summary, cohorts, formatted events (and optional `architecture`) |
+| `POST /api/v1/topology/generate` | Generate & verify a YAML topology from natural language (rule or LLM harness) |
+| `POST /api/v1/topology/review` | Run deterministic `T-INV` + optional Purple-Team LLM architecture security review |
+| `POST /api/v1/scenarios/compile` | Validate YAML custom attack DSL or compile NL attack prompt (Best-of-N + 50/50 hybrid score) |
+| `POST /api/v1/predict` | Predict actor cohorts, fleet sizing, and sampled `MockActor` profiles |
+| `POST /api/v1/simulate` | Run Best-of-N simulation and return summary, cohorts, campaigns, scores, and formatted events |
 | `POST /api/v1/simulate/stream` | Bounded-memory streaming NDJSON/OCSF/Native/Syslog/CEF/JSON response |
+| `POST /api/v1/replay` | Stream simulated telemetry directly into Syslog UDP/TCP, Splunk HEC, or OpenSearch |
+| `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, and persistent local config (`0600`) |
+| `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies and custom scenarios store (`~/.archsim/workspace/`) |
 
 Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 
@@ -103,5 +108,5 @@ export ARCHSIM_LLM_DISABLED=1
 
 ## Verification & Quality Gates
 
-- **CI Pipeline**: `.github/workflows/ci.yml` enforces `ruff check src tests`, `mypy src`, `node --check src/archsim/api/static/app.js`, and Python `3.10`/`3.11`/`3.12` matrix `pytest --cov=archsim --cov-fail-under=80`.
+- **CI Pipeline**: `.github/workflows/ci.yml` enforces `ruff check src tests`, `mypy src`, `node --check` across `app.js` and `js/*.js`, and Python `3.10`/`3.11`/`3.12` matrix `pytest --cov=archsim --cov-fail-under=80`.
 - **Release Notes & Roadmap**: See [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md) and [docs/WBS.md](docs/WBS.md).
