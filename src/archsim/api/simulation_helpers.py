@@ -234,11 +234,25 @@ def build_simulation_campaigns(
             if ev.dst_component:
                 prev_comp = ev.dst_component
 
+        last_ev = evs_sorted[-1]
+        raw_outcome = str(last_ev.labels.get("campaign_outcome") or "")
+        if raw_outcome in ("breached", "contained", "blocked"):
+            camp_outcome = raw_outcome
+        elif last_ev.outcome in ("blocked", "failure"):
+            camp_outcome = "blocked" if len(steps) <= 1 else "contained"
+        else:
+            camp_outcome = "breached"
+        defense_control = str(last_ev.details.get("defense_control") or last_ev.labels.get("defense_control") or "")
+        defense_reason = str(last_ev.details.get("defense_reason") or last_ev.labels.get("defense_reason") or "")
+
         campaigns.append(
             {
                 "campaign_id": cid,
                 "scenario_id": sc_id,
                 "scenario_name": sc_name,
+                "campaign_outcome": camp_outcome,
+                "defense_control": defense_control,
+                "defense_reason": defense_reason,
                 "actor_id": first.actor_id,
                 "username": first.username,
                 "actor_category": first.actor_category.value,
@@ -253,7 +267,8 @@ def build_simulation_campaigns(
             }
         )
 
-    campaigns.sort(key=lambda c: c["start_time"])
+    _outcome_rank = {"breached": 0, "contained": 1, "blocked": 2}
+    campaigns.sort(key=lambda c: (_outcome_rank.get(c["campaign_outcome"], 3), c["start_time"]))
     return campaigns
 
 

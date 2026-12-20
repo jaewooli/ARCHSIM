@@ -402,13 +402,17 @@ def generate_baseline_event(
 
     elif source == LogSourceType.EDR_FILE:
         os_type = actor.endpoint.os_type if actor.endpoint else "linux"
-        fname = rng.choice(("Q4_Budget.xlsx", "Architecture_Review.pdf", "notes.md", "deploy.yaml", "invoice_042.pdf"))
+        fname_pool = comp_plan.benign_filenames or domain_ctx.benign_filenames or [
+            "Q4_Summary.xlsx", "Operations_Guide.pdf", "notes.md", "deploy.yaml", "invoice_042.pdf"
+        ]
+        fname = rng.choice(fname_pool)
         if target_comp is not None and target_comp.type == AssetType.DLP:
+            dlp_policy = rng.choice(comp_plan.dlp_policy_names) if comp_plan.dlp_policy_names else f"{domain_ctx.industry.upper()}-Standard-Classification"
             event_type = "dlp_file_inspection"
             action = "file_read"
             details = {
                 "file_path": f"/shared/documents/{fname}",
-                "policy_name": f"{domain_ctx.industry.upper()}-Standard-Classification",
+                "policy_name": dlp_policy,
                 "classification": rng.choice(("internal", "public", "confidential")),
                 "channel": rng.choice(("email", "web_upload", "usb")),
                 "file_size_bytes": rng.randint(4096, 1200000),
@@ -640,11 +644,15 @@ def generate_baseline_event(
         priv = actor.behavior.privilege_level
         if target_comp is not None and target_comp.type == AssetType.CACHE:
             flag_scope = "user" if actor.is_threat else actor.category.value
+            cpref = comp_plan.cache_key_prefixes or ["session", "ratelimit", "feature_flags"]
+            p0 = cpref[0].rstrip(":") or "session"
+            p1 = (cpref[1] if len(cpref) > 1 else p0).rstrip(":") or p0
+            p2 = (cpref[2] if len(cpref) > 2 else p0).rstrip(":") or p0
             op, key_name = rng.choice(
                 (
-                    ("GET", f"session:{actor.username}"),
-                    ("SETEX", f"ratelimit:{actor.username}"),
-                    ("HGET", f"feature_flags:{flag_scope}"),
+                    ("GET", f"{p0}:{actor.username}"),
+                    ("SETEX", f"{p1}:{actor.username}"),
+                    ("HGET", f"{p2}:{flag_scope}"),
                 )
             )
             event_type = "cache_command"

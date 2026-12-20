@@ -27,71 +27,94 @@ _FORBIDDEN_SQL_RE = re.compile(
 )
 
 
-class DomainContext(BaseModel):
-    """Organization and industry semantics injected into mock actors and telemetry events."""
+_CACHE_PREFIX_RE = re.compile(r"^[a-z0-9][a-z0-9_:-]{1,40}$")
+_FILENAME_RE = re.compile(r"^[A-Za-z0-9가-힣._-]{3,80}$")
+_IMAGE_REF_RE = re.compile(r"^[a-z0-9][a-z0-9._/:@-]{2,120}$")
+_BASELINE_ACTOR_KEYS: frozenset[str] = frozenset(
+    {
+        "external_customer",
+        "external_anonymous",
+        "internal_employee",
+        "internal_developer",
+        "privileged_admin",
+        "service_account",
+        "cicd_automation",
+        "security_agent",
+        "third_party_partner",
+    }
+)
 
-    industry: str = "saas"
+
+class DomainContext(BaseModel):
+    """Organization, business operations, and industry semantics injected into actors and telemetry."""
+
+    industry: str = "general"
+    business_model: str = "general"
+    service_summary: str = ""
+    business_workflows: list[str] = Field(default_factory=list)
     corporate_domain: str = "corp.example.com"
     customer_email_domain: str = "mail.example.net"
     corp_departments: list[str] = Field(
-        default_factory=lambda: ["Finance", "HR", "Sales", "Marketing", "Legal", "Operations", "CustomerSuccess"]
+        default_factory=lambda: ["Operations", "Finance", "Sales", "Admin"]
     )
     eng_departments: list[str] = Field(
-        default_factory=lambda: ["PlatformEng", "BackendEng", "FrontendEng", "DataEng", "MLOps"]
+        default_factory=lambda: ["PlatformEng", "BackendEng", "DataEng"]
     )
     admin_departments: list[str] = Field(
-        default_factory=lambda: ["CloudSRE", "SecOps", "ITInfra", "DBA"]
+        default_factory=lambda: ["CloudSRE", "SecOps", "ITInfra"]
     )
     service_names: list[str] = Field(
         default_factory=lambda: [
-            "payments-api", "auth-token-svc", "order-worker", "billing-cron",
-            "inventory-sync", "search-indexer", "notification-dispatcher", "analytics-etl",
-            "fraud-scorer", "webhook-relay", "session-cleaner", "report-generator",
+            "core-api", "auth-svc", "worker-svc", "billing-svc",
+            "search-svc", "report-svc",
         ]
     )
     sso_apps: list[str] = Field(
-        default_factory=lambda: ["AWS Console", "GitHub Enterprise", "Slack", "Jira", "Customer Portal"]
+        default_factory=lambda: ["Admin Console", "GitHub Enterprise", "Slack", "Internal Portal"]
     )
     git_repos: list[str] = Field(default_factory=lambda: ["corp/core-platform", "corp/web-portal"])
     email_subjects: list[str] = Field(
-        default_factory=lambda: ["Weekly Sync Notes", "Q4 Roadmap Update", "Invoice Receipt #4412"]
+        default_factory=lambda: ["Weekly Ops Digest", "Monthly Billing Summary", "System Maintenance Notice"]
     )
     benign_domains: list[str] = Field(
         default_factory=lambda: [
             "sso.corp.example.com", "api.corp.example.com", "slack.com", "github.com",
-            "docs.google.com", "pypi.org", "registry.npmjs.org", "aws.amazon.com",
+            "pypi.org", "aws.amazon.com",
         ]
     )
+    benign_filenames: list[str] = Field(
+        default_factory=lambda: [
+            "Q4_Summary.xlsx", "Operations_Guide.pdf", "notes.md", "deploy.yaml", "invoice_042.pdf",
+        ]
+    )
+    actor_weight_multipliers: dict[str, float] = Field(default_factory=dict)
 
 
 class ComponentTelemetrySpec(BaseModel):
-    """Per-component telemetry payloads (URIs, SQL, buckets, namespaces)."""
+    """Per-component telemetry payloads (URIs, SQL, buckets, namespaces, cache, DLP, files)."""
 
     http_public_paths: list[tuple[str, str, int]] = Field(
         default_factory=lambda: [
             ("GET", "/", 200),
-            ("GET", "/api/v1/products", 200),
+            ("GET", "/api/v1/status", 200),
             ("GET", "/robots.txt", 200),
-            ("GET", "/static/app.bundle.js", 304),
             ("GET", "/healthz", 200),
         ]
     )
     http_auth_paths: list[tuple[str, str, int]] = Field(
         default_factory=lambda: [
-            ("GET", "/api/v1/products", 200),
+            ("GET", "/api/v1/items", 200),
             ("GET", "/api/v1/profile", 200),
-            ("POST", "/api/v1/orders", 201),
+            ("POST", "/api/v1/records", 201),
             ("GET", "/dashboard", 200),
-            ("GET", "/static/app.bundle.js", 304),
-            ("POST", "/api/v1/search", 200),
             ("GET", "/healthz", 200),
         ]
     )
     db_name: str = "prod_core"
     db_read_queries: list[tuple[str, str, str]] = Field(
         default_factory=lambda: [
-            ("SELECT", "orders", "SELECT id, status, total FROM orders WHERE customer_id = $1 LIMIT 20"),
-            ("SELECT", "products", "SELECT sku, name, price FROM products WHERE active = true LIMIT 50"),
+            ("SELECT", "records", "SELECT id, status, updated_at FROM records WHERE tenant_id = $1 LIMIT 20"),
+            ("SELECT", "accounts", "SELECT id, name, active FROM accounts WHERE active = true LIMIT 50"),
         ]
     )
     db_write_queries: list[tuple[str, str, str]] = Field(
@@ -102,7 +125,12 @@ class ComponentTelemetrySpec(BaseModel):
     )
     storage_bucket: str = "corp-prod-data"
     storage_prefixes: list[str] = Field(default_factory=lambda: ["uploads/2026/12", "exports/reports"])
-    k8s_namespaces: list[str] = Field(default_factory=lambda: ["production", "payments"])
+    k8s_namespaces: list[str] = Field(default_factory=lambda: ["production", "core"])
+    cache_key_prefixes: list[str] = Field(default_factory=lambda: ["session", "ratelimit", "feature_flags"])
+    dlp_policy_names: list[str] = Field(
+        default_factory=lambda: ["Standard-PII-Classification", "Confidential-Export-Guard"]
+    )
+    benign_filenames: list[str] = Field(default_factory=list)
 
 
 class AttackPayloadPool(BaseModel):
@@ -148,6 +176,32 @@ class AttackPayloadPool(BaseModel):
             "cloud-edge-status.cc",
         ]
     )
+    ransomware_target_files: list[str] = Field(
+        default_factory=lambda: [
+            "Q4_Financials.xlsx",
+            "Customer_Records_2026.csv",
+            "Operations_Backup.zip",
+        ]
+    )
+    container_escape_images: list[str] = Field(
+        default_factory=lambda: [
+            "ops-debug:latest",
+            "ubuntu:22.04",
+        ]
+    )
+    impersonated_sso_apps: list[str] = Field(
+        default_factory=lambda: [
+            "Admin Console",
+            "Internal Portal",
+            "Finance Portal",
+        ]
+    )
+    exfil_archive_names: list[str] = Field(
+        default_factory=lambda: [
+            "export_records_2026",
+            "backup_dump_q4",
+        ]
+    )
 
 
 class TelemetryPlan(BaseModel):
@@ -180,169 +234,102 @@ _AUTO_PARSER_NOISE_PHRASES = (
     "healthz",
 )
 
+# Thin offline fallback presets (intentionally minimal; LLM API is the primary semantic engine)
 _INDUSTRY_PRESETS: dict[str, tuple[DomainContext, ComponentTelemetrySpec]] = {
-    "saas": (DomainContext(), ComponentTelemetrySpec()),
+    "saas": (DomainContext(industry="saas"), ComponentTelemetrySpec()),
     "fintech": (
         DomainContext(
             industry="fintech",
+            business_model="financial_services",
             corporate_domain="finbank.example.com",
             customer_email_domain="customer.finbank.net",
-            corp_departments=["Treasury", "RiskCompliance", "FraudOps", "WealthMgmt", "RetailBanking", "Audit"],
-            eng_departments=["LedgerEng", "PaymentCore", "SecurityEng", "OpenBankingAPI", "DataEng"],
-            admin_departments=["VaultOps", "CloudSRE", "SecOps", "CoreDBA"],
-            service_names=[
-                "ledger-core", "wire-transfer-svc", "kyc-verifier", "card-auth-engine",
-                "ach-settlement", "fraud-scorer", "fx-quote-svc", "openbanking-gw",
-            ],
-            sso_apps=["Core Banking Console", "GitHub Enterprise", "Vault UI", "Compliance Portal", "PagerDuty"],
+            service_names=["ledger-core", "payment-gateway", "settlement-svc"],
+            sso_apps=["Core Banking Console", "Vault UI", "Compliance Portal"],
             git_repos=["finbank/ledger-core", "finbank/payment-gateway"],
-            email_subjects=["Daily Settlement Summary", "PCI-DSS Audit Prep", "Wire Approval Notice #8821"],
-            benign_domains=[
-                "sso.finbank.example.com", "api.finbank.example.com", "github.com", "slack.com",
-                "swift.com", "pypi.org", "aws.amazon.com",
-            ],
+            benign_filenames=["Daily_Settlement.xlsx", "Wire_Audit_2026.pdf", "ledger_reconcile.csv"],
         ),
         ComponentTelemetrySpec(
-            http_public_paths=[
-                ("GET", "/", 200),
-                ("GET", "/api/v1/rates", 200),
-                ("GET", "/robots.txt", 200),
-                ("GET", "/healthz", 200),
-            ],
-            http_auth_paths=[
-                ("GET", "/api/v1/accounts", 200),
-                ("POST", "/api/v1/transfers", 201),
-                ("GET", "/api/v1/ledger/entries", 200),
-                ("POST", "/api/v1/cards/verify", 200),
-                ("GET", "/healthz", 200),
-            ],
+            http_auth_paths=[("GET", "/api/v1/accounts", 200), ("POST", "/api/v1/transfers", 201), ("GET", "/healthz", 200)],
             db_name="ledger_prod",
-            db_read_queries=[
-                ("SELECT", "ledger_entries", "SELECT entry_id, amount, currency FROM ledger_entries WHERE account_id = $1 LIMIT 20"),
-                ("SELECT", "wire_transfers", "SELECT tx_ref, status, created_at FROM wire_transfers WHERE batch_id = $1 LIMIT 50"),
-            ],
-            db_write_queries=[
-                ("INSERT", "ledger_audit", "INSERT INTO ledger_audit (actor, tx_ref, ts) VALUES ($1, $2, NOW())"),
-                ("UPDATE", "settlement_batches", "UPDATE settlement_batches SET settled_at = NOW() WHERE batch_id = $1"),
-            ],
+            db_read_queries=[("SELECT", "ledger_entries", "SELECT entry_id, amount FROM ledger_entries WHERE account_id = $1 LIMIT 20")],
+            db_write_queries=[("INSERT", "ledger_audit", "INSERT INTO ledger_audit (actor, tx_ref, ts) VALUES ($1, $2, NOW())")],
             storage_bucket="finbank-settlement-archive",
-            storage_prefixes=["settlements/2026/12", "kyc-docs/encrypted"],
-            k8s_namespaces=["ledger", "payments", "production"],
+            k8s_namespaces=["ledger", "production"],
         ),
     ),
     "healthcare": (
         DomainContext(
             industry="healthcare",
+            business_model="clinical_operations",
             corporate_domain="medhealth.example.org",
             customer_email_domain="patient.medhealth.net",
-            corp_departments=["ClinicalOps", "Nursing", "Radiology", "Pharmacy", "Billing", "HIPAACompliance"],
-            eng_departments=["EHRPlatform", "HL7Integration", "ImagingPipeline", "DataEng"],
-            admin_departments=["HospitalIT", "SecOps", "CloudSRE", "EHRDBA"],
-            service_names=[
-                "ehr-api", "hl7-fhir-router", "dicom-ingestor", "rx-dispense-svc",
-                "patient-portal-svc", "lab-results-worker", "consent-manager", "claims-etl",
-            ],
-            sso_apps=["EHR Portal", "PACS Viewer", "GitHub Enterprise", "HIPAA Vault", "Slack"],
-            git_repos=["medhealth/ehr-platform", "medhealth/fhir-gateway"],
-            email_subjects=["Shift Handover Schedule", "Lab Interface Status", "Annual HIPAA Training"],
-            benign_domains=[
-                "sso.medhealth.example.org", "fhir.medhealth.example.org", "hl7.org", "github.com",
-                "pypi.org", "aws.amazon.com",
-            ],
+            service_names=["ehr-api", "fhir-router", "dicom-ingestor"],
+            sso_apps=["EHR Portal", "PACS Viewer", "HIPAA Vault"],
+            benign_filenames=["Patient_Schedule.xlsx", "Clinical_Handover.pdf", "lab_export.csv"],
         ),
         ComponentTelemetrySpec(
-            http_public_paths=[
-                ("GET", "/", 200),
-                ("GET", "/api/v1/clinics", 200),
-                ("GET", "/robots.txt", 200),
-                ("GET", "/healthz", 200),
-            ],
-            http_auth_paths=[
-                ("GET", "/api/v1/patients/summary", 200),
-                ("GET", "/api/v1/encounters", 200),
-                ("POST", "/api/v1/appointments", 201),
-                ("GET", "/api/v1/lab-results", 200),
-                ("GET", "/healthz", 200),
-            ],
+            http_auth_paths=[("GET", "/api/v1/patients/summary", 200), ("POST", "/api/v1/appointments", 201), ("GET", "/healthz", 200)],
             db_name="ehr_clinical",
-            db_read_queries=[
-                ("SELECT", "encounters", "SELECT encounter_id, department, visited_at FROM encounters WHERE patient_ref = $1 LIMIT 20"),
-                ("SELECT", "prescriptions", "SELECT rx_id, drug_code, status FROM prescriptions WHERE active = true LIMIT 50"),
-            ],
-            db_write_queries=[
-                ("INSERT", "ehr_access_log", "INSERT INTO ehr_access_log (clinician, record_id, ts) VALUES ($1, $2, NOW())"),
-                ("UPDATE", "appointments", "UPDATE appointments SET checked_in_at = NOW() WHERE appt_id = $1"),
-            ],
+            db_read_queries=[("SELECT", "encounters", "SELECT encounter_id, department FROM encounters WHERE patient_ref = $1 LIMIT 20")],
+            db_write_queries=[("INSERT", "ehr_access_log", "INSERT INTO ehr_access_log (clinician, record_id, ts) VALUES ($1, $2, NOW())")],
             storage_bucket="medhealth-dicom-archive",
-            storage_prefixes=["dicom/studies", "hl7/exports"],
-            k8s_namespaces=["clinical", "fhir", "production"],
+            k8s_namespaces=["clinical", "production"],
         ),
     ),
     "ecommerce": (
         DomainContext(
             industry="ecommerce",
+            business_model="b2c_commerce",
             corporate_domain="shopfront.example.com",
             customer_email_domain="shoppers.example.net",
-            corp_departments=["Merchandising", "Fulfillment", "CustomerCare", "Marketing", "Finance"],
-            eng_departments=["StorefrontEng", "CheckoutEng", "SearchEng", "SupplyChainData"],
-            admin_departments=["CloudSRE", "SecOps", "ITInfra", "OrdersDBA"],
-            service_names=[
-                "catalog-api", "cart-service", "checkout-orchestrator", "inventory-worker",
-                "shipping-tracker", "recommendation-svc", "promo-engine", "payment-adapter",
-            ],
-            sso_apps=["Merchant Admin", "GitHub Enterprise", "Slack", "AWS Console", "Fulfillment Ops"],
-            git_repos=["shopfront/storefront-web", "shopfront/checkout-core"],
-            email_subjects=["Holiday Flash Sale Prep", "Warehouse SLA Digest", "Supplier Shipment #902"],
-            benign_domains=[
-                "sso.shopfront.example.com", "api.shopfront.example.com", "github.com", "slack.com",
-                "registry.npmjs.org", "aws.amazon.com",
-            ],
+            service_names=["catalog-api", "checkout-svc", "fulfillment-worker"],
+            sso_apps=["Merchant Admin", "Fulfillment Ops", "Slack"],
+            benign_filenames=["Inventory_Sheet.xlsx", "Order_Receipts_Q4.pdf", "promo_plan.csv"],
         ),
         ComponentTelemetrySpec(
-            http_public_paths=[
-                ("GET", "/", 200),
-                ("GET", "/api/v1/catalog", 200),
-                ("GET", "/robots.txt", 200),
-                ("GET", "/healthz", 200),
-            ],
-            http_auth_paths=[
-                ("GET", "/api/v1/cart", 200),
-                ("POST", "/api/v1/orders", 201),
-                ("GET", "/api/v1/profile", 200),
-                ("POST", "/api/v1/search", 200),
-                ("GET", "/healthz", 200),
-            ],
+            http_auth_paths=[("GET", "/api/v1/cart", 200), ("POST", "/api/v1/orders", 201), ("GET", "/healthz", 200)],
             db_name="commerce_orders",
-            db_read_queries=[
-                ("SELECT", "orders", "SELECT order_id, status, total_cents FROM orders WHERE customer_id = $1 LIMIT 20"),
-                ("SELECT", "inventory", "SELECT sku, stock_qty, warehouse_id FROM inventory WHERE active = true LIMIT 50"),
-            ],
-            db_write_queries=[
-                ("INSERT", "order_events", "INSERT INTO order_events (actor, order_id, ts) VALUES ($1, $2, NOW())"),
-                ("UPDATE", "carts", "UPDATE carts SET updated_at = NOW() WHERE cart_id = $1"),
-            ],
+            db_read_queries=[("SELECT", "orders", "SELECT order_id, status, total_cents FROM orders WHERE customer_id = $1 LIMIT 20")],
+            db_write_queries=[("INSERT", "order_events", "INSERT INTO order_events (actor, order_id, ts) VALUES ($1, $2, NOW())")],
             storage_bucket="shopfront-media-assets",
-            storage_prefixes=["catalog/images", "invoices/2026/12"],
-            k8s_namespaces=["storefront", "checkout", "production"],
+            k8s_namespaces=["storefront", "production"],
         ),
     ),
 }
 
-_TELEMETRY_SYSTEM_PROMPT = """You generate realistic organizational and per-component security telemetry metadata in JSON.
-Given an infrastructure architecture specification, return a SINGLE JSON object matching this exact schema:
+_TELEMETRY_SYSTEM_PROMPT = """You are the primary semantic telemetry architect for an enterprise security log simulator.
+Static rules CANNOT capture business operations, sales/billing/receipts/tax, SMB vs enterprise scale, clinical/logistics/B2B/B2C context, or multi-step operational workflows — YOU must infer all of these deeply from the architecture name, description, component roles, and edges.
+
+Given an infrastructure architecture (components + edges + description), return a SINGLE JSON object matching this exact schema:
 {
   "domain": {
-    "industry": "short slug e.g. fintech | healthcare | ecommerce | saas",
-    "corporate_domain": "valid internal domain e.g. finbank.example.com",
-    "customer_email_domain": "external customer domain e.g. customer.finbank.net",
-    "corp_departments": ["..."],
-    "eng_departments": ["..."],
-    "admin_departments": ["..."],
+    "industry": "short slug e.g. smb-pos-tax | hospital-emr | b2b-crm-sales | fintech | logistics | manufacturing | saas",
+    "business_model": "short slug e.g. smb_retail_pos | internal_hospital_emr | b2b_sales_erp | b2c_ecommerce | b2b_api_platform",
+    "service_summary": "1-2 concise sentences describing what this organization/service operates (sales, billing, receipts/tax, clinical, internal ops, etc.)",
+    "business_workflows": [
+      "Concrete operational workflow 1 (e.g. Sales rep quotes & tax receipt issuance -> ERP DB -> accounting export)",
+      "Concrete operational workflow 2 (e.g. Customer checkout -> payment gateway -> inventory sync)"
+    ],
+    "corporate_domain": "valid internal domain e.g. hanbit-pos.example.com",
+    "customer_email_domain": "external customer domain e.g. customer.hanbit-pos.net",
+    "corp_departments": ["Sales", "Accounting", "TaxOps", "..."],
+    "eng_departments": ["PlatformEng", "BackendEng", "..."],
+    "admin_departments": ["ITInfra", "SecOps", "CloudSRE"],
     "service_names": ["kebab-case-service-name", ...],
-    "sso_apps": ["..."],
+    "sso_apps": ["Domain-specific internal apps e.g. Tax Receipt Portal, ERP Admin, EMR Console"],
     "git_repos": ["org/repo", ...],
-    "email_subjects": ["..."],
-    "benign_domains": ["hostname.tld", ...]
+    "email_subjects": ["Realistic business/sales/tax/ops email subjects"],
+    "benign_domains": ["hostname.tld", ...],
+    "benign_filenames": ["Realistic_Business_Doc.xlsx", "Tax_Receipt_Batch.pdf", "..."],
+    "actor_weight_multipliers": {
+      "external_customer": 1.0,
+      "external_anonymous": 1.0,
+      "internal_employee": 1.0,
+      "internal_developer": 1.0,
+      "privileged_admin": 1.0,
+      "service_account": 1.0,
+      "third_party_partner": 1.0
+    }
   },
   "components": {
     "<component_id>": {
@@ -353,17 +340,21 @@ Given an infrastructure architecture specification, return a SINGLE JSON object 
       "db_write_queries": [["INSERT", "table_name", "INSERT INTO ..."], ["UPDATE", "table_name", "UPDATE ..."]],
       "storage_bucket": "lowercase-s3-bucket-name",
       "storage_prefixes": ["prefix/sub", ...],
-      "k8s_namespaces": ["lowercase-ns", ...]
+      "k8s_namespaces": ["lowercase-ns", ...],
+      "cache_key_prefixes": ["session", "receipt_cache", "..."],
+      "dlp_policy_names": ["Domain-PII-Guard", "..."],
+      "benign_filenames": ["Component_Specific_File.xlsx", "..."]
     }
   },
   "episodes": {
     "<baseline_actor_category>": [
       {
-        "name": "lowercase_snake_case",
+        "name": "lowercase_snake_case_workflow_name",
         "os_filter": "any | windows | macos | linux",
         "steps": [
           {"log_source": "idp_auth", "note": "step_label"},
-          {"log_source": "edr_process", "note": "app_run", "command_override": "optional OS-matched command"}
+          {"log_source": "http_access", "note": "business_action", "uri_override": "/api/v1/specific-workflow"},
+          {"log_source": "db_audit", "note": "record_update"}
         ]
       }
     ]
@@ -371,20 +362,26 @@ Given an infrastructure architecture specification, return a SINGLE JSON object 
   "attack_payloads": {
     "sqli_uris": ["/api/v1/<domain_endpoint>?id=1' UNION SELECT ...--"],
     "ssrf_uris": ["/api/v1/<domain_proxy>?url=http://169.254.169.254/latest/meta-data/iam/security-credentials/"],
-    "phish_subjects": ["<industry-specific phishing subject>"],
+    "phish_subjects": ["<business/sales/tax/domain-specific phishing lure>"],
     "phish_attachments": ["<realistic_filename.xlsm>"],
     "exfil_sql_queries": ["SELECT <domain_columns> FROM <domain_table> LIMIT 50000"],
-    "c2_domains": ["<plausible-lookalike-c2.xyz>"]
+    "c2_domains": ["<plausible-lookalike-c2.xyz>"],
+    "ransomware_target_files": ["<Critical_Business_File.xlsx>", "<Receipts_Ledger.pdf>"],
+    "container_escape_images": ["<registry.domain/service-debug:latest>"],
+    "impersonated_sso_apps": ["<High-value domain SSO app>"],
+    "exfil_archive_names": ["<domain_sensitive_export_2026>"]
   }
 }
 
 Strict rules:
-- Use ONLY valid component IDs present in the input components map.
+- Differentiate EACH component by its actual `id`/`name`/`role` (e.g. a billing API gets billing/receipt/tax URIs; a patient web app gets patient/chart URIs; an audit DB gets audit tables).
+- Tune `actor_weight_multipliers` (values between 0.2 and 3.0) to reflect real business traffic proportions (e.g. internal hospital EMR or ERP -> boost `internal_employee` to 2.2+, lower `external_customer` to 0.3; B2C commerce -> boost `external_customer` to 2.5; B2B API -> boost `service_account` & `third_party_partner`).
+- Use ONLY valid component IDs present in the input components list.
 - `http_public_paths` MUST use ONLY method "GET" and safe unauthenticated endpoints (never /orders, /profile, /checkout, /admin, /login).
 - `db_read_queries` MUST use ONLY "SELECT" (no DROP, DELETE, TRUNCATE, ALTER, or semicolons in middle).
 - `db_write_queries` MUST use ONLY "INSERT" or "UPDATE".
 - `episodes` MUST use ONLY baseline actor categories (never threat categories) and at least 2 valid steps per episode; only set `command_override` on `edr_process` when `os_filter` is "windows", "macos", or "linux".
-- Never include words like malicious, attacker, hijacked, or threat labels in domains, service names, or episodes.
+- Never include words like malicious, attacker, hijacked, or threat labels in domains, service names, filenames, or episodes.
 Return ONLY raw JSON without markdown fences."""
 
 
@@ -526,6 +523,26 @@ def _sanitize_attack_payloads(raw: Any, fallback: AttackPayloadPool) -> AttackPa
         ]
         return out or list(fb)
 
+    def _clean_images(val: Any, fb: list[str]) -> list[str]:
+        if not isinstance(val, list):
+            return list(fb)
+        out = [
+            s.strip().lower()
+            for s in val[:4]
+            if isinstance(s, str) and _IMAGE_REF_RE.fullmatch(s.strip().lower())
+        ]
+        return out or list(fb)
+
+    def _clean_filenames(val: Any, fb: list[str]) -> list[str]:
+        if not isinstance(val, list):
+            return list(fb)
+        out = [
+            s.strip()
+            for s in val[:6]
+            if isinstance(s, str) and _FILENAME_RE.fullmatch(s.strip()) and ".." not in s and not has_leak_marker(s)
+        ]
+        return out or list(fb)
+
     return AttackPayloadPool(
         sqli_uris=_clean_paths(raw.get("sqli_uris"), fallback.sqli_uris),
         ssrf_uris=_clean_paths(raw.get("ssrf_uris"), fallback.ssrf_uris),
@@ -533,6 +550,10 @@ def _sanitize_attack_payloads(raw: Any, fallback: AttackPayloadPool) -> AttackPa
         phish_attachments=_clean_texts(raw.get("phish_attachments"), fallback.phish_attachments, 80),
         exfil_sql_queries=_clean_texts(raw.get("exfil_sql_queries"), fallback.exfil_sql_queries, 240),
         c2_domains=_clean_domains(raw.get("c2_domains"), fallback.c2_domains),
+        ransomware_target_files=_clean_filenames(raw.get("ransomware_target_files"), fallback.ransomware_target_files),
+        container_escape_images=_clean_images(raw.get("container_escape_images"), fallback.container_escape_images),
+        impersonated_sso_apps=_clean_texts(raw.get("impersonated_sso_apps"), fallback.impersonated_sso_apps, 80),
+        exfil_archive_names=_clean_filenames(raw.get("exfil_archive_names"), fallback.exfil_archive_names),
     )
 
 
@@ -720,8 +741,57 @@ def _sanitize_telemetry_plan(
     if not _is_safe_domain(cust_domain):
         cust_domain = fb_dom.customer_email_domain
 
+    biz_model_raw = raw_dom.get("business_model")
+    business_model = (
+        _slug_identifier(biz_model_raw, sep="_", fallback=fb_dom.business_model)[:40].strip("_")
+        if isinstance(biz_model_raw, str) and biz_model_raw.strip() and not has_leak_marker(biz_model_raw)
+        else fb_dom.business_model
+    )
+    svc_sum_raw = raw_dom.get("service_summary")
+    service_summary = (
+        " ".join(svc_sum_raw.strip().split())[:280]
+        if isinstance(svc_sum_raw, str) and svc_sum_raw.strip() and not has_leak_marker(svc_sum_raw)
+        else fb_dom.service_summary
+    )
+    raw_wf = raw_dom.get("business_workflows")
+    business_workflows = (
+        [
+            " ".join(w.strip().split())[:140]
+            for w in raw_wf[:6]
+            if isinstance(w, str) and 4 <= len(w.strip()) <= 160 and not has_leak_marker(w)
+        ]
+        if isinstance(raw_wf, list)
+        else list(fb_dom.business_workflows)
+    )
+    raw_files = raw_dom.get("benign_filenames")
+    benign_filenames = (
+        [
+            f.strip()
+            for f in raw_files[:8]
+            if isinstance(f, str) and _FILENAME_RE.fullmatch(f.strip()) and ".." not in f and not has_leak_marker(f)
+        ]
+        if isinstance(raw_files, list)
+        else []
+    ) or list(fb_dom.benign_filenames)
+    raw_mults = raw_dom.get("actor_weight_multipliers")
+    actor_weight_multipliers: dict[str, float] = {}
+    if isinstance(raw_mults, dict):
+        for k, v in raw_mults.items():
+            if k in _BASELINE_ACTOR_KEYS:
+                try:
+                    fv = float(v)
+                except (TypeError, ValueError):
+                    continue
+                if 0.2 <= fv <= 3.0:
+                    actor_weight_multipliers[k] = round(fv, 2)
+                elif fv > 0:
+                    actor_weight_multipliers[k] = round(max(0.2, min(3.0, fv)), 2)
+
     domain = DomainContext(
         industry=industry,
+        business_model=business_model,
+        service_summary=service_summary,
+        business_workflows=business_workflows,
         corporate_domain=corp_domain,
         customer_email_domain=cust_domain,
         corp_departments=_sanitize_str_list(raw_dom.get("corp_departments"), fb_dom.corp_departments, pattern=_DEPT_RE),
@@ -732,6 +802,8 @@ def _sanitize_telemetry_plan(
         git_repos=_sanitize_str_list(raw_dom.get("git_repos"), fb_dom.git_repos, pattern=_REPO_RE),
         email_subjects=_sanitize_str_list(raw_dom.get("email_subjects"), fb_dom.email_subjects),
         benign_domains=_sanitize_str_list(raw_dom.get("benign_domains"), fb_dom.benign_domains, domain_only=True),
+        benign_filenames=benign_filenames,
+        actor_weight_multipliers=actor_weight_multipliers,
     )
 
     preset_comp_template = _INDUSTRY_PRESETS.get(industry, _INDUSTRY_PRESETS["saas"])[1]
@@ -786,6 +858,25 @@ def _sanitize_telemetry_plan(
             pattern=_K8S_NS_RE,
         )
 
+        cache_prefixes = _sanitize_str_list(
+            [p.strip().lower() for p in rc.get("cache_key_prefixes", []) if isinstance(p, str)]
+            if isinstance(rc.get("cache_key_prefixes"), list)
+            else None,
+            fb_c.cache_key_prefixes,
+            pattern=_CACHE_PREFIX_RE,
+        )
+        dlp_policies = _sanitize_str_list(rc.get("dlp_policy_names"), fb_c.dlp_policy_names)
+        comp_files_raw = rc.get("benign_filenames")
+        comp_files = (
+            [
+                f.strip()
+                for f in comp_files_raw[:6]
+                if isinstance(f, str) and _FILENAME_RE.fullmatch(f.strip()) and ".." not in f and not has_leak_marker(f)
+            ]
+            if isinstance(comp_files_raw, list)
+            else list(fb_c.benign_filenames)
+        )
+
         comp_plans[comp.id] = ComponentTelemetrySpec(
             http_public_paths=_sanitize_http_paths(rc.get("http_public_paths"), fb_c.http_public_paths, public_only=True),
             http_auth_paths=_sanitize_http_paths(rc.get("http_auth_paths"), fb_c.http_auth_paths, public_only=False),
@@ -795,6 +886,9 @@ def _sanitize_telemetry_plan(
             storage_bucket=bucket,
             storage_prefixes=prefixes,
             k8s_namespaces=ns_list,
+            cache_key_prefixes=cache_prefixes,
+            dlp_policy_names=dlp_policies,
+            benign_filenames=comp_files,
         )
 
     episodes = sanitize_episodes(raw.get("episodes"), fallback.episodes, allowed_log_sources=set(spec.detected_log_sources))
@@ -822,8 +916,9 @@ def generate_telemetry_plan(
     llm_client: LLMClient | None = None,
     use_llm: bool = True,
     allow_fallback: bool = True,
+    lang: str = "en",
 ) -> TelemetryPlan:
-    """Generate a DomainContext and per-component TelemetryPlan via 1-shot LLM call or fallback."""
+    """Generate a DomainContext and per-component TelemetryPlan via 1-shot LLM call or thin offline fallback."""
     fallback = build_fallback_telemetry_plan(spec)
     if not use_llm:
         return fallback
@@ -851,15 +946,34 @@ def generate_telemetry_plan(
                 "id": c.id,
                 "name": c.name,
                 "type": c.type.value,
+                "zone": c.zone.value,
+                "exposure": c.exposure,
                 "vendor": c.vendor,
                 "tags": c.tags,
             }
             for c in spec.components[:30]
         ],
+        "edges": [
+            {"source": e.source, "target": e.target, "protocol": e.protocol}
+            for e in spec.edges[:40]
+        ],
     }
 
+    lang_hint = (
+        "\nWrite `service_summary` and `business_workflows` in natural Korean (keep all technical identifiers, URIs, SQL, domains, and slugs in ASCII)."
+        if lang == "ko"
+        else (
+            "\nWrite `service_summary` and `business_workflows` in natural Japanese (keep all technical identifiers, URIs, SQL, domains, and slugs in ASCII)."
+            if lang == "ja"
+            else ""
+        )
+    )
+
     try:
-        raw = client.complete_json(_TELEMETRY_SYSTEM_PROMPT, json.dumps(compact_arch, ensure_ascii=False))
+        raw = client.complete_json(
+            _TELEMETRY_SYSTEM_PROMPT + lang_hint,
+            json.dumps(compact_arch, ensure_ascii=False),
+        )
     except LLMError:
         if allow_fallback:
             return fallback

@@ -253,3 +253,78 @@ def test_offline_domain_fallback_and_strict_llm_error_handling():
             },
         )
         assert r.status_code == 502
+
+
+def test_llm_business_context_actor_multipliers_and_expanded_payloads():
+    from archsim.models import ActorCategory
+    from archsim.predictor import predict_actors
+
+    spec = parse_architecture_text(
+        "name: Hanbit SMB Tax & Receipt POS\n"
+        "description: Small business POS, electronic tax receipt issuance, and monthly VAT settlement.\n"
+        "components:\n"
+        "  - id: edge_waf\n    type: waf\n"
+        "  - id: pos_web\n    type: web_app\n"
+        "  - id: tax_db\n    type: database\n"
+        "  - id: receipt_cache\n    type: cache\n"
+        "  - id: corp_ws\n    type: workstation\n"
+        "  - id: corp_edr\n    type: edr\n"
+        "  - id: corp_dlp\n    type: dlp\n",
+        fmt="topology",
+    )
+    stub = _CountingMockLLM(
+        {
+            "domain": {
+                "industry": "smb-tax-pos",
+                "business_model": "smb_retail_pos",
+                "service_summary": "영세 소상공인 POS 결제, 현금영수증 발행 및 월말 부가세 정산 서비스",
+                "business_workflows": [
+                    "매장 POS 결제 및 전자영수증 발행 -> tax_db 기록",
+                    "월말 세무 정산 리포트 내보내기 및 DLP 검사",
+                ],
+                "corporate_domain": "hanbit-pos.example.com",
+                "benign_filenames": ["VAT_Receipt_Ledger_2026.xlsx", "Store_Sales_Close.pdf"],
+                "actor_weight_multipliers": {
+                    "internal_employee": 2.8,
+                    "external_customer": 0.3,
+                    "external_attacker": 9.9,  # must be ignored (threat category)
+                },
+            },
+            "components": {
+                "receipt_cache": {"cache_key_prefixes": ["receipt_seq", "vat_rate", "pos_session"]},
+                "corp_dlp": {
+                    "dlp_policy_names": ["KR-TaxID-Receipt-Guard"],
+                    "benign_filenames": ["Monthly_Tax_Invoice.xlsx"],
+                },
+            },
+            "attack_payloads": {
+                "ransomware_target_files": ["VAT_Settlement_2026.xlsx"],
+                "exfil_archive_names": ["smb_tax_receipts_dump"],
+                "impersonated_sso_apps": ["Tax Settlement Admin"],
+            },
+        }
+    )
+
+    plan = generate_telemetry_plan(spec, llm_client=stub, use_llm=True, lang="ko")
+    assert plan.source == "llm"
+    assert plan.domain.business_model == "smb_retail_pos"
+    assert "부가세" in plan.domain.service_summary
+    assert len(plan.domain.business_workflows) == 2
+    assert plan.domain.actor_weight_multipliers == {"internal_employee": 2.8, "external_customer": 0.3}
+    assert plan.components["receipt_cache"].cache_key_prefixes == ["receipt_seq", "vat_rate", "pos_session"]
+    assert plan.components["corp_dlp"].dlp_policy_names == ["KR-TaxID-Receipt-Guard"]
+    assert plan.attack_payloads.ransomware_target_files == ["VAT_Settlement_2026.xlsx"]
+
+    # Verify actor_weight_multipliers visibly shift internal vs external cohort proportions
+    pred_default = predict_actors(spec, ScaleConfig(total_actors=100, threat_ratio=0.0, seed=42), use_llm=False)
+    pred_llm = predict_actors(
+        spec,
+        ScaleConfig(total_actors=100, threat_ratio=0.0, seed=42),
+        domain_context=plan.domain,
+        use_llm=False,
+    )
+    def _cnt(pred, cat):
+        return next((c.count for c in pred.cohorts if c.category == cat), 0)
+
+    assert _cnt(pred_llm, ActorCategory.INTERNAL_EMPLOYEE) > _cnt(pred_default, ActorCategory.INTERNAL_EMPLOYEE)
+    assert _cnt(pred_llm, ActorCategory.EXTERNAL_CUSTOMER) < _cnt(pred_default, ActorCategory.EXTERNAL_CUSTOMER)

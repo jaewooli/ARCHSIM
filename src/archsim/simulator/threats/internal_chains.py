@@ -359,9 +359,13 @@ def run_internal_chain(
                 )
             )
         # Step 5: Archive creation & external exfil on EDR endpoint (only when EDR/Workstation exists)
+        exfil_stem = (
+            rng.choice(plan.attack_payloads.exfil_archive_names)
+            if plan.attack_payloads.exfil_archive_names
+            else f"export_{domain.industry}_2026"
+        )
         if topo.has_any_asset_type((AssetType.EDR, AssetType.WORKSTATION)):
             os_type = actor.endpoint.os_type if actor.endpoint else "windows"
-            exfil_stem = f"export_{domain.industry}_2026"
             if os_type == "macos":
                 exfil_path = f"/Users/{actor.username}/Downloads/{exfil_stem}.tar.gz"
             elif os_type == "linux":
@@ -381,6 +385,19 @@ def run_internal_chain(
             )
         # Step 5b: DLP policy alert when a DLP component is deployed
         if topo.has_any_asset_type((AssetType.DLP,)):
+            dlp_comp, _, _, _ = topo.resolve_threat_target(
+                LogSourceType.EDR_FILE,
+                "symantec_dlp",
+                "corp_dlp",
+                "10.20.4.50",
+                preferred_asset_types=(AssetType.DLP,),
+            )
+            dlp_plan = (plan.components.get(dlp_comp.id) if dlp_comp else None) or ComponentTelemetrySpec()
+            dlp_policy = (
+                rng.choice(dlp_plan.dlp_policy_names)
+                if dlp_plan.dlp_policy_names
+                else f"{domain.industry.upper()}-PII-Bulk-Export-Block"
+            )
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.EDR_FILE, start_ts + timedelta(seconds=320),
@@ -388,8 +405,8 @@ def run_internal_chain(
                     "dlp_policy_violation", "file_transfer_blocked", "alert", Severity.CRITICAL,
                     "10.20.4.50", "symantec_dlp", "corp_dlp",
                     {
-                        "policy_name": f"{domain.industry.upper()}-PII-Bulk-Export-Block",
-                        "file_path": f"export_{domain.industry}_2026.7z",
+                        "policy_name": dlp_policy,
+                        "file_path": f"{exfil_stem}.7z",
                         "matched_records": 18542,
                         "channel": "https_upload",
                         "upload_destination": "mega.nz",
@@ -419,6 +436,10 @@ def run_internal_chain(
             or ("sync-locker-cdn.xyz", "recovery-portal-key.top", "cdn-patch-svc.cc")
         )
         c2_ip = f"185.{rng.randint(30, 210)}.{rng.randint(10, 240)}.{rng.randint(5, 250)}"
+        target_doc = rng.choice(
+            plan.attack_payloads.ransomware_target_files
+            or (f"quarterly_{domain.industry}_report.xlsx",)
+        )
 
         if os_type == "macos":
             exec_tech = "T1059.004"
@@ -439,7 +460,7 @@ def run_internal_chain(
                 "ppid": loader_pid,
                 "edr_detection_name": "TimeMachineSnapshotDeletion",
             }
-            locked_path = f"/Users/{actor.username}/Documents/quarterly_{domain.industry}_ledger.xlsx.locked"
+            locked_path = f"/Users/{actor.username}/Documents/{target_doc}.locked"
             c2_proc = "upd_daemon"
         elif os_type == "linux":
             exec_tech = "T1059.004"
@@ -460,7 +481,7 @@ def run_internal_chain(
                 "ppid": loader_pid,
                 "edr_detection_name": "LocalBackupWipeAttempt",
             }
-            locked_path = f"/home/{actor.username}/work/{domain.industry}_archive.tar.gz.locked"
+            locked_path = f"/home/{actor.username}/work/{target_doc}.locked"
             c2_proc = "upd_daemon"
         else:
             exec_tech = "T1059.001"
@@ -481,7 +502,7 @@ def run_internal_chain(
                 "ppid": loader_pid,
                 "edr_detection_name": "ShadowCopyDeletionAttempt",
             }
-            locked_path = f"C:\\Users\\{actor.username}\\Documents\\quarterly_{domain.industry}_report.docx.locked"
+            locked_path = f"C:\\Users\\{actor.username}\\Documents\\{target_doc}.locked"
             c2_proc = "svchost_upd.exe"
 
         events.append(
@@ -662,7 +683,8 @@ def run_internal_chain(
         if has_idp or has_vpn:
             auth_src = LogSourceType.IDP_AUTH if has_idp else LogSourceType.VPN_AUTH
             auth_pref = (AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY) if has_idp else (AssetType.VPN,)
-            sso_app = domain.sso_apps[0] if domain.sso_apps else "Corporate Portal"
+            sso_pool = plan.attack_payloads.impersonated_sso_apps or domain.sso_apps
+            sso_app = rng.choice(sso_pool) if sso_pool else "Corporate Portal"
             if actor.email and not actor.username.startswith("anon"):
                 compromised_user = actor.email
                 short_target = actor.username

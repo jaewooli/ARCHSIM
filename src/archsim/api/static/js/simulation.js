@@ -181,10 +181,14 @@
       $('sim-kpi-fleet-sub').textContent = `NET ${roles.network || 0} · SRV ${roles.workload || 0} · END ${roles.endpoint || 0} · DATA ${roles.data || 0} · SEC ${roles.security_identity || 0}`;
     }
     if ($('sim-kpi-campaigns')) {
-      const totalSteps = camps.reduce((acc, c) => acc + (c.step_count || 0), 0);
+      const nBreached = camps.filter((c) => c.campaign_outcome === 'breached' || !c.campaign_outcome).length;
+      const nContained = camps.filter((c) => c.campaign_outcome === 'contained').length;
+      const nBlocked = camps.filter((c) => c.campaign_outcome === 'blocked').length;
       $('sim-kpi-campaigns').textContent = String(camps.length);
       $('sim-kpi-campaigns-sub').textContent = sum
-        ? `${totalSteps} steps · ${sum.malicious_events} mal / ${sum.benign_events} ben`
+        ? (state.lang === 'ko'
+            ? `침해 ${nBreached} · 중간차단 ${nContained} · 경계차단 ${nBlocked}`
+            : `${nBreached} breached · ${nContained} contained · ${nBlocked} blocked`)
         : '—';
     }
     if ($('sim-kpi-verify')) {
@@ -196,6 +200,35 @@
       } else {
         $('sim-kpi-verify').textContent = '—';
         $('sim-kpi-verify-sub').textContent = '—';
+      }
+    }
+
+    const domainProfileEl = $('sim-domain-profile');
+    if (domainProfileEl) {
+      const dp = state.lastDomainProfile;
+      if (dp && (dp.source === 'llm' || dp.service_summary || (dp.business_workflows && dp.business_workflows.length > 0))) {
+        const isLlm = dp.source === 'llm';
+        const badgeText = isLlm
+          ? (state.lang === 'ko' ? '✨ AI 업무·트래픽 맥락 프로파일' : (state.lang === 'ja' ? '✨ AI 業務・トラフィック文脈' : '✨ AI Business & Traffic Context'))
+          : (state.lang === 'ko' ? '규칙 최소 폴백 프로파일' : 'Thin Rule Fallback Profile');
+        const wfChips = (dp.business_workflows || [])
+          .slice(0, 5)
+          .map((w) => `<span class="sim-cand-pill">${escapeHtml(w)}</span>`)
+          .join('');
+        const multEntries = Object.entries(dp.actor_weight_multipliers || {})
+          .filter(([, v]) => Math.abs(Number(v) - 1.0) >= 0.05)
+          .map(([k, v]) => `<span class="sim-cand-pill is-winner">${escapeHtml(k)} ×${escapeHtml(v)}</span>`)
+          .join('');
+        domainProfileEl.innerHTML =
+          `<div class="sim-score-head"><strong>${escapeHtml(badgeText)}</strong>` +
+          `<span class="badge mono">${escapeHtml(dp.industry || 'general')} · ${escapeHtml(dp.business_model || 'general')} · ${escapeHtml(dp.corporate_domain || '')}</span></div>` +
+          (dp.service_summary ? `<div class="muted" style="margin-top:4px;font-size:12px">${escapeHtml(dp.service_summary)}</div>` : '') +
+          (wfChips ? `<div class="sim-cand-pills" style="margin-top:6px">${wfChips}</div>` : '') +
+          (multEntries ? `<div class="sim-cand-pills" style="margin-top:4px">${multEntries}</div>` : '');
+        domainProfileEl.classList.remove('hidden');
+      } else {
+        domainProfileEl.classList.add('hidden');
+        domainProfileEl.innerHTML = '';
       }
     }
 
@@ -275,21 +308,28 @@
     }
 
     if (state.simCampaignIdx >= camps.length) state.simCampaignIdx = 0;
+    const fmtOutcomeTag = (c) => {
+      const oc = c.campaign_outcome || 'breached';
+      const ctrl = c.defense_control ? `(${c.defense_control})` : '';
+      if (oc === 'blocked') return state.lang === 'ko' ? `🛡차단${ctrl}` : `🛡BLK${ctrl}`;
+      if (oc === 'contained') return state.lang === 'ko' ? `🟡중간차단${ctrl}` : `🟡STOP${ctrl}`;
+      return state.lang === 'ko' ? '🔴침해' : '🔴HIT';
+    };
     const fmtActorTag = (c) => {
       const who = (c.username && c.username !== 'anonymous') ? c.username : (c.src_ip || 'unknown');
       const hhmm = c.start_time ? c.start_time.slice(11, 16) : '';
       return hhmm ? `${who} · ${hhmm}` : who;
     };
     sel.innerHTML = camps
-      .map((c, i) => `<option value="${i}">#${i + 1} ${escapeHtml(c.scenario_name)} · ${escapeHtml(fmtActorTag(c))} (${c.step_count})</option>`)
+      .map((c, i) => `<option value="${i}">#${i + 1} [${fmtOutcomeTag(c)}] ${escapeHtml(c.scenario_name)} · ${escapeHtml(fmtActorTag(c))} (${c.step_count})</option>`)
       .join('');
     sel.value = String(state.simCampaignIdx);
 
     if (chipsEl) {
       chipsEl.innerHTML = camps
         .map((c, i) => {
-          const shortName = (c.scenario_name || '').length > 28 ? `${c.scenario_name.slice(0, 27)}…` : (c.scenario_name || '');
-          return `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}" title="${escapeHtml(`${c.scenario_name} — ${c.username} (${c.src_ip})`)}">#${i + 1} ${escapeHtml(shortName)} · <span class="muted">${escapeHtml(fmtActorTag(c))}</span> (${c.step_count})</button>`;
+          const shortName = (c.scenario_name || '').length > 24 ? `${c.scenario_name.slice(0, 23)}…` : (c.scenario_name || '');
+          return `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}" title="${escapeHtml(`${c.scenario_name} [${fmtOutcomeTag(c)}]${c.defense_reason ? ` — ${c.defense_reason}` : ''} — ${c.username} (${c.src_ip})`)}">#${i + 1} ${escapeHtml(fmtOutcomeTag(c))} ${escapeHtml(shortName)} · <span class="muted">${escapeHtml(fmtActorTag(c))}</span> (${c.step_count})</button>`;
         })
         .join('');
       chipsEl.querySelectorAll('.sim-campaign-chip').forEach((btn) => {
@@ -310,6 +350,9 @@
         const shortTime = s.timestamp ? s.timestamp.slice(11, 19) : '--:--:--';
         const tacticMap = MITRE_TACTIC_LABELS[s.mitre_tactic];
         const tacticName = tacticMap ? (tacticMap[state.lang] || tacticMap.en) : (s.mitre_tactic || '-');
+        const defBanner = s.details && s.details.defense_control
+          ? `<div class="sim-step-snippet mono" style="color:var(--emerald)">🛡 ${escapeHtml(s.details.defense_control)}: ${escapeHtml(s.details.defense_reason || s.details.defense_rule || s.outcome)}</div>`
+          : '';
         return `
           <div class="sim-step-card sev-${escapeHtml(s.severity)}${i === state.simStepIdx ? ' is-active' : ''}" data-step-idx="${i}">
             <div class="sim-step-head">
@@ -318,6 +361,7 @@
             </div>
             <div class="sim-step-route mono">${escapeHtml(fmtComp(s.src_component))} &rarr; ${escapeHtml(fmtComp(s.dst_component))} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
             ${s.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(s.snippet)}</div>` : ''}
+            ${defBanner}
           </div>
         `;
       })

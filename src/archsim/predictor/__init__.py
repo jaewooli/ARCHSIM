@@ -26,7 +26,6 @@ def predict_actors(
     custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
 ) -> PredictionResult:
     cfg = scale or ScaleConfig()
-    cohorts = predict_cohorts(spec, cfg, custom_scenarios=custom_scenarios)
     resolved_domain = domain_context
     if resolved_domain is None:
         if use_llm or llm_client is not None:
@@ -38,6 +37,12 @@ def predict_actors(
             ).domain
         else:
             resolved_domain = build_fallback_telemetry_plan(spec).domain
+    cohorts = predict_cohorts(
+        spec,
+        cfg,
+        custom_scenarios=custom_scenarios,
+        actor_weight_multipliers=resolved_domain.actor_weight_multipliers,
+    )
     actors = materialize_actors(
         spec,
         cohorts,

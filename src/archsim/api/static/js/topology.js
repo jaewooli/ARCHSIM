@@ -112,20 +112,31 @@
   }
 
   const TIER_ORDER = ['external', 'dmz', 'internal_app', 'internal_data'];
-  const EXTERNAL_EDGE_TYPES = new Set(['waf', 'cdn', 'dns', 'email_gateway', 'idp_sso', 'vpn', 'firewall']);
+  const PERIMETER_EDGE_TYPES = new Set(['waf', 'cdn', 'dns', 'email_gateway', 'vpn', 'firewall']);
   const DATA_CONTROL_TYPES = new Set(['database', 'object_storage', 'data_warehouse', 'cache', 'secrets_manager', 'siem', 'iam']);
 
-  function classifySecurityTier(comp, inDegreeMap) {
-    const inDeg = inDegreeMap ? (inDegreeMap.get(comp.id) || 0) : 0;
-    if (comp.zone === 'internet' || EXTERNAL_EDGE_TYPES.has(comp.type)) {
-      if (comp.exposure === 'public' || comp.zone === 'internet' || comp.zone === 'dmz' || inDeg === 0) {
-        return 'external';
-      }
+  function classifySecurityTier(comp) {
+    const zone = comp.zone || '';
+    const isPublic = comp.exposure === 'public';
+    if (zone === 'internet') {
+      return 'external';
     }
-    if (comp.zone === 'dmz' || comp.type === 'bastion' || comp.exposure === 'public') {
+    if (isPublic && PERIMETER_EDGE_TYPES.has(comp.type)) {
+      return 'external';
+    }
+    if (zone === 'dmz') {
       return 'dmz';
     }
-    if (comp.zone === 'data' || comp.zone === 'cloud_control_plane' || DATA_CONTROL_TYPES.has(comp.type)) {
+    if (zone === 'data' || zone === 'cloud_control_plane') {
+      return 'internal_data';
+    }
+    if (zone === 'private_app' || zone === 'corporate' || zone === 'management') {
+      return 'internal_app';
+    }
+    if (isPublic) {
+      return 'dmz';
+    }
+    if (DATA_CONTROL_TYPES.has(comp.type)) {
       return 'internal_data';
     }
     return 'internal_app';
@@ -133,19 +144,10 @@
 
   function computeDefaultNodePositions(visibleComps, forceReset = false) {
     if (forceReset) state.topoNodePos.clear();
-    const arch = state.architecture || {};
-    const visibleIds = new Set(visibleComps.map((c) => c.id));
-    const inDegreeMap = new Map();
-    for (const edge of arch.edges || []) {
-      if (edge.source !== edge.target && visibleIds.has(edge.source) && visibleIds.has(edge.target)) {
-        inDegreeMap.set(edge.target, (inDegreeMap.get(edge.target) || 0) + 1);
-      }
-    }
-
     const grouped = new Map();
     for (const tier of TIER_ORDER) grouped.set(tier, []);
     for (const comp of visibleComps) {
-      const tier = classifySecurityTier(comp, inDegreeMap);
+      const tier = classifySecurityTier(comp);
       grouped.get(tier).push(comp);
     }
 

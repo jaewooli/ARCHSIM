@@ -110,6 +110,7 @@
           candidate_ranking: resp.candidate_ranking || [],
           export_format: resp.export_format || runConfig.exportFormat || 'json',
           telemetry_plan_source: resp.telemetry_plan_source || 'fallback',
+          domain_profile: resp.domain_profile || null,
           selected_seed: resp.selected_seed,
           events_truncated: Boolean(resp.events_truncated),
           raw_output: typeof resp.raw_output === 'string' ? resp.raw_output.slice(0, 250000) : undefined,

@@ -267,6 +267,7 @@ def predict_cohorts(
     spec: ArchitectureSpec,
     scale: ScaleConfig,
     custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
+    actor_weight_multipliers: Mapping[str, float] | None = None,
 ) -> list[ActorCohortPrediction]:
     catalog = _merged_scenario_catalog(custom_scenarios)
     present_log_sources = set(spec.detected_log_sources)
@@ -334,8 +335,9 @@ def predict_cohorts(
         )
     dynamic_total = max(0, scaled_total - fixed_baseline - fixed_threat)
 
+    mults = actor_weight_multipliers or {}
     baseline_weights = {
-        cat: rule.base_weight
+        cat: rule.base_weight * max(0.2, min(3.0, float(mults.get(cat.value, 1.0))))
         for cat, (rule, _) in matched_baseline.items()
         if cat not in overrides
     }

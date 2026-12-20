@@ -145,7 +145,12 @@ def test_six_new_mitre_scenarios_end_to_end_and_ocsf_validity():
 
         elif sc_id == "container_escape_host_takeover":
             edr_evs = [e for e in malicious if e.log_source.value.startswith("edr_")]
-            assert len(edr_evs) == 2 * len(by_corr)
+            breached_corrs = [
+                cid for cid, cevs in by_corr.items()
+                if cevs[-1].labels.get("campaign_outcome") == "breached"
+            ]
+            assert len(breached_corrs) >= 1
+            assert len(edr_evs) >= 2 * len(breached_corrs)
             for ev in edr_evs:
                 assert ev.details["os_type"] == "linux"
                 assert ".exe" not in str(ev.details.get("process_name", "")).lower()

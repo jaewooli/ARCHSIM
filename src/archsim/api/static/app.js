@@ -107,6 +107,7 @@
     lastRunConfig: null,
     lastSelectedSeed: null,
     lastTelemetryPlanSource: 'fallback',
+    lastDomainProfile: null,
     runSeq: 0,
     activeAbort: null,
     selectedNodeId: null,
@@ -979,6 +980,7 @@
       state.lastSimScore = null;
       state.lastSimRanking = [];
       state.lastSelectedSeed = null;
+      state.lastDomainProfile = null;
       renderSimVerifyPill(null);
       updateEventsStatusNote();
       state.selectedNodeId = null;
@@ -1136,6 +1138,7 @@
       state.lastSimRanking = resp.candidate_ranking || [];
       state.lastSelectedSeed = resp.selected_seed !== undefined ? resp.selected_seed : null;
       state.lastTelemetryPlanSource = resp.telemetry_plan_source || 'fallback';
+      state.lastDomainProfile = resp.domain_profile || null;
       state.exportFormat = resp.export_format || exportFormat;
       state.events = normalizeEventsPayload(resp);
       renderSimVerifyPill(state.lastSimVerify);
@@ -2309,6 +2312,7 @@
         state.lastSimRanking = resp.candidate_ranking || [];
         state.lastSelectedSeed = resp.selected_seed !== undefined ? resp.selected_seed : null;
         state.lastTelemetryPlanSource = resp.telemetry_plan_source || 'fallback';
+        state.lastDomainProfile = resp.domain_profile || null;
         state.exportFormat = resp.export_format || 'json';
         state.events = normalizeEventsPayload(resp);
         renderSimVerifyPill(state.lastSimVerify);

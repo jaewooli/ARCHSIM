@@ -416,6 +416,10 @@ def run_external_chain(
         fallback_node_host = f"{svc_name}-node-01.{domain.corporate_domain}"
 
         if topo.has_any_asset_type((AssetType.KUBERNETES,)):
+            escape_img = rng.choice(
+                plan.attack_payloads.container_escape_images
+                or (f"registry.{domain.corporate_domain}/{svc_name}:debug",)
+            )
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.K8S_AUDIT, start_ts,
@@ -427,6 +431,7 @@ def run_external_chain(
                         "resource": "pods",
                         "namespace": target_ns,
                         "pod": pod_name,
+                        "image": escape_img,
                         "privileged": True,
                         "host_path": "/",
                     },

@@ -616,6 +616,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
             spec,
             use_llm=req.use_llm,
             allow_fallback=not req.strict_llm,
+            lang=req.lang,
         )
         for strat in strategies:
             run_seed = strat["seed"]
@@ -717,6 +718,15 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
         "selected_seed": winner["seed"],
         "selected_strategy": winner["strategy_id"],
         "telemetry_plan_source": winner["telemetry_plan_source"],
+        "domain_profile": {
+            "source": shared_plan.source,
+            "industry": shared_plan.domain.industry,
+            "business_model": shared_plan.domain.business_model,
+            "service_summary": shared_plan.domain.service_summary,
+            "business_workflows": list(shared_plan.domain.business_workflows),
+            "corporate_domain": shared_plan.domain.corporate_domain,
+            "actor_weight_multipliers": dict(shared_plan.domain.actor_weight_multipliers),
+        },
         "score": winner["score"].model_dump(mode="json"),
         "candidate_ranking": candidate_ranking,
         "export_format": req.export_format,

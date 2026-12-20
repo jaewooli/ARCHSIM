@@ -16,11 +16,13 @@ from archsim.llm import LLMClient
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
+    AssetType,
     LogSourceType,
     MockActor,
     PredictionResult,
     ScaleConfig,
     SecurityEvent,
+    Severity,
     SimulationResult,
     SimulationSummary,
 )
@@ -212,6 +214,170 @@ def _prepare_simulation_context(
     return cfg, plan, pred, rng, ctx, start_dt, window_sec, end_dt
 
 
+def _match_semantic_defense(
+    ev: SecurityEvent,
+    spec: ArchitectureSpec,
+) -> tuple[float, str, str, str] | None:
+    """Return (intercept_weight, defense_control, defense_rule, defense_reason) if a real control covers this step."""
+    comp = next((c for c in spec.components if c.id == ev.dst_component), None)
+    ctype = comp.type if comp is not None else None
+    tech = str(ev.labels.get("mitre_technique") or "")
+    tactic = str(ev.labels.get("mitre_tactic") or "")
+    src = ev.log_source
+
+    if src == LogSourceType.WAF or ctype == AssetType.WAF:
+        return (
+            0.55,
+            "WAF",
+            str(ev.details.get("waf_rule_matched") or "OWASP-CRS-942100-ManagedRule"),
+            f"WAF blocked web exploit/probe ({tech or ev.event_type}) at perimeter",
+        )
+    if src == LogSourceType.EMAIL_SECURITY or ctype == AssetType.EMAIL_GATEWAY:
+        return (
+            0.50,
+            "Email Gateway",
+            "SEG-Malicious-Attachment-Quarantine",
+            f"Secure Email Gateway quarantined phishing lure ({ev.details.get('attachment') or tech})",
+        )
+    if src in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH) or ctype in (AssetType.IDP_SSO, AssetType.VPN):
+        if "impossible" in ev.event_type or tech == "T1078.004":
+            return (
+                0.52,
+                "IdP Conditional Access",
+                "CA-Impossible-Travel-Deny",
+                "Conditional Access blocked impossible-travel sign-on and enforced step-up MFA",
+            )
+        return (
+            0.48,
+            "IdP MFA / Lockout",
+            "IDP-BruteForce-MFA-Lockout",
+            f"Identity provider rejected suspicious authentication ({tech or ev.event_type})",
+        )
+    if ctype == AssetType.DLP or "dlp" in ev.event_type:
+        return (
+            0.60,
+            "DLP",
+            str(ev.details.get("policy_name") or "DLP-Sensitive-Export-Block"),
+            "DLP policy blocked sensitive data exfiltration transfer",
+        )
+    if src in (LogSourceType.EDR_PROCESS, LogSourceType.EDR_FILE) or ctype == AssetType.EDR:
+        if tactic in ("Impact", "Privilege Escalation") or tech.startswith(("T1486", "T1490", "T1611")):
+            return (
+                0.55,
+                "EDR Behavioral Prevention",
+                "EDR-Ransomware-Privilege-Kill",
+                f"EDR sensor terminated high-risk process/encryption ({ev.details.get('process_name') or tech})",
+            )
+        return (
+            0.42,
+            "EDR Sensor",
+            "EDR-Suspicious-Execution-Block",
+            f"EDR sensor blocked suspicious execution/file activity ({ev.details.get('process_name') or ev.event_type})",
+        )
+    if src in (LogSourceType.EDR_NETWORK, LogSourceType.EDR_DNS, LogSourceType.FIREWALL) or ctype == AssetType.FIREWALL:
+        if tactic in ("Command and Control", "Exfiltration", "Lateral Movement"):
+            return (
+                0.45,
+                "Network Egress Firewall",
+                "FW-Deny-Untrusted-Egress",
+                f"Network policy blocked untrusted egress/C2 ({ev.details.get('dst_domain') or ev.details.get('query_name') or tech})",
+            )
+    if src == LogSourceType.K8S_AUDIT or ctype == AssetType.KUBERNETES:
+        if ev.details.get("privileged") or tech in ("T1610", "T1552.007", "T1609"):
+            return (
+                0.48,
+                "K8s PodSecurity / RBAC",
+                "K8S-Admission-Deny-Privileged",
+                f"Kubernetes admission/RBAC denied {ev.action} in namespace {ev.details.get('namespace') or 'default'}",
+            )
+    if src in (LogSourceType.IAM_AUDIT, LogSourceType.CLOUD_AUDIT) or ctype in (AssetType.IAM, AssetType.SECRETS_MANAGER):
+        return (
+            0.46,
+            "IAM Least-Privilege / SCP",
+            "IAM-Deny-Anomalous-Escalation",
+            f"IAM policy denied unauthorized API call ({ev.details.get('api_operation') or ev.action})",
+        )
+    if src == LogSourceType.DB_AUDIT or ctype in (AssetType.DATABASE, AssetType.DATA_WAREHOUSE):
+        if tactic == "Collection" or "bulk" in ev.event_type:
+            return (
+                0.35,
+                "DB Access Guard",
+                "DB-Query-RowLimit-Policy",
+                f"Database guardrail denied anomalous bulk query on {ev.details.get('table') or 'sensitive table'}",
+            )
+    if src == LogSourceType.STORAGE_ACCESS or ctype == AssetType.OBJECT_STORAGE:
+        return (
+            0.38,
+            "Storage Bucket Policy",
+            "S3-Deny-Bulk-Exfil",
+            f"Object storage policy blocked unauthorized access to {ev.details.get('bucket') or 'bucket'}",
+        )
+    return None
+
+
+def _apply_defense_outcome(
+    chain_events: list[SecurityEvent],
+    spec: ArchitectureSpec,
+    rng: random.Random,
+    scenario_run_idx: int,
+) -> list[SecurityEvent]:
+    """Evaluate real topology security controls along the kill-chain for semantically meaningful containment.
+
+    Run #0 for each scenario always completes the full kill-chain so SOC storyboards and tests
+    retain a complete reference breach. Subsequent threat actors are evaluated step-by-step against
+    actual deployed controls (WAF, Email Gateway, IdP MFA, EDR, DLP, K8s Admission, IAM, Firewall):
+    hardened architectures intercept more attacks at the exact matching control, while unhardened
+    architectures suffer higher breach rates.
+    """
+    if not chain_events:
+        return chain_events
+    mal_indices = [i for i, ev in enumerate(chain_events) if ev.labels.get("is_malicious")]
+    if scenario_run_idx == 0 or len(mal_indices) < 2:
+        for ev in chain_events:
+            if ev.labels.get("is_malicious"):
+                ev.labels["campaign_outcome"] = "breached"
+        return chain_events
+
+    # Walk the kill-chain chronologically; each deployed control has a semantic chance to intercept its matching step
+    for step_rank, idx in enumerate(mal_indices):
+        ev = chain_events[idx]
+        match = _match_semantic_defense(ev, spec)
+        if match is None:
+            continue
+        weight, control, rule_name, reason = match
+        # Scale per-step interception probability so multi-control chains produce realistic ~20-35% breach rate
+        # while architectures with few controls naturally experience higher breach rates.
+        step_prob = min(0.55, weight * (0.65 if step_rank == 0 else 0.55))
+        if rng.random() < step_prob:
+            outcome_tag = "blocked" if step_rank == 0 else "contained"
+            truncated = chain_events[: idx + 1]
+            stop_ev = truncated[-1]
+            if stop_ev.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH, LogSourceType.SSH_AUTH):
+                stop_ev.outcome = "failure"
+                stop_ev.details["failure_reason"] = rule_name
+            else:
+                stop_ev.outcome = "blocked"
+                if stop_ev.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
+                    stop_ev.details["status_code"] = 403
+            stop_ev.details["defense_control"] = control
+            stop_ev.details["defense_rule"] = rule_name
+            stop_ev.details["defense_reason"] = reason
+            stop_ev.details["defense_action"] = "blocked_at_perimeter" if outcome_tag == "blocked" else "contained_mid_chain"
+            if outcome_tag == "blocked" and stop_ev.severity in (Severity.CRITICAL, Severity.HIGH):
+                stop_ev.severity = Severity.MEDIUM
+            for tev in truncated:
+                if tev.labels.get("is_malicious"):
+                    tev.labels["campaign_outcome"] = outcome_tag
+                    tev.labels["defense_control"] = control
+                    tev.labels["defense_reason"] = reason
+            return truncated
+
+    for ev in chain_events:
+        if ev.labels.get("is_malicious"):
+            ev.labels["campaign_outcome"] = "breached"
+    return chain_events
+
+
 def _generate_actor_events(
     rng: random.Random,
     spec: ArchitectureSpec,
@@ -224,6 +390,7 @@ def _generate_actor_events(
     end_dt: datetime,
     fallback_sources: list[LogSourceType],
     custom_scenarios: Mapping[str, CustomAttackScenario] | None,
+    scenario_run_counts: dict[str, int] | None = None,
 ) -> list[SecurityEvent]:
     """Generate baseline or threat events for a single MockActor in memory."""
     actor_events: list[SecurityEvent] = []
@@ -249,6 +416,12 @@ def _generate_actor_events(
             telemetry_plan=plan,
             custom_scenarios=custom_scenarios,
         )
+        sc_key = actor.assigned_scenario or "web_exploit_and_bruteforce"
+        run_idx = 0
+        if scenario_run_counts is not None:
+            run_idx = scenario_run_counts.get(sc_key, 0)
+            scenario_run_counts[sc_key] = run_idx + 1
+        chain_events = _apply_defense_outcome(chain_events, spec, rng, run_idx)
         if chain_events and chain_events[-1].timestamp > end_dt:
             orig_timestamps = [cev.timestamp for cev in chain_events]
             anchor = start_dt if chain_ts >= end_dt else chain_ts
@@ -518,6 +691,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
 
     def _iter_impl(self) -> Iterator[SecurityEvent]:
         fallback_sources = self.spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
+        scenario_run_counts: dict[str, int] = {}
 
         if not self.sort_events:
             try:
@@ -534,6 +708,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
                         self._end_dt,
                         fallback_sources,
                         self._custom_scenarios,
+                        scenario_run_counts,
                     )
                     for ev in batch:
                         self._tracker.record(ev)
@@ -563,6 +738,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
                     self._end_dt,
                     fallback_sources,
                     self._custom_scenarios,
+                    scenario_run_counts,
                 )
                 for ev in batch:
                     buffer.append((ev.timestamp, seq_idx, ev))
@@ -651,6 +827,7 @@ def simulate_telemetry(
         spec, scale, prediction, telemetry_plan, llm_client, use_llm, allow_fallback, custom_scenarios
     )
     fallback_sources = spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
+    scenario_run_counts: dict[str, int] = {}
     events: list[SecurityEvent] = []
     for actor in pred.actors:
         events.extend(
@@ -666,6 +843,7 @@ def simulate_telemetry(
                 end_dt,
                 fallback_sources,
                 custom_scenarios,
+                scenario_run_counts,
             )
         )
 
