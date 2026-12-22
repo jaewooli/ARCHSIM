@@ -531,6 +531,25 @@
                     <option value="onprem_3tier" data-i18n="topo.pat_onprem">On-Prem 3-Tier (Web=DMZ, WAS=Private)</option>
                   </select>
                 </div>
+                <div class="grid-2" style="margin-bottom:8px;">
+                  <select id="topo-gen-cloud" class="input" aria-label="Cloud or hosting environment">
+                    <option value="auto">환경: 자동 (Auto)</option>
+                    <option value="aws">AWS Cloud</option>
+                    <option value="gcp">GCP Cloud</option>
+                    <option value="azure">Microsoft Azure</option>
+                    <option value="onprem">On-Premises (사내 IDC)</option>
+                    <option value="hybrid">Hybrid (Cloud + On-Prem)</option>
+                  </select>
+                  <select id="topo-gen-detail" class="input" aria-label="Topology detail level">
+                    <option value="simple">상세도: 간결 (5~8개 핵심 자산)</option>
+                    <option value="standard" selected>상세도: 표준 (9~14개 실무 구성)</option>
+                    <option value="detailed">상세도: 정밀 (15~22개 보안·운영 포함)</option>
+                  </select>
+                </div>
+                <div class="grid-2" style="margin-bottom:8px;">
+                  <input id="topo-gen-solutions" class="input" type="text" placeholder="사용 솔루션 (예: Wazuh, CrowdStrike, Okta, Cloudflare WAF, PostgreSQL)">
+                  <input id="topo-gen-business" class="input" type="text" placeholder="업무·서비스 성격 (예: 영세 POS·현금영수증·부가세 정산, 병원 EMR)">
+                </div>
                 <textarea id="topo-gen-prompt" class="code-textarea topo-gen-input" rows="4" data-i18n-placeholder="scope.gen_ph" placeholder="e.g. AWS fintech payment platform with WAF, ALB, EKS cluster, PostgreSQL RDS, S3, Okta SSO, VPN, CrowdStrike EDR, and Splunk SIEM."></textarea>
                 <div class="topo-gen-footer">
                   <span id="topo-gen-status" class="muted mono topo-gen-status"></span>
@@ -624,6 +643,17 @@
                     <input id="events-per-actor" class="input" type="number" min="1" max="100" step="0.5" value="4">
                   </div>
                   <div>
+                    <label class="field-label" for="volume-profile">
+                      <span>Log Volume / Noise</span>
+                      <span class="help-tip" tabindex="0" data-tip="Compact: fast preview. Realistic SOC: adds per-host Wazuh/OS/Firewall/K8s/DB background telemetry scaled by time. High-Noise SIEM: heavy stress volume.">?</span>
+                    </label>
+                    <select id="volume-profile" class="input">
+                      <option value="compact">Compact (Fast Preview)</option>
+                      <option value="realistic" selected>Realistic SOC (Wazuh급)</option>
+                      <option value="high_noise">High-Noise SIEM (대용량)</option>
+                    </select>
+                  </div>
+                  <div>
                     <label class="field-label" for="seed-input">
                       <span data-i18n="scope.seed">Seed</span>
                       <span class="help-tip" tabindex="0" data-i18n-tip="tip.seed" data-tip="Random seed for deterministic reproducibility — same seed produces identical logs.">?</span>
@@ -690,6 +720,33 @@
                   </div>
                   <p class="hint" data-i18n="scope.sc_gen_hint">Describe an attack scenario against your current topology. Verified against entry-point, reachability, and OS invariants.</p>
                   <input id="sc-gen-name" class="input" type="text" style="margin-bottom:8px;" data-i18n-placeholder="ws.sc_name_ph" placeholder="Scenario name (optional, e.g. API SSRF to S3 Exfil)">
+                  <div class="grid-2" style="margin-bottom:8px;">
+                    <select id="sc-gen-attacker" class="input" aria-label="Attacker profile">
+                      <option value="auto">공격자: 자동 추론</option>
+                      <option value="external_attacker">외부 공격자 (인터넷 침입)</option>
+                      <option value="compromised_endpoint">침해된 사내 단말 (피싱/악성코드)</option>
+                      <option value="insider_threat">내부자 위협 (정상 계정 악용)</option>
+                      <option value="compromised_service">침해된 워크로드/CI-CD</option>
+                    </select>
+                    <select id="sc-gen-goal" class="input" aria-label="Attack objective">
+                      <option value="auto">공격 목표: 자동</option>
+                      <option value="data_exfiltration">민감 데이터 대량 유출</option>
+                      <option value="ransomware_impact">랜섬웨어 암호화·서비스 마비</option>
+                      <option value="credential_takeover">계정·권한 탈취 및 지속성</option>
+                      <option value="supply_chain_pivot">CI/CD·공급망·컨테이너 침투</option>
+                      <option value="stealth_recon">은밀 정찰·잠복 수집</option>
+                    </select>
+                    <select id="sc-gen-detail" class="input" aria-label="Scenario detail level">
+                      <option value="concise">구체성: 간결 (3~4단계)</option>
+                      <option value="standard" selected>구체성: 표준 킬체인 (5~6단계)</option>
+                      <option value="deep">구체성: 정밀 포렌식 (7~9단계)</option>
+                    </select>
+                    <select id="sc-gen-stealth" class="input" aria-label="Attack stealth level">
+                      <option value="balanced" selected>스타일: 균형 (표준)</option>
+                      <option value="stealth">스타일: 은밀 (Low-and-Slow)</option>
+                      <option value="noisy">스타일: 공격적 (스캔·대량 시도)</option>
+                    </select>
+                  </div>
                   <textarea id="sc-gen-prompt" class="code-textarea topo-gen-input" rows="3" data-i18n-placeholder="scope.sc_gen_ph" placeholder="e.g. External attacker exploits API Gateway SSRF to steal IAM role credentials and exfiltrate data from S3."></textarea>
                   <div class="topo-gen-footer">
                     <span id="sc-gen-status" class="muted mono topo-gen-status"></span>

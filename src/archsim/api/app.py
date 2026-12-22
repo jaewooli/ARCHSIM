@@ -130,6 +130,10 @@ class TopologyGenerateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     scale_preset: str | None = Field(default=None, max_length=32)
     arch_pattern: str | None = Field(default=None, max_length=32)
+    cloud_env: str | None = Field(default=None, max_length=32)
+    detail_level: str | None = Field(default=None, max_length=32)
+    solutions: str | None = Field(default=None, max_length=600)
+    business_context: str | None = Field(default=None, max_length=600)
     use_llm: bool = True
     strict_llm: bool = False
     lang: str = Field(default="en", max_length=8)
@@ -188,6 +192,10 @@ class ScenarioCompileRequest(BaseModel):
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     num_candidates: int = Field(default=3, ge=1, le=5)
+    attacker_profile: str | None = Field(default=None, max_length=40)
+    attack_goal: str | None = Field(default=None, max_length=40)
+    detail_level: str | None = Field(default=None, max_length=32)
+    stealth_level: str | None = Field(default=None, max_length=32)
     use_llm: bool = True
     strict_llm: bool = False
     lang: str = Field(default="en", max_length=8)
@@ -344,6 +352,18 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
                 "\n[Architecture Pattern: Cloud Standard] Place WAF/CDN/ALB/API Gateway in 'dmz' (exposure: public), "
                 "keep web_app and backend services in 'private_app' (exposure: internal), and DB / Storage in 'data' (exposure: restricted)."
             )
+        if req.cloud_env and req.cloud_env != "auto":
+            prompt_text += f"\n[Cloud / Hosting Environment: {req.cloud_env}] Match vendor names and platform services to this environment."
+        if req.detail_level == "simple":
+            prompt_text += "\n[Detail Level: simple] Keep the topology concise with 5-8 core components."
+        elif req.detail_level == "detailed":
+            prompt_text += "\n[Detail Level: detailed] Model a thorough, realistic production topology with 14-22 components including security, observability, identity, and segmented workload/data tiers."
+        elif req.detail_level == "standard":
+            prompt_text += "\n[Detail Level: standard] Model a balanced production topology with 9-14 components."
+        if req.solutions and req.solutions.strip():
+            prompt_text += f"\n[Required Solutions / Vendors] Prefer and include these exact security/infra products where appropriate: {req.solutions.strip()}"
+        if req.business_context and req.business_context.strip():
+            prompt_text += f"\n[Business & Service Context] Reflect this business domain in component naming and description: {req.business_context.strip()}"
         if req.lang == "ko":
             prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Korean (keep component 'id', 'type', 'zone', 'exposure' in English)."
         elif req.lang == "ja":
@@ -363,7 +383,7 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
     # Clean internal prompt hints out of description and enforce onprem_3tier pattern deterministically
     if spec.description:
         spec.description = re.sub(
-            r"\s*\[(Target Organization Scale|Architecture Pattern|Output Language)[^\]]*\][^\n]*",
+            r"\s*\[(Target Organization Scale|Architecture Pattern|Cloud / Hosting Environment|Detail Level|Required Solutions / Vendors|Business & Service Context|Output Language)[^\]]*\][^\n]*",
             "",
             spec.description,
         ).strip() or req.prompt.strip()[:160]
@@ -527,8 +547,28 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
         if req.yaml_content:
             compiled.update(load_custom_scenarios_yaml(req.yaml_content))
         if req.prompt:
+            sc_prompt_text = req.prompt.strip()
+            try:
+                _sc_has_llm = req.use_llm and LLMConfig.from_env() is not None
+            except (LLMError, ValueError, TypeError):
+                _sc_has_llm = False
+            if _sc_has_llm:
+                if req.attacker_profile and req.attacker_profile != "auto":
+                    sc_prompt_text += f"\n[Attacker Profile: {req.attacker_profile}] Use actor_category='{req.attacker_profile}'."
+                if req.attack_goal and req.attack_goal != "auto":
+                    sc_prompt_text += f"\n[Primary Attack Objective: {req.attack_goal}] Build the kill-chain toward this objective."
+                if req.detail_level == "concise":
+                    sc_prompt_text += "\n[Detail Level: concise] Generate a focused 3-4 step kill-chain."
+                elif req.detail_level == "deep":
+                    sc_prompt_text += "\n[Detail Level: deep] Generate a detailed 7-9 step multi-hop forensic kill-chain with rich realistic details."
+                elif req.detail_level == "standard":
+                    sc_prompt_text += "\n[Detail Level: standard] Generate a balanced 5-6 step kill-chain."
+                if req.stealth_level == "stealth":
+                    sc_prompt_text += "\n[Stealth Style: stealth] Favor low-noise living-off-the-land, valid accounts, and slow credential/data collection."
+                elif req.stealth_level == "noisy":
+                    sc_prompt_text += "\n[Stealth Style: noisy] Include aggressive scanning, brute-force, or high-impact noisy actions."
             sc_obj, prompt_report, ranked_candidates = generate_scenarios_best_of_n(
-                req.prompt,
+                sc_prompt_text,
                 spec,
                 num_candidates=req.num_candidates,
                 use_llm=req.use_llm,
@@ -599,9 +639,12 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     )
     topo_verify = verify_topology(spec)
 
-    # Cap multi-candidate execution on very large enterprise runs to keep latency responsive
+    # Cap multi-candidate execution on large or high-noise runs to keep latency responsive
     est_actors = int((req.scale.total_actors or SCALE_PRESET_TOTALS.get(req.scale.preset, 250)) * req.scale.scale_multiplier)
-    num_runs = 1 if est_actors > 500 else req.candidates
+    is_heavy_vol = getattr(req.scale, "volume_profile", None) in ("high_noise",) or (
+        getattr(req.scale, "volume_profile", None) == "realistic" and (est_actors > 150 or req.scale.duration_minutes > 120)
+    )
+    num_runs = 1 if (est_actors > 500 or is_heavy_vol) else req.candidates
     strategies = build_candidate_strategies(
         spec,
         req.scale,

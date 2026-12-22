@@ -276,3 +276,33 @@ def test_stream_honors_max_events_returned_and_skips_disk_temp_in_memory(
     assert resp.status_code == 200
     assert len(resp.text.splitlines()) == 5
     assert [p for p in tmp_path.iterdir() if p.name.startswith("archsim_stream_")] == []
+
+
+def test_volume_profile_wazuh_scale_and_time_proportionality():
+    from archsim.models import VolumeProfile
+
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml")
+    c_compact = ScaleConfig(
+        preset=ScalePreset.TINY, total_actors=25, duration_minutes=60,
+        events_per_actor=4.0, volume_profile=VolumeProfile.COMPACT, start_time=_FIXED_TIME, seed=42,
+    )
+    c_real_1h = ScaleConfig(
+        preset=ScalePreset.TINY, total_actors=25, duration_minutes=60,
+        events_per_actor=4.0, volume_profile=VolumeProfile.REALISTIC, start_time=_FIXED_TIME, seed=42,
+    )
+    c_real_4h = ScaleConfig(
+        preset=ScalePreset.TINY, total_actors=25, duration_minutes=240,
+        events_per_actor=4.0, volume_profile=VolumeProfile.REALISTIC, start_time=_FIXED_TIME, seed=42,
+    )
+
+    sim_compact = simulate_telemetry(spec, c_compact, use_llm=False)
+    sim_real_1h = simulate_telemetry(spec, c_real_1h, use_llm=False)
+    sim_real_4h = simulate_telemetry(spec, c_real_4h, use_llm=False)
+
+    assert sim_real_1h.summary.total_events > sim_compact.summary.total_events * 3
+    assert sim_real_4h.summary.total_events > sim_real_1h.summary.total_events * 2
+    assert any(ev.labels.get("is_infra_noise") for ev in sim_real_1h.events)
+
+    # Stream parity with simulate_telemetry under realistic volume_profile
+    streamed_ids = [ev.event_id for ev in stream_telemetry(spec, c_real_1h, use_llm=False, chunk_size=500)]
+    assert streamed_ids == [ev.event_id for ev in sim_real_1h.events]

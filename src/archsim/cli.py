@@ -18,7 +18,7 @@ from archsim.api.llm_routes import load_persisted_llm_config
 from archsim.catalog import ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, export_extension, write_events_stream
 from archsim.llm import LLMError
-from archsim.models import ActorCategory, ArchitectureSpec, ScaleConfig, ScalePreset
+from archsim.models import ActorCategory, ArchitectureSpec, ScaleConfig, ScalePreset, VolumeProfile
 from archsim.parsers import InputFormat, parse_architecture_path, parse_architecture_text
 from archsim.predictor import predict_actors
 from archsim.simulator import stream_telemetry
@@ -256,6 +256,11 @@ def cmd_generate(
     override: list[str] = typer.Option([], "--override", help="Override category count, e.g. internal_employee=50."),
     duration: int = typer.Option(60, "--duration", "-d", help="Simulation time window in minutes."),
     events_per_actor: float = typer.Option(6.0, "--events-per-actor", help="Average baseline events per actor."),
+    volume: VolumeProfile = typer.Option(
+        VolumeProfile.COMPACT,
+        "--volume",
+        help="Log volume profile: compact | realistic (Wazuh/SIEM-scale host noise) | high_noise.",
+    ),
     export_fmt: ExportFormat = typer.Option(
         "ndjson",
         "--format",
@@ -289,6 +294,7 @@ def cmd_generate(
             attack_scenarios=scenario,
             duration_minutes=duration,
             events_per_actor=events_per_actor,
+            volume_profile=volume,
             seed=seed,
         )
         stream = stream_telemetry(
@@ -453,6 +459,11 @@ def cmd_replay(
     scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt for custom attack scenario."),
     duration: int = typer.Option(60, "--duration", "-d", help="Simulation window in minutes."),
     events_per_actor: float = typer.Option(4.0, "--events-per-actor", help="Average baseline events per actor."),
+    volume: VolumeProfile = typer.Option(
+        VolumeProfile.REALISTIC,
+        "--volume",
+        help="Log volume profile: compact | realistic (Wazuh/SIEM-scale host noise) | high_noise.",
+    ),
     export_fmt: ExportFormat | None = typer.Option(
         None,
         "--format",
@@ -506,6 +517,7 @@ def cmd_replay(
                 attack_scenarios=scenario,
                 duration_minutes=duration,
                 events_per_actor=events_per_actor,
+                volume_profile=volume,
                 seed=seed,
             )
             stream = stream_telemetry(

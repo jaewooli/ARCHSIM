@@ -22,6 +22,7 @@
           threatRatio: $('threat-ratio') ? $('threat-ratio').value : '2',
           durationMin: $('duration-min') ? $('duration-min').value : '60',
           eventsPerActor: $('events-per-actor') ? $('events-per-actor').value : '4',
+          volumeProfile: $('volume-profile') ? $('volume-profile').value : 'realistic',
           seed: $('seed-input') ? $('seed-input').value : '42',
           exportFormat: $('export-format') ? $('export-format').value : 'json',
           maxEvents: $('max-events') ? $('max-events').value : '500',
@@ -63,6 +64,7 @@
         }
         if ($('duration-min') && draft.durationMin) $('duration-min').value = draft.durationMin;
         if ($('events-per-actor') && draft.eventsPerActor) $('events-per-actor').value = draft.eventsPerActor;
+        if ($('volume-profile') && draft.volumeProfile) $('volume-profile').value = draft.volumeProfile;
         if ($('seed-input') && draft.seed !== undefined && draft.seed !== '') $('seed-input').value = draft.seed;
         if ($('export-format') && draft.exportFormat) $('export-format').value = draft.exportFormat;
         if ($('max-events') && draft.maxEvents) $('max-events').value = draft.maxEvents;
@@ -146,6 +148,7 @@
         const curSeed = parseInt(($('seed-input') && $('seed-input').value) || '42', 10);
         const curDur = parseInt(($('duration-min') && $('duration-min').value) || '60', 10);
         const curEpa = parseFloat(($('events-per-actor') && $('events-per-actor').value) || '4');
+        const curVol = ($('volume-profile') && $('volume-profile').value) || 'realistic';
         const curRatio = parseFloat(($('threat-ratio') && $('threat-ratio').value) || '2') / 100;
         const curSelected = Array.from(state.selectedScenarios || []).sort().join(',');
         const sc = cached.runConfig.scale || {};
@@ -154,6 +157,7 @@
           cached.runConfig.content !== curContent ||
           (cached.runConfig.format || 'topology') !== curFormat ||
           sc.preset !== curPreset ||
+          (sc.volume_profile || 'compact') !== curVol ||
           (sc.seed !== undefined && Number(sc.seed) !== curSeed) ||
           (sc.duration_minutes !== undefined && Number(sc.duration_minutes) !== curDur) ||
           (sc.events_per_actor !== undefined && Math.abs(Number(sc.events_per_actor) - curEpa) > 0.01) ||

@@ -147,6 +147,12 @@ class ScalePreset(str, Enum):
     CUSTOM = "custom"
 
 
+class VolumeProfile(str, Enum):
+    COMPACT = "compact"
+    REALISTIC = "realistic"
+    HIGH_NOISE = "high_noise"
+
+
 SCALE_PRESET_BASE_TOTALS: dict[ScalePreset, int] = {
     ScalePreset.TINY: 25,
     ScalePreset.STARTUP: 80,
@@ -169,6 +175,7 @@ class ScaleConfig(BaseModel):
     attack_scenarios: list[str] = Field(default_factory=list)
     duration_minutes: int = Field(default=60, ge=1, le=10080)
     events_per_actor: float = Field(default=6.0, gt=0.0, le=500.0)
+    volume_profile: VolumeProfile = VolumeProfile.COMPACT
     start_time: datetime | None = None
     seed: int = 42
 

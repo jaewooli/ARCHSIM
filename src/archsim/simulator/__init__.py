@@ -25,9 +25,11 @@ from archsim.models import (
     Severity,
     SimulationResult,
     SimulationSummary,
+    VolumeProfile,
 )
 from archsim.simulator.baseline import generate_baseline_event, select_weighted_log_source
 from archsim.simulator.context import TopologyContext
+from archsim.simulator.infra_noise import iter_infra_background_events
 from archsim.simulator.sessions import generate_baseline_session
 from archsim.simulator.threats import generate_threat_chain
 
@@ -465,7 +467,13 @@ def _generate_actor_events(
         return actor_events
 
     mult = _ACTIVITY_MULT.get(actor.behavior.activity_level, 1.0)
-    mean_count = max(1.0, cfg.events_per_actor * mult)
+    if cfg.volume_profile != VolumeProfile.COMPACT:
+        dur_factor = max(0.25, cfg.duration_minutes / 60.0)
+        prof_actor_mult = 2.0 if cfg.volume_profile == VolumeProfile.REALISTIC else 5.0
+        cap_actor = 60.0 if cfg.volume_profile == VolumeProfile.REALISTIC else 180.0
+        mean_count = min(cap_actor, max(1.0, cfg.events_per_actor * mult * dur_factor * prof_actor_mult))
+    else:
+        mean_count = max(1.0, cfg.events_per_actor * mult)
     low = max(1, int(mean_count * 0.5))
     high = max(low + 1, int(mean_count * 1.5))
     num_events = rng.randint(low, high)
@@ -713,6 +721,17 @@ class TelemetryStream(Iterable[SecurityEvent]):
                     for ev in batch:
                         self._tracker.record(ev)
                         yield ev
+                for bg_ev in iter_infra_background_events(
+                    self._rng,
+                    self.spec,
+                    self.cfg,
+                    self._ctx,
+                    self._start_dt,
+                    self._window_sec,
+                    self.telemetry_plan,
+                ):
+                    self._tracker.record(bg_ev)
+                    yield bg_ev
             finally:
                 self._active_iter = None
                 self._finalize_summary()
@@ -752,6 +771,27 @@ class TelemetryStream(Iterable[SecurityEvent]):
                         _write_spill_chunk(spill_path, buffer)
                         spill_paths.append(spill_path)
                         buffer.clear()
+
+            for bg_ev in iter_infra_background_events(
+                self._rng,
+                self.spec,
+                self.cfg,
+                self._ctx,
+                self._start_dt,
+                self._window_sec,
+                self.telemetry_plan,
+            ):
+                buffer.append((bg_ev.timestamp, seq_idx, bg_ev))
+                seq_idx += 1
+                if len(buffer) >= self.chunk_size:
+                    if spill_dir is None:
+                        spill_dir = tempfile.TemporaryDirectory(prefix="archsim_stream_")
+                        tmp_root = Path(spill_dir.name)
+                    assert tmp_root is not None
+                    spill_path = tmp_root / f"chunk_{len(spill_paths):05d}.ndjson"
+                    _write_spill_chunk(spill_path, buffer)
+                    spill_paths.append(spill_path)
+                    buffer.clear()
 
             if not spill_paths:
                 buffer.sort(key=lambda item: (item[0], item[1]))
@@ -847,6 +887,9 @@ def simulate_telemetry(
             )
         )
 
+    events.extend(
+        iter_infra_background_events(rng, spec, cfg, ctx, start_dt, window_sec, plan)
+    )
     events.sort(key=lambda e: e.timestamp)
     tracker = StreamingSummaryTracker()
     for ev in events:

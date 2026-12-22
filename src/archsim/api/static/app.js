@@ -370,6 +370,7 @@
       attack_scenarios: Array.from(scenarios),
       duration_minutes: durationMin,
       events_per_actor: eventsPerActor,
+      volume_profile: ($('volume-profile') && $('volume-profile').value) || 'realistic',
       seed,
     };
   }
@@ -1370,6 +1371,10 @@
       const customTopoName = ($('topo-gen-name') && $('topo-gen-name').value.trim()) || null;
       const genScaleVal = ($('topo-gen-scale') && $('topo-gen-scale').value) || ($('scale-preset') && $('scale-preset').value) || 'tiny';
       const genPatternVal = ($('topo-gen-pattern') && $('topo-gen-pattern').value) || 'auto';
+      const genCloudVal = ($('topo-gen-cloud') && $('topo-gen-cloud').value) || 'auto';
+      const genDetailVal = ($('topo-gen-detail') && $('topo-gen-detail').value) || 'standard';
+      const genSolutionsVal = ($('topo-gen-solutions') && $('topo-gen-solutions').value.trim()) || null;
+      const genBusinessVal = ($('topo-gen-business') && $('topo-gen-business').value.trim()) || null;
       if ($('scale-preset')) $('scale-preset').value = genScaleVal;
       const useLlm = $('use-llm').checked;
       const isLlmActive = Boolean(useLlm && state.health && state.health.llm_enabled);
@@ -1380,6 +1385,10 @@
           name: customTopoName,
           scale_preset: genScaleVal,
           arch_pattern: genPatternVal !== 'auto' ? genPatternVal : null,
+          cloud_env: genCloudVal !== 'auto' ? genCloudVal : null,
+          detail_level: genDetailVal,
+          solutions: genSolutionsVal,
+          business_context: genBusinessVal,
           use_llm: useLlm,
           strict_llm: isLlmActive,
           lang: state.lang,
@@ -1449,6 +1458,10 @@
           format: $('input-format').value,
           architecture: archContent ? null : state.architecture,
           num_candidates: 3,
+          attacker_profile: ($('sc-gen-attacker') && $('sc-gen-attacker').value) || 'auto',
+          attack_goal: ($('sc-gen-goal') && $('sc-gen-goal').value) || 'auto',
+          detail_level: ($('sc-gen-detail') && $('sc-gen-detail').value) || 'standard',
+          stealth_level: ($('sc-gen-stealth') && $('sc-gen-stealth').value) || 'balanced',
           use_llm: useLlm,
           strict_llm: isLlmActive,
           lang: state.lang,

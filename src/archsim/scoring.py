@@ -278,10 +278,10 @@ def score_simulation_candidate(
     else:
         mal_frac = summary.malicious_events / total_ev
         has_both = summary.benign_events > 0 and summary.malicious_events > 0
-        # Realistic telemetry has malicious events embedded in benign background (ideally 1%-40%)
+        # Realistic SIEM telemetry has malicious events embedded in heavy benign/infra noise (0.05%-45%)
         if not has_both:
             sig_ratio = 0.3
-        elif 0.01 <= mal_frac <= 0.45:
+        elif 0.0005 <= mal_frac <= 0.45:
             sig_ratio = 1.0
         else:
             sig_ratio = 0.7
