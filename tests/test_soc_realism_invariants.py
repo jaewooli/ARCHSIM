@@ -289,12 +289,22 @@ def test_impossible_travel_dns_tunnel_correlation_endpoint_bg_and_short_window()
         if ev.event_type == "dns_tunneling_query":
             dns_by_corr[ev.correlation_id].append(ev)
     assert len(dns_by_corr) >= 1
+    breached_dns = 0
     for cevs in dns_by_corr.values():
         edr_q = [e for e in cevs if e.log_source == LogSourceType.EDR_DNS]
         srv_q = [e for e in cevs if e.log_source == LogSourceType.DNS_QUERY]
-        assert len(edr_q) == 3 and len(srv_q) == 3
-        assert [e.details["query_name"] for e in edr_q] == [e.details["query_name"] for e in srv_q]
-        assert all(s.timestamp >= e.timestamp for e, s in zip(edr_q, srv_q, strict=True))
+        if any(e.outcome == "blocked" for e in cevs):
+            assert len(edr_q) >= 1
+            if srv_q:
+                assert [e.details["query_name"] for e in edr_q[: len(srv_q)]] == [
+                    e.details["query_name"] for e in srv_q
+                ]
+        else:
+            breached_dns += 1
+            assert len(edr_q) == 3 and len(srv_q) == 3
+            assert [e.details["query_name"] for e in edr_q] == [e.details["query_name"] for e in srv_q]
+            assert all(s.timestamp >= e.timestamp for e, s in zip(edr_q, srv_q, strict=True))
+    assert breached_dns >= 1
 
     # 3. Compromised endpoints never emit storage_access as background normal noise & 2m window spreads starts
     sim_ep = simulate_telemetry(

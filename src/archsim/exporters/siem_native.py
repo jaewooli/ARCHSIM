@@ -61,7 +61,18 @@ def to_nginx_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     bytes_sent = int(raw_bytes) if isinstance(raw_bytes, int) and not isinstance(raw_bytes, bool) else 512
     referer = _clean_line(event.details.get("referer") or "-", 160).replace('"', "")
     ua = _clean_line(event.details.get("user_agent") or "Mozilla/5.0 (compatible; ArchSim/1.0)", 180).replace('"', "")
-    return f'{event.src_ip} - {user_field} [{ts_str}] "{method} {uri} HTTP/1.1" {status} {bytes_sent} "{referer}" "{ua}"'
+    base_line = f'{event.src_ip} - {user_field} [{ts_str}] "{method} {uri} HTTP/1.1" {status} {bytes_sent} "{referer}" "{ua}"'
+    extras: list[str] = []
+    if event.details.get("x_forwarded_for"):
+        xff = _clean_line(event.details["x_forwarded_for"], 120).replace('"', "")
+        extras.append(f'xff="{xff}"')
+    if event.details.get("x_request_id"):
+        req_id = _clean_line(event.details["x_request_id"], 64).replace('"', "")
+        extras.append(f'req_id="{req_id}"')
+    if event.details.get("trace_id"):
+        trace_id = _clean_line(event.details["trace_id"], 64).replace('"', "")
+        extras.append(f'trace_id="{trace_id}"')
+    return f"{base_line} {' '.join(extras)}" if extras else base_line
 
 
 def to_firewall_line(event: SecurityEvent, strip_labels: bool = False) -> str:
@@ -344,7 +355,7 @@ def to_wazuh_record(event: SecurityEvent, strip_labels: bool = False) -> dict[st
         }
 
     record: dict[str, Any] = {
-        "timestamp": dt.strftime("%Y-%m-%dT%H:%M:%S.000+0000"),
+        "timestamp": f"{dt.strftime('%Y-%m-%dT%H:%M:%S')}.{dt.microsecond // 1000:03d}+0000",
         "id": event.event_id,
         "agent": {
             "id": _agent_id_for_host(agent_name),

@@ -172,9 +172,11 @@ class TopologyContext:
                 self.by_log_source.setdefault(ls, []).append(comp)
 
         self.outgoing_edges: dict[str, list[InfraEdge]] = {}
+        self.incoming_edges: dict[str, list[InfraEdge]] = {}
         for edge in spec.edges:
             if edge.source in self.by_id and edge.target in self.by_id:
                 self.outgoing_edges.setdefault(edge.source, []).append(edge)
+                self.incoming_edges.setdefault(edge.target, []).append(edge)
 
         self.fleet_counts: dict[str, int] = (
             compute_component_fleet_counts(spec, total_actors, human_endpoints=human_endpoints)

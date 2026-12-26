@@ -29,6 +29,10 @@ from archsim.models import (
 )
 from archsim.simulator.baseline import generate_baseline_event, select_weighted_log_source
 from archsim.simulator.context import TopologyContext
+from archsim.simulator.cross_hop import (
+    expand_downstream_hops,
+    expand_threat_ingress_hops,
+)
 from archsim.simulator.infra_noise import iter_infra_background_events
 from archsim.simulator.sessions import generate_baseline_session
 from archsim.simulator.threats import generate_threat_chain
@@ -463,6 +467,12 @@ def _generate_actor_events(
                         )
                     )
 
+        chain_events = expand_threat_ingress_hops(
+            chain_events,
+            rng=rng,
+            ctx=ctx,
+            start_dt=start_dt,
+        )
         actor_events.extend(chain_events)
         return actor_events
 
@@ -544,41 +554,20 @@ def _generate_actor_events(
         actor_events.append(ev)
 
         if seq % 2 == 0 and ev.dst_component in ctx.by_id:
-            hop = ctx.next_hop_edge(ev.dst_component, rng)
-            if hop is not None:
-                edge, target_comp = hop
-                eligible_sources = [s for s in target_comp.log_sources if s in actor_source_set]
-                if eligible_sources:
-                    corr_id = f"flow-{actor.actor_id}-{seq}"
-                    ev.correlation_id = corr_id
-                    hop_source = rng.choice(eligible_sources)
-                    hop_ts = min(end_dt, ts + timedelta(seconds=rng.randint(1, 3)))
-                    upstream_ip = ctx.by_id[ev.dst_component].ip_address or actor.source_ip
-                    hop_src_ip = (
-                        None
-                        if (hop_source == LogSourceType.EMAIL_SECURITY or hop_source.value.startswith("edr_"))
-                        else upstream_ip
-                    )
-                    hop_allow_auth = (not is_ext_cust_with_idp) or (
-                        first_login_ts is not None and hop_ts >= first_login_ts
-                    )
-                    hop_ev = generate_baseline_event(
-                        rng,
-                        spec,
-                        actor,
-                        hop_source,
-                        hop_ts,
-                        seq * 100 + 1,
-                        ctx=ctx,
-                        correlation_id=corr_id,
-                        override_target=target_comp,
-                        src_ip_override=hop_src_ip,
-                        telemetry_plan=plan,
-                        allow_auth_paths=hop_allow_auth,
-                    )
-                    hop_ev.details["upstream_component"] = ev.dst_component
-                    hop_ev.details["edge_protocol"] = edge.protocol
-                    actor_events.append(hop_ev)
+            hop_events = expand_downstream_hops(
+                ev,
+                rng=rng,
+                spec=spec,
+                actor=actor,
+                ctx=ctx,
+                plan=plan,
+                end_dt=end_dt,
+                seq_base=seq * 100,
+                actor_source_set=actor_source_set,
+                allow_auth_paths=allow_auth,
+                max_hops=3,
+            )
+            actor_events.extend(hop_events)
 
     return actor_events
 

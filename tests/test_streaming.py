@@ -146,14 +146,15 @@ def test_streaming_10k_events_memory_bound_and_sorted(tmp_path: Path):
     # Strict memory cap: bounded external merge keeps peak traced Python allocations well under 64 MiB
     assert peak_bytes < 64 * 1024 * 1024, f"Peak memory too high: {peak_bytes / (1024 * 1024):.1f} MiB"
 
-    prev_ts = ""
+    prev_dt: datetime | None = None
     line_count = 0
     with out_file.open("r", encoding="utf-8") as fh:
         for line in fh:
             obj = json.loads(line)
-            ts = obj["timestamp"]
-            assert ts >= prev_ts
-            prev_ts = ts
+            cur_dt = datetime.fromisoformat(obj["timestamp"].replace("Z", "+00:00"))
+            if prev_dt is not None:
+                assert cur_dt >= prev_dt
+            prev_dt = cur_dt
             line_count += 1
     assert line_count == count
 
