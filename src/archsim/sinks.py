@@ -17,10 +17,17 @@ import httpx
 from pydantic import BaseModel, Field, SecretStr
 
 from archsim.exporters import ExportFormat, event_to_record
+from archsim.exporters.siem_native import (
+    to_firewall_line,
+    to_nginx_line,
+    to_wazuh_syslog_line,
+)
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
 from archsim.models import SecurityEvent
 
 SinkKind = Literal["syslog-udp", "syslog-tcp", "splunk-hec", "opensearch"]
+SyslogLineFormat = Literal["syslog", "cef", "wazuh_raw", "nginx", "firewall"]
+_VALID_SYSLOG_LINE_FORMATS = frozenset({"syslog", "cef", "wazuh_raw", "nginx", "firewall"})
 
 
 class SinkError(RuntimeError):
@@ -158,14 +165,14 @@ class TelemetrySink(ABC):
 
 
 class SyslogSink(TelemetrySink):
-    """Syslog RFC 5424 or ArcSight CEF sender over UDP datagrams or newline-framed TCP."""
+    """Syslog RFC 5424, ArcSight CEF, Wazuh-decoder raw, Nginx, or Firewall sender over UDP/TCP."""
 
     def __init__(
         self,
         host: str,
         port: int = 514,
         protocol: Literal["udp", "tcp"] = "udp",
-        line_format: Literal["syslog", "cef"] = "syslog",
+        line_format: SyslogLineFormat = "syslog",
         strip_labels: bool = False,
         timeout_seconds: float = 5.0,
     ) -> None:
@@ -176,8 +183,10 @@ class SyslogSink(TelemetrySink):
             raise SinkError(f"Invalid Syslog port '{port}'. Expected 1..65535.")
         if protocol not in ("udp", "tcp"):
             raise SinkError(f"SyslogSink protocol must be 'udp' or 'tcp', got '{protocol}'.")
-        if line_format not in ("syslog", "cef"):
-            raise SinkError(f"SyslogSink line_format must be 'syslog' or 'cef', got '{line_format}'.")
+        if line_format not in _VALID_SYSLOG_LINE_FORMATS:
+            raise SinkError(
+                f"SyslogSink line_format must be one of {sorted(_VALID_SYSLOG_LINE_FORMATS)}, got '{line_format}'."
+            )
         if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
             raise SinkError("SyslogSink timeout_seconds must be a finite number > 0.")
 
@@ -214,11 +223,16 @@ class SyslogSink(TelemetrySink):
         return sock
 
     def _format_event(self, ev: SecurityEvent) -> bytes:
-        line = (
-            to_cef_line(ev, strip_labels=self.strip_labels)
-            if self.line_format == "cef"
-            else to_syslog_line(ev, strip_labels=self.strip_labels)
-        )
+        if self.line_format == "cef":
+            line = to_cef_line(ev, strip_labels=self.strip_labels)
+        elif self.line_format == "wazuh_raw":
+            line = to_wazuh_syslog_line(ev, strip_labels=self.strip_labels)
+        elif self.line_format == "nginx":
+            line = to_nginx_line(ev, strip_labels=self.strip_labels)
+        elif self.line_format == "firewall":
+            line = to_firewall_line(ev, strip_labels=self.strip_labels)
+        else:
+            line = to_syslog_line(ev, strip_labels=self.strip_labels)
         if self.protocol == "udp":
             raw = line.encode("utf-8")
             if len(raw) > 64000:
@@ -319,6 +333,10 @@ class SplunkHECSink(TelemetrySink):
             return to_syslog_line(ev, strip_labels=self.strip_labels)
         if self.export_format == "cef":
             return to_cef_line(ev, strip_labels=self.strip_labels)
+        if self.export_format == "nginx":
+            return to_nginx_line(ev, strip_labels=self.strip_labels)
+        if self.export_format == "firewall":
+            return to_firewall_line(ev, strip_labels=self.strip_labels)
         return event_to_record(ev, fmt=self.export_format, strip_labels=self.strip_labels)
 
     def send_batch(self, events: list[SecurityEvent]) -> tuple[int, int, list[str]]:
@@ -466,6 +484,18 @@ class OpenSearchSink(TelemetrySink):
                 "timestamp": ev.timestamp.isoformat(),
                 "log_source": ev.log_source.value,
                 "message": to_cef_line(ev, strip_labels=self.strip_labels),
+            }
+        if self.export_format == "nginx":
+            return {
+                "timestamp": ev.timestamp.isoformat(),
+                "log_source": ev.log_source.value,
+                "message": to_nginx_line(ev, strip_labels=self.strip_labels),
+            }
+        if self.export_format == "firewall":
+            return {
+                "timestamp": ev.timestamp.isoformat(),
+                "log_source": ev.log_source.value,
+                "message": to_firewall_line(ev, strip_labels=self.strip_labels),
             }
         return event_to_record(ev, fmt=self.export_format, strip_labels=self.strip_labels)
 

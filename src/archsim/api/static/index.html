@@ -22,7 +22,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.0.1</span></div>
+          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.0.2</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
@@ -670,6 +670,10 @@
                     </label>
                     <select id="export-format" class="input">
                       <option value="json" selected>JSON (Canonical)</option>
+                      <option value="wazuh">Wazuh Manager JSON (alerts/archives)</option>
+                      <option value="windows_event">Windows Event / Sysmon JSON</option>
+                      <option value="nginx">Nginx / Apache Combined Log</option>
+                      <option value="firewall">Palo Alto PAN-OS Firewall Log</option>
                       <option value="ocsf">OCSF v1.1</option>
                       <option value="cloudtrail">AWS CloudTrail</option>
                       <option value="okta">Okta System Log</option>
@@ -886,8 +890,11 @@
             <div>
               <label class="field-label" for="replay-syslog-format" data-i18n="replay.line_format">Wire Format</label>
               <select id="replay-syslog-format" class="input">
+                <option value="wazuh_raw">Wazuh Decoder Native (sshd/nginx/pan-os/win)</option>
                 <option value="syslog">RFC 5424 Syslog</option>
                 <option value="cef">ArcSight CEF</option>
+                <option value="nginx">Nginx Combined Log</option>
+                <option value="firewall">Palo Alto PAN-OS Firewall</option>
               </select>
             </div>
             <div>
@@ -919,6 +926,10 @@
           <label class="field-label" for="replay-splunk-format" data-i18n="replay.export_format">Payload Schema</label>
           <select id="replay-splunk-format" class="input">
             <option value="ocsf">OCSF v1.1</option>
+            <option value="wazuh">Wazuh Manager JSON</option>
+            <option value="windows_event">Windows Event / Sysmon JSON</option>
+            <option value="nginx">Nginx Combined Log</option>
+            <option value="firewall">Palo Alto PAN-OS Firewall</option>
             <option value="json">Raw ArchSim JSON</option>
             <option value="ndjson">NDJSON</option>
             <option value="native">Vendor-Native (Auto)</option>
@@ -946,6 +957,10 @@
               <label class="field-label" for="replay-os-format" data-i18n="replay.export_format">Payload Schema</label>
               <select id="replay-os-format" class="input">
                 <option value="ocsf">OCSF v1.1</option>
+                <option value="wazuh">Wazuh Manager JSON</option>
+                <option value="windows_event">Windows Event / Sysmon JSON</option>
+                <option value="nginx">Nginx Combined Log</option>
+                <option value="firewall">Palo Alto PAN-OS Firewall</option>
                 <option value="json">Raw ArchSim JSON</option>
                 <option value="ndjson">NDJSON</option>
                 <option value="native">Vendor-Native (Auto)</option>

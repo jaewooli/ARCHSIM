@@ -26,6 +26,7 @@ from archsim.sinks import (
     SinkError,
     SinkKind,
     SplunkHECSink,
+    SyslogLineFormat,
     SyslogSink,
     TelemetrySink,
     replay_events,
@@ -69,7 +70,7 @@ class ReplayRequest(BaseModel):
     sink_type: SinkKind = "syslog-udp"
     host: str | None = Field(default=None, max_length=255)
     port: int = Field(default=514, ge=1, le=65535)
-    line_format: Literal["syslog", "cef"] = "syslog"
+    line_format: SyslogLineFormat = "syslog"
 
     url: str | None = Field(default=None, max_length=512)
     token: str | None = Field(default=None, max_length=512)

@@ -85,7 +85,9 @@
         body.sink_type = proto;
         body.host = host;
         body.port = port;
-        body.line_format = $('replay-syslog-format').value === 'cef' ? 'cef' : 'syslog';
+        const allowedWire = ['syslog', 'cef', 'wazuh_raw', 'nginx', 'firewall'];
+        const selectedWire = $('replay-syslog-format').value;
+        body.line_format = allowedWire.includes(selectedWire) ? selectedWire : 'syslog';
       } else if (activeSinkTab === 'splunk') {
         const url = $('replay-splunk-url').value.trim();
         const token = $('replay-splunk-token').value.trim();

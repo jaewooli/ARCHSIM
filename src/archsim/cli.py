@@ -32,6 +32,7 @@ from archsim.sinks import (
     SinkError,
     SinkKind,
     SplunkHECSink,
+    SyslogLineFormat,
     SyslogSink,
     TelemetrySink,
     replay_events,
@@ -265,7 +266,7 @@ def cmd_generate(
         "ndjson",
         "--format",
         "-f",
-        help="json|ndjson|ocsf|syslog|cef|cloudtrail|okta|crowdstrike|native",
+        help="json|ndjson|ocsf|syslog|cef|wazuh|windows_event|nginx|firewall|cloudtrail|okta|crowdstrike|native",
     ),
     strip_labels: bool = typer.Option(False, "--strip-labels", help="Omit ground-truth malicious/MITRE labels from exported logs."),
     chunk_size: int = typer.Option(10000, "--chunk-size", min=100, help="Max events buffered in RAM before external merge spill."),
@@ -385,13 +386,21 @@ def _build_sink(
 ) -> TelemetrySink:
     if sink_kind in ("syslog-udp", "syslog-tcp"):
         resolved_fmt = export_fmt or "syslog"
-        if resolved_fmt not in ("syslog", "cef"):
+        syslog_fmt_map: dict[str, SyslogLineFormat] = {
+            "syslog": "syslog",
+            "cef": "cef",
+            "wazuh": "wazuh_raw",
+            "nginx": "nginx",
+            "firewall": "firewall",
+        }
+        if resolved_fmt not in syslog_fmt_map:
             raise SinkError(
-                f"Syslog sink only supports 'syslog' or 'cef' formats, got '{resolved_fmt}'."
+                "Syslog sink only supports 'syslog', 'cef', 'wazuh', 'nginx', or 'firewall' formats, "
+                f"got '{resolved_fmt}'."
             )
         host, port = _parse_host_port(target)
         proto: Literal["udp", "tcp"] = "udp" if sink_kind == "syslog-udp" else "tcp"
-        line_fmt: Literal["syslog", "cef"] = "cef" if resolved_fmt == "cef" else "syslog"
+        line_fmt: SyslogLineFormat = syslog_fmt_map[resolved_fmt]
         return SyslogSink(
             host=host,
             port=port,

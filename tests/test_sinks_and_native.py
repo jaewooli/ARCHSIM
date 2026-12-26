@@ -595,3 +595,169 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     finally:
         ipv6_srv.close()
     assert rep6.events_sent == 1 and len(got6) == 1
+
+
+def test_wazuh_windows_nginx_firewall_exporters_and_sinks() -> None:
+    """Verify Wazuh, Windows Event/Sysmon, Nginx Combined, and Palo Alto Firewall exporters + SyslogSink."""
+    from archsim.exporters import event_to_record, export_events, export_extension
+    from archsim.exporters.siem_native import to_wazuh_syslog_line
+
+    http_ev = SecurityEvent(
+        event_id="ev-http-1",
+        timestamp=_FIXED_TIME,
+        log_source=LogSourceType.HTTP_ACCESS,
+        vendor="nginx",
+        event_type="http_request",
+        action="POST",
+        outcome="blocked",
+        severity=Severity.HIGH,
+        actor_id="act-attacker-9",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        username="anonymous",
+        src_ip="198.51.100.77",
+        dst_ip="10.0.1.20",
+        dst_component="web-gateway-01",
+        hostname="web-gateway-01.prod.internal",
+        details={
+            "method": "POST",
+            "uri_path": "/api/v1/login",
+            "status_code": 403,
+            "bytes_out": 512,
+            "user_agent": "sqlmap/1.7",
+        },
+        labels={"is_malicious": True, "mitre_technique": "T1190", "scenario": "sql_injection"},
+    )
+    fw_ev = SecurityEvent(
+        event_id="ev-fw-1",
+        timestamp=_FIXED_TIME,
+        log_source=LogSourceType.FIREWALL,
+        vendor="paloalto",
+        event_type="firewall_drop",
+        action="deny",
+        outcome="blocked",
+        severity=Severity.MEDIUM,
+        actor_id="act-attacker-9",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        username="anonymous",
+        src_ip="198.51.100.77",
+        dst_ip="10.0.2.15",
+        dst_component="edge-fw-01",
+        hostname="edge-fw-01",
+        details={"src_port": 54321, "dst_port": 445, "protocol": "tcp", "rule": "deny-smb-ingress"},
+        labels={"is_malicious": True, "mitre_technique": "T1046"},
+    )
+    edr_ev = SecurityEvent(
+        event_id="ev-edr-1",
+        timestamp=_FIXED_TIME,
+        log_source=LogSourceType.EDR_PROCESS,
+        vendor="crowdstrike",
+        event_type="process_create",
+        action="process_start",
+        outcome="alert",
+        severity=Severity.CRITICAL,
+        actor_id="act-emp-3",
+        actor_category=ActorCategory.INTERNAL_EMPLOYEE,
+        username="j.kim",
+        src_ip="10.10.1.44",
+        dst_component="workstation-03",
+        hostname="WS-FIN-03",
+        details={
+            "process_name": "powershell.exe",
+            "parent_process": "WINWORD.EXE",
+            "command_line": "powershell.exe -enc SQBFAFgA",
+            "pid": 4412,
+            "ppid": 1820,
+        },
+        labels={"is_malicious": True, "mitre_technique": "T1059.001"},
+    )
+    auth_ev = SecurityEvent(
+        event_id="ev-auth-1",
+        timestamp=_FIXED_TIME,
+        log_source=LogSourceType.IDP_AUTH,
+        vendor="active_directory",
+        event_type="kerberos_logon",
+        action="logon",
+        outcome="failure",
+        severity=Severity.MEDIUM,
+        actor_id="act-emp-3",
+        actor_category=ActorCategory.INTERNAL_EMPLOYEE,
+        username="j.kim",
+        src_ip="10.10.1.44",
+        dst_component="dc-01",
+        hostname="DC-01.corp.local",
+        details={"logon_type": 3},
+        labels={"is_malicious": True, "mitre_technique": "T1110"},
+    )
+
+    # 1. Nginx Combined format
+    nginx_line = export_events([http_ev], fmt="nginx", strip_labels=True)
+    assert '198.51.100.77 - - [' in nginx_line
+    assert '"POST /api/v1/login HTTP/1.1" 403 512 "-" "sqlmap/1.7"' in nginx_line
+    assert "T1190" not in nginx_line and "is_malicious" not in nginx_line
+    assert export_extension("nginx") == ".nginx.log"
+
+    # 2. Palo Alto PAN-OS CSV format
+    fw_line = export_events([fw_ev], fmt="firewall", strip_labels=True)
+    assert "1,2026/" in fw_line and ",TRAFFIC," in fw_line
+    assert ",198.51.100.77,10.0.2.15," in fw_line
+    assert ",deny," in fw_line and "T1046" not in fw_line
+    assert export_extension("firewall") == ".firewall.log"
+
+    # 3. Windows Event / Sysmon JSON format
+    win_proc = event_to_record(edr_ev, fmt="windows_event", strip_labels=True)
+    assert win_proc["win"]["system"]["channel"] == "Microsoft-Windows-Sysmon/Operational"
+    assert win_proc["win"]["system"]["eventID"] == "1"
+    assert "powershell.exe" in win_proc["win"]["eventdata"]["CommandLine"]
+    assert "T1059.001" not in json.dumps(win_proc)
+
+    win_auth = event_to_record(auth_ev, fmt="windows_event", strip_labels=False)
+    assert win_auth["win"]["system"]["channel"] == "Security"
+    assert win_auth["win"]["system"]["eventID"] == "4625"
+    assert win_auth["win"]["eventdata"]["TargetUserName"] == "j.kim"
+    assert export_extension("windows_event") == ".winevent.ndjson"
+
+    # 4. Wazuh Manager JSON (alerts/archives) + strip_labels zero-leak check
+    wz_labeled = event_to_record(http_ev, fmt="wazuh", strip_labels=False)
+    assert wz_labeled["agent"]["name"] == "web-gateway-01.prod.internal"
+    assert wz_labeled["decoder"]["name"] == "web-accesslog"
+    assert "T1190" in wz_labeled["rule"]["mitre"]["id"]
+    assert wz_labeled["full_log"].startswith("198.51.100.77 ")
+
+    wz_stripped = event_to_record(http_ev, fmt="wazuh", strip_labels=True)
+    dumped_stripped = json.dumps(wz_stripped)
+    assert "T1190" not in dumped_stripped
+    assert "is_malicious" not in dumped_stripped
+    assert "sql_injection" not in dumped_stripped
+    assert "external_attacker" not in dumped_stripped
+    assert export_extension("wazuh") == ".wazuh.ndjson"
+
+    # 5. Wazuh-decoder-native raw syslog line + UDP SyslogSink delivery
+    raw_http = to_wazuh_syslog_line(http_ev, strip_labels=True)
+    assert '"POST /api/v1/login HTTP/1.1" 403' in raw_http
+    raw_fw = to_wazuh_syslog_line(fw_ev, strip_labels=True)
+    assert ",TRAFFIC," in raw_fw
+
+    udp_srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_srv.bind(("127.0.0.1", 0))
+    port = udp_srv.getsockname()[1]
+    received: list[bytes] = []
+
+    def _recv_two() -> None:
+        udp_srv.settimeout(2.0)
+        for _ in range(2):
+            data, _ = udp_srv.recvfrom(65535)
+            received.append(data)
+
+    t = threading.Thread(target=_recv_two, daemon=True)
+    t.start()
+    try:
+        rep = replay_events(
+            [http_ev, fw_ev],
+            SyslogSink("127.0.0.1", port=port, protocol="udp", line_format="wazuh_raw", strip_labels=True),
+        )
+        t.join(timeout=2.0)
+    finally:
+        udp_srv.close()
+    assert rep.events_sent == 2 and len(received) == 2
+    assert b'"POST /api/v1/login HTTP/1.1" 403' in received[0]
+    assert b",TRAFFIC," in received[1]

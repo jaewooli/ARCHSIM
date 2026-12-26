@@ -784,7 +784,16 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     if req.include_architecture:
         response["architecture"] = spec.model_dump(mode="json")
 
-    if req.export_format in ("json", "ocsf", "cloudtrail", "okta", "crowdstrike", "native"):
+    if req.export_format in (
+        "json",
+        "ocsf",
+        "cloudtrail",
+        "okta",
+        "crowdstrike",
+        "native",
+        "wazuh",
+        "windows_event",
+    ):
         response["events"] = [
             event_to_record(e, fmt=req.export_format, strip_labels=req.strip_labels)
             for e in events_slice
@@ -849,8 +858,12 @@ def api_simulate_stream(req: StreamSimulateRequest) -> StreamingResponse:
         "okta": "application/x-ndjson",
         "crowdstrike": "application/x-ndjson",
         "native": "application/x-ndjson",
+        "wazuh": "application/x-ndjson",
+        "windows_event": "application/x-ndjson",
         "syslog": "text/plain; charset=utf-8",
         "cef": "text/plain; charset=utf-8",
+        "nginx": "text/plain; charset=utf-8",
+        "firewall": "text/plain; charset=utf-8",
     }
 
     def _stream_lines() -> Iterator[str]:

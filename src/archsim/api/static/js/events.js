@@ -171,6 +171,62 @@
           rawDisplay: raw,
         };
       }
+      // Nginx / Apache Combined access log: IP - user [DD/Mon/YYYY:HH:MM:SS +0000] "METHOD /path HTTP/1.1" STATUS BYTES
+      const nginxMatch = raw.match(
+        /^(\S+)\s+\S+\s+(\S+)\s+\[(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}:\d{2}:\d{2})\s+([+-]\d{4})\]\s+"([A-Z]+)\s+([^"\s]+)[^"]*"\s+(\d{3})/
+      );
+      if (nginxMatch) {
+        const [, srcIp, usr, dd, mon, yyyy, hms, tz, method, uri, statusStr] = nginxMatch;
+        const parsedMs = Date.parse(`${dd} ${mon} ${yyyy} ${hms} GMT${tz}`);
+        const statusNum = Number(statusStr);
+        const sev = statusNum >= 500 ? 'high' : statusNum === 403 || statusNum === 401 ? 'medium' : 'info';
+        return {
+          tsStr: Number.isFinite(parsedMs) ? new Date(parsedMs).toISOString() : '',
+          tsMs: parsedMs,
+          source: 'nginx',
+          severity: sev,
+          actor: usr && usr !== '-' ? usr : srcIp,
+          action: `${method} ${uri} (${statusStr})`,
+          target: 'web',
+          gtKnown: false,
+          isMalicious: statusNum === 403,
+          mitre: '',
+          tactic: '',
+          searchText: raw.toLowerCase(),
+          rawDisplay: raw,
+        };
+      }
+      // Palo Alto PAN-OS CSV syslog: <PRI>Mon DD HH:MM:SS host 1,YYYY/MM/DD HH:MM:SS,serial,TYPE,SUBTYPE,...,src,dst,...,rule,user,...,action,...
+      if (raw.includes(',TRAFFIC,') || raw.includes(',THREAT,')) {
+        const csvStart = raw.indexOf('1,');
+        const hostMatch = raw.match(/^<\d+>[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+(\S+)\s+/);
+        const cols = csvStart >= 0 ? raw.slice(csvStart).split(',') : [];
+        const panTs = cols[1] || '';
+        const isoTs = panTs ? `${panTs.replace(/\//g, '-').replace(' ', 'T')}Z` : '';
+        const tsMs = isoTs ? Date.parse(isoTs) : NaN;
+        const logType = cols[3] || 'TRAFFIC';
+        const srcIp = cols[7] || '-';
+        const dstIp = cols[8] || '-';
+        const ruleName = cols[11] || 'POLICY';
+        const usr = cols[12] || '';
+        const fwAction = cols[30] || cols[4] || 'allow';
+        const sev = logType === 'THREAT' ? 'high' : fwAction === 'deny' || fwAction === 'drop' ? 'medium' : 'info';
+        return {
+          tsStr: isoTs,
+          tsMs,
+          source: `paloalto_${logType.toLowerCase()}`,
+          severity: sev,
+          actor: usr || srcIp,
+          action: `${fwAction} (${ruleName})`,
+          target: hostMatch ? `${hostMatch[1]} → ${dstIp}` : dstIp,
+          gtKnown: false,
+          isMalicious: logType === 'THREAT' || fwAction === 'deny',
+          mitre: '',
+          tactic: '',
+          searchText: raw.toLowerCase(),
+          rawDisplay: raw,
+        };
+      }
       const isoMatch = raw.match(/\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?/);
       const tsStr = isoMatch ? isoMatch[0] : '';
       const tsMs = tsStr ? Date.parse(tsStr) : NaN;
@@ -279,6 +335,37 @@
       actor = obj.UserName || '-';
       action = obj.ImageFileName || obj.DomainName || obj.TargetFileName || obj.event_simpleName;
       target = obj.ComputerName || '-';
+    } else if (obj.agent && obj.decoder && obj.rule) {
+      // Wazuh Manager alerts.json / archives.json
+      tsStr = obj.timestamp || '';
+      source = obj.decoder?.name || obj.data?.log_source || 'wazuh';
+      const lvl = Number(obj.rule?.level || 0);
+      severity = lvl >= 12 ? 'critical' : lvl >= 10 ? 'high' : lvl >= 7 ? 'medium' : lvl >= 4 ? 'low' : 'info';
+      actor = obj.data?.srcuser || obj.data?.dstuser || obj.data?.srcip || '-';
+      action = obj.rule?.description || obj.data?.action || '-';
+      target = obj.agent?.name || obj.data?.dst_component || '-';
+      const gt = obj.archsim_ground_truth || {};
+      const ruleMitre = Array.isArray(obj.rule?.mitre?.id) ? (obj.rule.mitre.id[0] || '') : '';
+      const ruleTactic = Array.isArray(obj.rule?.mitre?.tactic) ? (obj.rule.mitre.tactic[0] || '') : '';
+      gtKnown = !labelsStripped || Boolean(obj.archsim_ground_truth);
+      isMalicious = Boolean(gt.is_malicious || (gtKnown && ruleMitre));
+      mitre = gt.mitre_technique || ruleMitre || '';
+      tactic = gt.mitre_tactic || ruleTactic || '';
+    } else if (obj.win && obj.win.system) {
+      // Windows EventChannel Security / Sysmon JSON
+      const sys = obj.win.system || {};
+      const ed = obj.win.eventdata || {};
+      tsStr = sys.systemTime || '';
+      source = sys.channel === 'Microsoft-Windows-Sysmon/Operational' ? `sysmon_${sys.eventID || ''}` : `winevent_${sys.eventID || ''}`;
+      severity = String(sys.severityValue || 'info').toLowerCase();
+      actor = ed.TargetUserName || ed.SubjectUserName || ed.User || ed.SourceIp || '-';
+      action = ed.CommandLine || ed.QueryName || ed.TargetFilename || sys.message || `EventID ${sys.eventID || ''}`;
+      target = sys.computer || ed.TargetComponent || '-';
+      const gt = obj.archsim_ground_truth || {};
+      gtKnown = !labelsStripped || Boolean(obj.archsim_ground_truth);
+      isMalicious = Boolean(gt.is_malicious);
+      mitre = gt.mitre_technique || '';
+      tactic = gt.mitre_tactic || '';
     }
 
     const tsMs = tsStr ? Date.parse(tsStr) : NaN;
@@ -331,7 +418,7 @@
     if (typeof resp.raw_output === 'string' && resp.raw_output.trim()) {
       const lines = resp.raw_output.split(/\r?\n/).filter((l) => l.trim().length > 0);
       return lines.map((line) => {
-        if (fmt === 'ndjson' || fmt === 'native' || fmt === 'ocsf') {
+        if (fmt === 'ndjson' || fmt === 'native' || fmt === 'ocsf' || fmt === 'wazuh' || fmt === 'windows_event') {
           try {
             return extractEventMeta(JSON.parse(line), fmt, stripped);
           } catch (_) {

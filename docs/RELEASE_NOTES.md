@@ -1,3 +1,21 @@
+# archsim v1.0.2 Release Notes
+
+**Release Date:** `2026-12-26`  
+**Package Version:** `1.0.2`
+
+## Highlights (`v1.0.2`)
+
+- **Real-World Wazuh & SIEM Native Exporters (`wazuh`, `windows_event`, `nginx`, `firewall`, `wazuh_raw`)**:
+  - Added Wazuh Manager `alerts.json`/`archives.json` native JSON (`wazuh`), Windows EventChannel Security (`4624`/`4625`/`4688`/`4720`/`4728`) & Sysmon (`1`/`3`/`11`/`22`) JSON (`windows_event`), Nginx/Apache Combined access logs (`nginx`), and Palo Alto PAN-OS CSV `TRAFFIC`/`THREAT` firewall logs (`firewall`), all respecting `--strip-labels` zero-leak sanitization.
+  - Expanded `SyslogSink`, `/api/v1/replay`, CLI `replay`, and the Dashboard SIEM Replay modal with `wazuh_raw` (Wazuh built-in decoder native lines for `sshd`, `web-accesslog`, `paloalto`, Windows Event, Linux auditd) plus `nginx` and `firewall` wire formats.
+- **Wazuh-Scale Host Background Telemetry & Volume Profiles**:
+  - Added `VolumeProfile` (`compact` / `realistic` / `high_noise`) and per-instance OS/cron/FIM/`wazuh-agentd`/Firewall scan drop/ALB healthcheck/K8s watch/DB keepalive/AD TGT/DNS background telemetry scaled proportionally to simulation duration.
+- **LLM-First Business Context Profiling & Semantic Defense-in-Depth**:
+  - Thinned hardcoded domain presets in favor of LLM-generated business workflows, actor weight multipliers, per-component cache/DLP/file telemetry, and semantic security control interception (WAF, Email Gateway, IdP MFA, EDR, DLP, K8s Admission, IAM, Firewall, DB/S3 controls) with explicit `defense_control`/`defense_rule`/`defense_reason`.
+  - Added structured brief inputs for LLM Topology (`cloud_env`, `detail_level`, `solutions`, `business_context`) and LLM Scenario (`attacker_profile`, `attack_goal`, `detail_level`, `stealth_level`) generation.
+
+---
+
 # archsim v1.0.1 Release Notes
 
 **Release Date:** `2026-12-17`  

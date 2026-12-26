@@ -1,4 +1,4 @@
-"""Multi-format security telemetry exporters (JSON, NDJSON, OCSF, Syslog, CEF)."""
+"""Multi-format security telemetry exporters (JSON, NDJSON, OCSF, Syslog, CEF, Wazuh, Windows Event, Nginx, Firewall)."""
 
 from __future__ import annotations
 
@@ -14,6 +14,12 @@ from archsim.exporters.native import (
     to_okta_record,
 )
 from archsim.exporters.ocsf import to_ocsf_record
+from archsim.exporters.siem_native import (
+    to_firewall_line,
+    to_nginx_line,
+    to_wazuh_record,
+    to_windows_event_record,
+)
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
 from archsim.guardrails import (
     sanitize_actor_category,
@@ -33,9 +39,27 @@ ExportFormat = Literal[
     "okta",
     "crowdstrike",
     "native",
+    "wazuh",
+    "windows_event",
+    "nginx",
+    "firewall",
 ]
 _VALID_FORMATS = frozenset(
-    {"json", "ndjson", "ocsf", "syslog", "cef", "cloudtrail", "okta", "crowdstrike", "native"}
+    {
+        "json",
+        "ndjson",
+        "ocsf",
+        "syslog",
+        "cef",
+        "cloudtrail",
+        "okta",
+        "crowdstrike",
+        "native",
+        "wazuh",
+        "windows_event",
+        "nginx",
+        "firewall",
+    }
 )
 
 
@@ -72,16 +96,24 @@ def event_to_record(
         return to_crowdstrike_record(event, strip_labels=strip_labels)
     if fmt == "native":
         return to_native_record(event, strip_labels=strip_labels)
+    if fmt == "wazuh":
+        return to_wazuh_record(event, strip_labels=strip_labels)
+    if fmt == "windows_event":
+        return to_windows_event_record(event, strip_labels=strip_labels)
     raise ValueError(f"Format '{fmt}' does not produce structured JSON records.")
 
 
 def _format_line(event: SecurityEvent, fmt: ExportFormat, strip_labels: bool) -> str:
-    if fmt in ("ndjson", "ocsf", "cloudtrail", "okta", "crowdstrike", "native"):
+    if fmt in ("ndjson", "ocsf", "cloudtrail", "okta", "crowdstrike", "native", "wazuh", "windows_event"):
         return json.dumps(event_to_record(event, fmt=fmt, strip_labels=strip_labels), ensure_ascii=False)
     if fmt == "syslog":
         return to_syslog_line(event, strip_labels=strip_labels)
     if fmt == "cef":
         return to_cef_line(event, strip_labels=strip_labels)
+    if fmt == "nginx":
+        return to_nginx_line(event, strip_labels=strip_labels)
+    if fmt == "firewall":
+        return to_firewall_line(event, strip_labels=strip_labels)
     raise ValueError(f"Unsupported export format: {fmt}")
 
 
@@ -164,4 +196,8 @@ def export_extension(fmt: ExportFormat) -> str:
         "okta": ".okta.ndjson",
         "crowdstrike": ".falcon.ndjson",
         "native": ".native.ndjson",
+        "wazuh": ".wazuh.ndjson",
+        "windows_event": ".winevent.ndjson",
+        "nginx": ".nginx.log",
+        "firewall": ".firewall.log",
     }[fmt]

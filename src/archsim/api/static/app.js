@@ -84,6 +84,10 @@
     okta: '.okta.ndjson',
     crowdstrike: '.falcon.ndjson',
     native: '.native.ndjson',
+    wazuh: '.wazuh.ndjson',
+    windows_event: '.winevent.ndjson',
+    nginx: '.nginx.log',
+    firewall: '.firewall.log',
   };
 
   const state = {
