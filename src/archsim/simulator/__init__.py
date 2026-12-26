@@ -33,6 +33,7 @@ from archsim.simulator.cross_hop import (
     expand_downstream_hops,
     expand_threat_ingress_hops,
 )
+from archsim.simulator.gray_area import diurnal_hour_weight, iter_gray_area_events
 from archsim.simulator.infra_noise import iter_infra_background_events
 from archsim.simulator.sessions import generate_baseline_session
 from archsim.simulator.threats import generate_threat_chain
@@ -83,9 +84,6 @@ def _sample_timestamp(
         hi = min(window_sec, clamped_anchor + jitter)
         return start_dt + timedelta(seconds=rng.randint(lo, hi))
 
-    if active_hours_utc == (0, 23) and not prefer_off_hours:
-        return start_dt + timedelta(seconds=rng.randint(0, window_sec))
-
     slots: list[tuple[int, int, int]] = []
     cursor = 0
     while cursor <= window_sec:
@@ -95,19 +93,19 @@ def _sample_timestamp(
         slots.append((cursor, slot_end, cur_dt.hour))
         cursor = slot_end + 1
 
-    weights = [
-        (slot_end - slot_start + 1)
-        * (
-            8.0
-            if (
+    weights = []
+    for slot_start, slot_end, slot_hour in slots:
+        base_diurnal = diurnal_hour_weight(slot_hour)
+        if active_hours_utc == (0, 23) and not prefer_off_hours:
+            hour_mult = base_diurnal
+        else:
+            in_pref = (
                 (not _is_hour_in_range(slot_hour, active_hours_utc[0], active_hours_utc[1]))
                 if prefer_off_hours
                 else _is_hour_in_range(slot_hour, active_hours_utc[0], active_hours_utc[1])
             )
-            else 1.0
-        )
-        for slot_start, slot_end, slot_hour in slots
-    ]
+            hour_mult = (8.0 * (2.4 - base_diurnal if prefer_off_hours else base_diurnal)) if in_pref else base_diurnal
+        weights.append((slot_end - slot_start + 1) * max(0.1, hour_mult))
     slot_start, slot_end, _ = rng.choices(slots, weights=weights, k=1)[0]
     return start_dt + timedelta(seconds=rng.randint(slot_start, slot_end))
 
@@ -721,6 +719,18 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 ):
                     self._tracker.record(bg_ev)
                     yield bg_ev
+                for gray_ev in iter_gray_area_events(
+                    self._rng,
+                    self.spec,
+                    self.prediction.actors,
+                    self.cfg,
+                    self._ctx,
+                    self._start_dt,
+                    self._window_sec,
+                    self.telemetry_plan,
+                ):
+                    self._tracker.record(gray_ev)
+                    yield gray_ev
             finally:
                 self._active_iter = None
                 self._finalize_summary()
@@ -771,6 +781,28 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 self.telemetry_plan,
             ):
                 buffer.append((bg_ev.timestamp, seq_idx, bg_ev))
+                seq_idx += 1
+                if len(buffer) >= self.chunk_size:
+                    if spill_dir is None:
+                        spill_dir = tempfile.TemporaryDirectory(prefix="archsim_stream_")
+                        tmp_root = Path(spill_dir.name)
+                    assert tmp_root is not None
+                    spill_path = tmp_root / f"chunk_{len(spill_paths):05d}.ndjson"
+                    _write_spill_chunk(spill_path, buffer)
+                    spill_paths.append(spill_path)
+                    buffer.clear()
+
+            for gray_ev in iter_gray_area_events(
+                self._rng,
+                self.spec,
+                self.prediction.actors,
+                self.cfg,
+                self._ctx,
+                self._start_dt,
+                self._window_sec,
+                self.telemetry_plan,
+            ):
+                buffer.append((gray_ev.timestamp, seq_idx, gray_ev))
                 seq_idx += 1
                 if len(buffer) >= self.chunk_size:
                     if spill_dir is None:
@@ -878,6 +910,9 @@ def simulate_telemetry(
 
     events.extend(
         iter_infra_background_events(rng, spec, cfg, ctx, start_dt, window_sec, plan)
+    )
+    events.extend(
+        iter_gray_area_events(rng, spec, pred.actors, cfg, ctx, start_dt, window_sec, plan)
     )
     events.sort(key=lambda e: e.timestamp)
     tracker = StreamingSummaryTracker()

@@ -96,14 +96,15 @@ def test_5000_actor_enterprise_benchmark_uniqueness_memory_and_determinism(tmp_p
     time_budget = 180.0 if is_cov else 45.0
     assert elapsed < time_budget, f"5k sorted stream took too long: {elapsed:.2f}s (limit {time_budget}s)"
 
-    prev_ts = ""
+    prev_dt: datetime | None = None
     seen_event_ids: set[str] = set()
     with out_ndjson.open("r", encoding="utf-8") as fh:
         for line in fh:
             obj = json.loads(line)
-            ts = obj["timestamp"]
-            assert ts >= prev_ts
-            prev_ts = ts
+            cur_dt = datetime.fromisoformat(obj["timestamp"].replace("Z", "+00:00"))
+            if prev_dt is not None:
+                assert cur_dt >= prev_dt
+            prev_dt = cur_dt
             seen_event_ids.add(obj["event_id"])
     assert len(seen_event_ids) == count
 

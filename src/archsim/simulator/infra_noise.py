@@ -5,7 +5,7 @@ from __future__ import annotations
 import hashlib
 import random
 from collections.abc import Iterator
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import TYPE_CHECKING, Any, Literal
 
 from archsim.models import (
@@ -20,6 +20,7 @@ from archsim.models import (
     VolumeProfile,
 )
 from archsim.simulator.context import InstanceEndpoint, TopologyContext
+from archsim.simulator.gray_area import sample_diurnal_timestamp
 
 if TYPE_CHECKING:
     from archsim.llm_content import DomainContext, TelemetryPlan
@@ -387,8 +388,7 @@ def iter_infra_background_events(
         base_eph = _BASE_EPH_BY_ASSET.get(comp.type, 80)
         count = min(per_comp_cap, max(5, int(round(base_eph * effective_instances * hours * mult * 0.35))))
         for seq in range(count):
-            offset = rng.randint(0, max(1, window_sec - 1))
-            ts = start_dt + timedelta(seconds=offset)
+            ts = sample_diurnal_timestamp(rng, start_dt, max(1, window_sec - 1), batch_spike_prob=0.18)
             ep = pool[seq % fleet_size] if seq < fleet_size else rng.choice(pool)
             src = rng.choice(comp.log_sources)
             yield _pick_bg_event(rng, comp, ep, src, ts, seq, cfg.seed, domain, fleet_size)
