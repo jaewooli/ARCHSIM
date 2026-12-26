@@ -241,6 +241,10 @@ class TopologyContext:
             fleet_sz = self.fleet_counts.get(comp.id, 1)
             if fleet_sz > 1:
                 ctx_details["fleet_size"] = fleet_sz
+            if comp.criticality:
+                ctx_details["asset_criticality"] = comp.criticality
+                if comp.criticality == "tier0_crown_jewel":
+                    ctx_details["is_crown_jewel"] = True
             if comp.tags:
                 ctx_details["component_tags"] = dict(comp.tags)
         return ctx_details

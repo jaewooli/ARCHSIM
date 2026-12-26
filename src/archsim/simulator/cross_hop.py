@@ -73,6 +73,7 @@ _REQUEST_LOG_SOURCES: frozenset[LogSourceType] = frozenset(
         LogSourceType.WAF,
         LogSourceType.HTTP_ACCESS,
         LogSourceType.FIREWALL,
+        LogSourceType.K8S_AUDIT,
         LogSourceType.DB_AUDIT,
         LogSourceType.STORAGE_ACCESS,
     }

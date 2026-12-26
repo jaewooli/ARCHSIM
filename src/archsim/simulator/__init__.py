@@ -324,38 +324,144 @@ def _match_semantic_defense(
     return None
 
 
+def _check_hardening_or_vuln(
+    ev: SecurityEvent,
+    spec: ArchitectureSpec,
+) -> tuple[str, str | None, str | None, str | None]:
+    """Evaluate explicit component misconfigurations/vulnerabilities vs hardening controls.
+
+    Returns ``(mode, control_or_vuln, rule_name, reason)`` where mode is:
+    - ``"hardened_block"``: explicit hardening flag deterministically blocks this attack step
+    - ``"vuln_bypass"``: explicit component vulnerability allows this step to succeed
+    - ``"normal"``: fall through to standard semantic defense evaluation
+    """
+    comp = next((c for c in spec.components if c.id == ev.dst_component), None)
+    if comp is None:
+        return ("normal", None, None, None)
+
+    vulns = {v.lower() for v in comp.vulnerabilities}
+    meta = comp.metadata or {}
+    sc_id = str(ev.labels.get("scenario_id") or "")
+    tech = str(ev.labels.get("mitre_technique") or "")
+    ev_type = ev.event_type.lower()
+
+    # 1. Cloud IMDSv1 vs IMDSv2 enforcement
+    if sc_id == "cloud_imds_ssrf" or "imds" in ev_type or "ssrf" in ev_type:
+        if "imds_v1" in vulns:
+            return ("vuln_bypass", "imds_v1", None, None)
+        if meta.get("imds_v2_required") is True or meta.get("imds_v2_enforced") is True:
+            return (
+                "hardened_block",
+                "IMDSv2 Hop Limit / Token Enforcement",
+                "AWS-IMDSv2-Token-Required",
+                "Instance enforces IMDSv2 session tokens; IMDSv1 SSRF metadata fetch rejected",
+            )
+
+    # 2. IdP MFA enforcement vs mfa_disabled
+    if ev.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH) or comp.type in (AssetType.IDP_SSO, AssetType.VPN):
+        if "mfa_disabled" in vulns or meta.get("mfa_enforced") is False:
+            return ("vuln_bypass", "mfa_disabled", None, None)
+        if meta.get("mfa_enforced") is True and ("impossible" in ev_type or "brute" in ev_type or "stuffing" in ev_type):
+            return (
+                "hardened_block",
+                "IdP Enforced MFA Policy",
+                "IDP-MFA-Mandatory-Deny",
+                "Mandatory hardware/FIDO2 MFA policy blocked unauthorized sign-in attempt",
+            )
+
+    # 3. K8s PodSecurity restricted vs privileged_container
+    if ev.log_source == LogSourceType.K8S_AUDIT or comp.type == AssetType.KUBERNETES:
+        if "privileged_container" in vulns or "docker_sock_mount" in vulns:
+            chosen = "privileged_container" if "privileged_container" in vulns else "docker_sock_mount"
+            return ("vuln_bypass", chosen, None, None)
+        if meta.get("pod_security_restricted") is True and (ev.details.get("privileged") or tech in ("T1610", "T1611")):
+            return (
+                "hardened_block",
+                "K8s PodSecurity Restricted Admission",
+                "K8S-PSS-Restricted-Deny",
+                "PodSecurity restricted profile rejected privileged/hostPath container deployment",
+            )
+
+    # 4. Explicit CVE on target asset
+    cve = next((v for v in comp.vulnerabilities if v.upper().startswith("CVE-")), None)
+    if cve and ev.log_source in (LogSourceType.WAF, LogSourceType.HTTP_ACCESS, LogSourceType.EDR_PROCESS):
+        return ("vuln_bypass", cve, None, None)
+
+    return ("normal", None, None, None)
+
+
+def _apply_crown_jewel_impact(chain_events: list[SecurityEvent], spec: ArchitectureSpec) -> None:
+    """Elevate severity and annotate Crown Jewel breach impact on non-blocked Tier-0 compromises."""
+    comp_map = {c.id: c for c in spec.components}
+    for ev in chain_events:
+        if not ev.labels.get("is_malicious") or ev.outcome == "blocked":
+            continue
+        comp = comp_map.get(ev.dst_component)
+        if comp is not None and comp.criticality == "tier0_crown_jewel":
+            ev.severity = Severity.CRITICAL
+            ev.details["asset_criticality"] = "tier0_crown_jewel"
+            ev.details["is_crown_jewel"] = True
+            ev.details["crown_jewel_impact"] = True
+
+
 def _apply_defense_outcome(
     chain_events: list[SecurityEvent],
     spec: ArchitectureSpec,
     rng: random.Random,
     scenario_run_idx: int,
 ) -> list[SecurityEvent]:
-    """Evaluate real topology security controls along the kill-chain for semantically meaningful containment.
-
-    Run #0 for each scenario always completes the full kill-chain so SOC storyboards and tests
-    retain a complete reference breach. Subsequent threat actors are evaluated step-by-step against
-    actual deployed controls (WAF, Email Gateway, IdP MFA, EDR, DLP, K8s Admission, IAM, Firewall):
-    hardened architectures intercept more attacks at the exact matching control, while unhardened
-    architectures suffer higher breach rates.
-    """
+    """Evaluate real topology security controls, explicit misconfigurations/hardening, and Crown Jewel impact."""
     if not chain_events:
         return chain_events
     mal_indices = [i for i, ev in enumerate(chain_events) if ev.labels.get("is_malicious")]
+
+    # First pass: evaluate explicit hardening blocks & vulnerability bypasses even on Run #0
+    bypassed_indices: set[int] = set()
+    for step_rank, idx in enumerate(mal_indices):
+        ev = chain_events[idx]
+        mode, item, rule_name, reason = _check_hardening_or_vuln(ev, spec)
+        if mode == "vuln_bypass" and item:
+            ev.details["exploited_vulnerability"] = item
+            bypassed_indices.add(idx)
+        elif mode == "hardened_block" and item and rule_name and reason:
+            outcome_tag = "blocked" if step_rank == 0 else "contained"
+            truncated = chain_events[: idx + 1]
+            stop_ev = truncated[-1]
+            if stop_ev.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH, LogSourceType.SSH_AUTH):
+                stop_ev.outcome = "failure"
+                stop_ev.details["failure_reason"] = rule_name
+            else:
+                stop_ev.outcome = "blocked"
+                if stop_ev.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
+                    stop_ev.details["status_code"] = 403
+            stop_ev.details["defense_control"] = item
+            stop_ev.details["defense_rule"] = rule_name
+            stop_ev.details["defense_reason"] = reason
+            stop_ev.details["defense_action"] = "blocked_at_perimeter" if outcome_tag == "blocked" else "contained_mid_chain"
+            for tev in truncated:
+                if tev.labels.get("is_malicious"):
+                    tev.labels["campaign_outcome"] = outcome_tag
+                    tev.labels["defense_control"] = item
+                    tev.labels["defense_reason"] = reason
+            _apply_crown_jewel_impact(truncated, spec)
+            return truncated
+
     if scenario_run_idx == 0 or len(mal_indices) < 2:
         for ev in chain_events:
             if ev.labels.get("is_malicious"):
                 ev.labels["campaign_outcome"] = "breached"
+        _apply_crown_jewel_impact(chain_events, spec)
         return chain_events
 
     # Walk the kill-chain chronologically; each deployed control has a semantic chance to intercept its matching step
     for step_rank, idx in enumerate(mal_indices):
+        if idx in bypassed_indices:
+            continue
         ev = chain_events[idx]
         match = _match_semantic_defense(ev, spec)
         if match is None:
             continue
         weight, control, rule_name, reason = match
-        # Scale per-step interception probability so multi-control chains produce realistic ~20-35% breach rate
-        # while architectures with few controls naturally experience higher breach rates.
         step_prob = min(0.55, weight * (0.65 if step_rank == 0 else 0.55))
         if rng.random() < step_prob:
             outcome_tag = "blocked" if step_rank == 0 else "contained"
@@ -379,11 +485,13 @@ def _apply_defense_outcome(
                     tev.labels["campaign_outcome"] = outcome_tag
                     tev.labels["defense_control"] = control
                     tev.labels["defense_reason"] = reason
+            _apply_crown_jewel_impact(truncated, spec)
             return truncated
 
     for ev in chain_events:
         if ev.labels.get("is_malicious"):
             ev.labels["campaign_outcome"] = "breached"
+    _apply_crown_jewel_impact(chain_events, spec)
     return chain_events
 
 

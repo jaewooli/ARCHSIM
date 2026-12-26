@@ -284,9 +284,13 @@ def generate_dynamic_graph_chain(
             details["uri_path"] = "/api/v1/admin/import" if is_first else "/internal/pivot"
             details["status_code"] = 200
         elif src == LogSourceType.DB_AUDIT:
-            db_name = cprof.db_name if cprof and cprof.db_name else "app_prod"
-            details["database"] = db_name
-            details["sql_statement"] = f"SELECT * FROM {db_name}.customers LIMIT 50000"
+            if comp.type == AssetType.CACHE:
+                details["cache_engine"] = "redis"
+                details["redis_command"] = "KEYS *"
+            else:
+                db_name = cprof.db_name if cprof and cprof.db_name else "app_prod"
+                details["database"] = db_name
+                details["sql_statement"] = f"SELECT * FROM {db_name}.customers LIMIT 50000"
         elif src == LogSourceType.STORAGE_ACCESS:
             details["bucket"] = cprof.storage_bucket if cprof and cprof.storage_bucket else "prod-data"
             details["object_key"] = "exports/sensitive_records.csv"

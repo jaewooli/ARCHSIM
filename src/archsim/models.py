@@ -90,6 +90,8 @@ class InfraComponent(BaseModel):
     zone: NetworkZone = NetworkZone.PRIVATE_APP
     vendor: str = "generic"
     exposure: Literal["public", "internal", "restricted"] = "internal"
+    criticality: Literal["tier0_crown_jewel", "tier1_critical", "tier2_standard"] | None = None
+    vulnerabilities: list[str] = Field(default_factory=list)
     ip_address: str | None = None
     fqdn: str | None = None
     log_sources: list[LogSourceType] = Field(default_factory=list)

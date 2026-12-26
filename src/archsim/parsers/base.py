@@ -303,11 +303,50 @@ def enrich_architecture(spec: ArchitectureSpec) -> ArchitectureSpec:
 
     used_ips: set[str] = {c.ip_address for c in normalized if c.ip_address}
     used_fqdns: set[str] = {c.fqdn for c in normalized if c.fqdn}
+    _tier0_types = {
+        AssetType.DATABASE,
+        AssetType.DATA_WAREHOUSE,
+        AssetType.SECRETS_MANAGER,
+        AssetType.ACTIVE_DIRECTORY,
+        AssetType.IAM,
+        AssetType.OBJECT_STORAGE,
+    }
+    _tier1_types = {
+        AssetType.KUBERNETES,
+        AssetType.IDP_SSO,
+        AssetType.WEB_APP,
+        AssetType.API_GATEWAY,
+        AssetType.CICD,
+        AssetType.VPN,
+        AssetType.BASTION,
+        AssetType.EDR,
+        AssetType.SIEM,
+    }
     for comp in normalized:
         if not comp.ip_address:
             comp.ip_address = _assign_component_ip(comp, used_ips)
         if not comp.fqdn:
             comp.fqdn = _assign_component_fqdn(comp, default_env, used_fqdns)
+        if comp.criticality is None:
+            if (
+                comp.type in _tier0_types
+                or comp.tags.get("pii", "").lower() == "true"
+                or comp.tags.get("crown_jewel", "").lower() == "true"
+                or comp.tags.get("tier") == "0"
+            ):
+                comp.criticality = "tier0_crown_jewel"
+            elif comp.type in _tier1_types:
+                comp.criticality = "tier1_critical"
+            else:
+                comp.criticality = "tier2_standard"
+        # Auto-surface Kubernetes security risks into component vulnerabilities
+        sec_risks = comp.metadata.get("security_risks")
+        if isinstance(sec_risks, list):
+            for risk in sec_risks:
+                if risk == "privileged" and "privileged_container" not in comp.vulnerabilities:
+                    comp.vulnerabilities.append("privileged_container")
+                elif risk == "docker_sock" and "docker_sock_mount" not in comp.vulnerabilities:
+                    comp.vulnerabilities.append("docker_sock_mount")
 
     spec.components = normalized
     _auto_heal_and_infer_edges(spec)

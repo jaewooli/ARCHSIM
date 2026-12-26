@@ -108,6 +108,13 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
         raw_meta = item.get("metadata")
         if raw_meta is not None and not isinstance(raw_meta, dict):
             raise ValueError(f"Component #{idx} field 'metadata' must be a mapping.")
+        raw_vulns = item.get("vulnerabilities")
+        vulns = (
+            [str(v).strip() for v in raw_vulns if str(v).strip()]
+            if isinstance(raw_vulns, list)
+            else []
+        )
+        raw_crit = item.get("criticality")
         comp = InfraComponent(
             id=str(item.get("id") or f"{asset_type.value}_{idx}"),
             name=str(item.get("name") or item.get("id") or asset_type.value),
@@ -115,6 +122,8 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
             zone=zone,
             vendor=str(item.get("vendor") or meta.default_vendor),
             exposure=item.get("exposure") or meta.default_exposure,
+            criticality=raw_crit if raw_crit in ("tier0_crown_jewel", "tier1_critical", "tier2_standard") else None,
+            vulnerabilities=vulns,
             ip_address=str(item["ip_address"]) if item.get("ip_address") else None,
             fqdn=str(item["fqdn"]) if item.get("fqdn") else None,
             log_sources=log_sources,
