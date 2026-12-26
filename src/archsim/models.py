@@ -101,6 +101,7 @@ class InfraEdge(BaseModel):
     source: str
     target: str
     protocol: str = "https"
+    allowed_ports: list[int] = Field(default_factory=list)
     description: str = ""
 
 

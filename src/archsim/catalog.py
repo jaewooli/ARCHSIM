@@ -316,6 +316,31 @@ ATTACK_SCENARIOS: dict[str, AttackScenarioSpec] = {
             LogSourceType.EDR_FILE,
         ),
     ),
+    "dynamic_graph_intrusion": AttackScenarioSpec(
+        id="dynamic_graph_intrusion",
+        name="Dynamic Graph-Aware Multi-Hop Intrusion (SG / NetworkPolicy Ports)",
+        description="Dynamically discovers an intrusion path along actual topology edges from public/edge entrypoints to high-value data assets while enforcing Security Group and NetworkPolicy allowed ports.",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        mitre_tactics=("Initial Access", "Discovery", "Lateral Movement", "Collection"),
+        mitre_techniques=("T1190", "T1046", "T1021", "T1005"),
+        required_any_assets=(
+            AssetType.WAF,
+            AssetType.FIREWALL,
+            AssetType.LOAD_BALANCER,
+            AssetType.API_GATEWAY,
+            AssetType.WEB_APP,
+            AssetType.KUBERNETES,
+            AssetType.VM_SERVER,
+        ),
+        required_log_sources=(
+            LogSourceType.WAF,
+            LogSourceType.HTTP_ACCESS,
+            LogSourceType.FIREWALL,
+            LogSourceType.DB_AUDIT,
+            LogSourceType.STORAGE_ACCESS,
+            LogSourceType.K8S_AUDIT,
+        ),
+    ),
 }
 
 

@@ -335,6 +335,7 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
     role_bindings: list[_RoleBindingRecord] = []
     secret_namespaces: list[str] = []
     netpol_namespaces: list[str] = []
+    netpol_rules: list[tuple[str, dict[str, str], list[int]]] = []
     has_rbac = False
 
     _CLUSTER_SCOPED_KINDS = {"Namespace", "ClusterRole", "ClusterRoleBinding"}
@@ -499,6 +500,20 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             secret_namespaces.append(ns)
         elif kind == "NetworkPolicy":
             netpol_namespaces.append(ns)
+            pod_sel = {
+                str(k): str(v)
+                for k, v in _as_dict(_as_dict(spec.get("podSelector")).get("matchLabels")).items()
+                if v is not None
+            }
+            np_ports: list[int] = []
+            for ing_rule in _as_list(spec.get("ingress")):
+                for p_entry in _as_list(_as_dict(ing_rule).get("ports")):
+                    raw_p = _as_dict(p_entry).get("port")
+                    if isinstance(raw_p, int) and not isinstance(raw_p, bool) and 1 <= raw_p <= 65535:
+                        if raw_p not in np_ports:
+                            np_ports.append(raw_p)
+            if np_ports:
+                netpol_rules.append((ns, pod_sel, np_ports))
         elif kind == "ClusterRole":
             has_rbac = True
             cluster_roles[res_name] = _audit_rbac_rules(doc.get("rules"))
@@ -599,6 +614,23 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         proto = "tcp" if svc.svc_type == "NodePort" else "http"
         for wl in _matching_workloads(svc.namespace, svc.selector):
             _add_edge(svc.comp_id, wl.comp.id, protocol=proto)
+
+    # Pass 2A-bis: Apply NetworkPolicy allowed ingress ports to matched workloads & incoming edges
+    if netpol_rules:
+        comp_np_ports: dict[str, list[int]] = {}
+        for np_ns, pod_sel, np_ports in netpol_rules:
+            matched_wls = (
+                _matching_workloads(np_ns, pod_sel)
+                if pod_sel
+                else [wl for wl in workloads if wl.namespace == np_ns]
+            )
+            for wl in matched_wls:
+                merged = sorted(set(comp_np_ports.get(wl.comp.id, [])) | set(np_ports))
+                comp_np_ports[wl.comp.id] = merged
+                wl.comp.metadata["network_policy_ports"] = merged
+        for edge in edges:
+            if edge.target in comp_np_ports:
+                edge.allowed_ports = sorted(set(edge.allowed_ports) | set(comp_np_ports[edge.target]))
 
     # Pass 2B: Ingress -> Backend Service / Workload routing
     for ing in ingresses:

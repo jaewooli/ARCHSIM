@@ -147,11 +147,22 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
         if src not in valid_ids or dst not in valid_ids:
             warnings.append(f"Skipped dangling edge '{src}' -> '{dst}': unknown component ID.")
             continue
+        raw_ports = edge.get("allowed_ports")
+        parsed_ports: list[int] = []
+        if isinstance(raw_ports, list):
+            for p in raw_ports:
+                if isinstance(p, int) and not isinstance(p, bool) and 1 <= p <= 65535 and p not in parsed_ports:
+                    parsed_ports.append(p)
+        elif isinstance(edge.get("port"), int) and not isinstance(edge.get("port"), bool):
+            p = int(edge["port"])
+            if 1 <= p <= 65535:
+                parsed_ports.append(p)
         edges.append(
             InfraEdge(
                 source=src,
                 target=dst,
                 protocol=str(edge.get("protocol") or "https"),
+                allowed_ports=parsed_ports,
                 description=str(edge.get("description") or ""),
             )
         )

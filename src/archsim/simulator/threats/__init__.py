@@ -16,6 +16,7 @@ from archsim.simulator.threats.common import (
     _make_event,
 )
 from archsim.simulator.threats.external_chains import run_external_chain
+from archsim.simulator.threats.graph_path import generate_dynamic_graph_chain
 from archsim.simulator.threats.internal_chains import run_internal_chain
 
 __all__ = [
@@ -130,6 +131,13 @@ def generate_threat_chain(
             ev.labels["is_custom_scenario"] = True
             events.append(ev)
 
+    elif scenario == "dynamic_graph_intrusion":
+        events.extend(
+            generate_dynamic_graph_chain(
+                rng, actor, start_ts, topo, plan, domain, corr_id, _next_step, scenario_id=scenario
+            )
+        )
+
     else:
         if not run_external_chain(
             scenario, rng, spec, actor, start_ts, topo, plan, domain, corr_id, events, _next_step
@@ -137,6 +145,13 @@ def generate_threat_chain(
             run_internal_chain(
                 scenario, rng, spec, actor, start_ts, topo, plan, domain, corr_id, events, _next_step
             )
+
+    if not events:
+        events.extend(
+            generate_dynamic_graph_chain(
+                rng, actor, start_ts, topo, plan, domain, corr_id, _next_step, scenario_id=scenario
+            )
+        )
 
     if not events:
         events.extend(

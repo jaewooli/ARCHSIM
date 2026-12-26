@@ -1164,6 +1164,43 @@ def _parse_config_unit(
             seen_edges.add((src, dst))
             edges.append(InfraEdge(source=src, target=dst, protocol="iac_ref"))
 
+    sg_ports_by_ref: dict[str, list[int]] = {}
+
+    def _extract_sg_ports(rtype: str, cfg: dict[str, Any]) -> list[int]:
+        ports: set[int] = set()
+        if rtype in ("aws_security_group", "aws_security_group_rule"):
+            ingress_blocks = cfg.get("ingress")
+            blocks = ingress_blocks if isinstance(ingress_blocks, list) else ([ingress_blocks] if isinstance(ingress_blocks, dict) else [cfg])
+            for blk in blocks:
+                if not isinstance(blk, dict):
+                    continue
+                fp = blk.get("from_port")
+                tp = blk.get("to_port")
+                for val in (fp, tp):
+                    if isinstance(val, int) and not isinstance(val, bool) and 1 <= val <= 65535:
+                        ports.add(val)
+        elif rtype == "google_compute_firewall":
+            allows = cfg.get("allow")
+            blocks = allows if isinstance(allows, list) else ([allows] if isinstance(allows, dict) else [])
+            for blk in blocks:
+                if isinstance(blk, dict):
+                    for p in blk.get("ports") or []:
+                        if isinstance(p, int) and 1 <= p <= 65535:
+                            ports.add(p)
+                        elif isinstance(p, str) and p.isdigit() and 1 <= int(p) <= 65535:
+                            ports.add(int(p))
+        elif rtype == "azurerm_network_security_group":
+            rules = cfg.get("security_rule")
+            blocks = rules if isinstance(rules, list) else ([rules] if isinstance(rules, dict) else [])
+            for blk in blocks:
+                if isinstance(blk, dict):
+                    pr = blk.get("destination_port_range")
+                    if isinstance(pr, int) and 1 <= pr <= 65535:
+                        ports.add(pr)
+                    elif isinstance(pr, str) and pr.isdigit() and 1 <= int(pr) <= 65535:
+                        ports.add(int(pr))
+        return sorted(ports)
+
     for res_sec in _iter_json_sections(data.get("resource")):
         for rtype, instances in res_sec.items():
             if not isinstance(instances, dict):
@@ -1175,6 +1212,16 @@ def _parse_config_unit(
                 cnt = cfg.get("count")
                 if isinstance(cnt, (int, float)) and not isinstance(cnt, bool) and cnt == 0:
                     continue
+
+                if str(rtype) in (
+                    "aws_security_group",
+                    "aws_security_group_rule",
+                    "google_compute_firewall",
+                    "azurerm_network_security_group",
+                ):
+                    extracted_ports = _extract_sg_ports(str(rtype), cfg)
+                    if extracted_ports:
+                        sg_ports_by_ref[f"{rtype}.{rname}"] = extracted_ports
 
                 mapping = _resolve_asset_mapping(str(rtype), str(rname))
                 if not mapping:
@@ -1290,6 +1337,20 @@ def _parse_config_unit(
             _add_tf_ref(ref_map, mod_ref, comp.id)
             block_bodies[comp.id] = expanded_body
 
+    comp_by_id = {c.id: c for c in components}
+    comp_sg_ports: dict[str, list[int]] = {}
+    if sg_ports_by_ref:
+        for comp_id, body in block_bodies.items():
+            matched_ports: set[int] = set()
+            for sg_ref, pts in sg_ports_by_ref.items():
+                if _body_references_tf_ref(body, sg_ref):
+                    matched_ports.update(pts)
+            if matched_ports:
+                sorted_pts = sorted(matched_ports)
+                comp_sg_ports[comp_id] = sorted_pts
+                if comp_id in comp_by_id:
+                    comp_by_id[comp_id].metadata["sg_allowed_ports"] = sorted_pts
+
     for comp_id, body in block_bodies.items():
         for tf_ref, target_ids in ref_map.items():
             if _body_references_tf_ref(body, tf_ref):
@@ -1302,6 +1363,11 @@ def _parse_config_unit(
                 for cid in child_ids:
                     for target_id in target_ids:
                         _add_edge(cid, target_id)
+
+    if comp_sg_ports:
+        for edge in edges:
+            if edge.target in comp_sg_ports:
+                edge.allowed_ports = sorted(set(edge.allowed_ports) | set(comp_sg_ports[edge.target]))
 
     return components, edges, warnings, envs
 
