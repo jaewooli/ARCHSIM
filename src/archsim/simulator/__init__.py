@@ -37,6 +37,11 @@ from archsim.simulator.gray_area import diurnal_hour_weight, iter_gray_area_even
 from archsim.simulator.infra_noise import iter_infra_background_events
 from archsim.simulator.sessions import generate_baseline_session
 from archsim.simulator.threats import generate_threat_chain
+from archsim.simulator.world_state import (
+    WorldStateTracker,
+    attach_session_fingerprints,
+    iter_world_state_ripple_events,
+)
 
 if TYPE_CHECKING:
     from archsim.llm_content import TelemetryPlan
@@ -472,6 +477,7 @@ def _generate_actor_events(
             start_dt=start_dt,
         )
         actor_events.extend(chain_events)
+        attach_session_fingerprints(actor_events, actor)
         return actor_events
 
     mult = _ACTIVITY_MULT.get(actor.behavior.activity_level, 1.0)
@@ -567,6 +573,7 @@ def _generate_actor_events(
             )
             actor_events.extend(hop_events)
 
+    attach_session_fingerprints(actor_events, actor)
     return actor_events
 
 
@@ -689,6 +696,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
         scenario_run_counts: dict[str, int] = {}
 
         if not self.sort_events:
+            world_state = WorldStateTracker()
             try:
                 for actor in self.prediction.actors:
                     batch = _generate_actor_events(
@@ -706,6 +714,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
                         scenario_run_counts,
                     )
                     for ev in batch:
+                        world_state.observe(ev)
                         self._tracker.record(ev)
                         yield ev
                 for bg_ev in iter_infra_background_events(
@@ -731,6 +740,18 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 ):
                     self._tracker.record(gray_ev)
                     yield gray_ev
+                for rip_ev in iter_world_state_ripple_events(
+                    world_state,
+                    self._rng,
+                    self.spec,
+                    self.prediction.actors,
+                    self.cfg,
+                    self._ctx,
+                    self._end_dt,
+                    self.telemetry_plan,
+                ):
+                    self._tracker.record(rip_ev)
+                    yield rip_ev
             finally:
                 self._active_iter = None
                 self._finalize_summary()
@@ -741,6 +762,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
         spill_paths: list[Path] = []
         buffer: list[tuple[datetime, int, SecurityEvent]] = []
         seq_idx = 0
+        world_state = WorldStateTracker()
 
         try:
             for actor in self.prediction.actors:
@@ -759,6 +781,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
                     scenario_run_counts,
                 )
                 for ev in batch:
+                    world_state.observe(ev)
                     buffer.append((ev.timestamp, seq_idx, ev))
                     seq_idx += 1
                     if len(buffer) >= self.chunk_size:
@@ -803,6 +826,28 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 self.telemetry_plan,
             ):
                 buffer.append((gray_ev.timestamp, seq_idx, gray_ev))
+                seq_idx += 1
+                if len(buffer) >= self.chunk_size:
+                    if spill_dir is None:
+                        spill_dir = tempfile.TemporaryDirectory(prefix="archsim_stream_")
+                        tmp_root = Path(spill_dir.name)
+                    assert tmp_root is not None
+                    spill_path = tmp_root / f"chunk_{len(spill_paths):05d}.ndjson"
+                    _write_spill_chunk(spill_path, buffer)
+                    spill_paths.append(spill_path)
+                    buffer.clear()
+
+            for rip_ev in iter_world_state_ripple_events(
+                world_state,
+                self._rng,
+                self.spec,
+                self.prediction.actors,
+                self.cfg,
+                self._ctx,
+                self._end_dt,
+                self.telemetry_plan,
+            ):
+                buffer.append((rip_ev.timestamp, seq_idx, rip_ev))
                 seq_idx += 1
                 if len(buffer) >= self.chunk_size:
                     if spill_dir is None:
@@ -889,30 +934,35 @@ def simulate_telemetry(
     )
     fallback_sources = spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
     scenario_run_counts: dict[str, int] = {}
+    world_state = WorldStateTracker()
     events: list[SecurityEvent] = []
     for actor in pred.actors:
-        events.extend(
-            _generate_actor_events(
-                rng,
-                spec,
-                actor,
-                cfg,
-                ctx,
-                plan,
-                start_dt,
-                window_sec,
-                end_dt,
-                fallback_sources,
-                custom_scenarios,
-                scenario_run_counts,
-            )
+        batch = _generate_actor_events(
+            rng,
+            spec,
+            actor,
+            cfg,
+            ctx,
+            plan,
+            start_dt,
+            window_sec,
+            end_dt,
+            fallback_sources,
+            custom_scenarios,
+            scenario_run_counts,
         )
+        for ev in batch:
+            world_state.observe(ev)
+        events.extend(batch)
 
     events.extend(
         iter_infra_background_events(rng, spec, cfg, ctx, start_dt, window_sec, plan)
     )
     events.extend(
         iter_gray_area_events(rng, spec, pred.actors, cfg, ctx, start_dt, window_sec, plan)
+    )
+    events.extend(
+        iter_world_state_ripple_events(world_state, rng, spec, pred.actors, cfg, ctx, end_dt, plan)
     )
     events.sort(key=lambda e: e.timestamp)
     tracker = StreamingSummaryTracker()
