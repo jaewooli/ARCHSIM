@@ -154,6 +154,7 @@ class PredictRequest(BaseModel):
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
     custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
     custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
     include_actors: bool = True
     actor_limit: int = Field(default=500, ge=1, le=10000)
@@ -167,6 +168,7 @@ class _BaseSimulateRequest(BaseModel):
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
     custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
     custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
     export_format: ExportFormat = "json"
     strip_labels: bool = False
@@ -208,13 +210,24 @@ def _resolve_custom_scenarios(
     yaml_text: str | None,
     prompt: str | None,
     *,
+    yaml_list: list[str] | None = None,
     use_llm: bool,
     strict_llm: bool,
 ) -> dict[str, CustomAttackScenario]:
     merged: dict[str, CustomAttackScenario] = {}
     try:
-        if yaml_text:
-            merged.update(load_custom_scenarios_yaml(yaml_text))
+        if yaml_text and yaml_text.strip():
+            for sc_id, sc_obj in load_custom_scenarios_yaml(yaml_text).items():
+                if sc_id in merged:
+                    raise ValueError(f"Duplicate custom scenario id '{sc_id}'.")
+                merged[sc_id] = sc_obj
+        for extra_yaml in yaml_list or []:
+            if not extra_yaml or not extra_yaml.strip():
+                continue
+            for sc_id, sc_obj in load_custom_scenarios_yaml(extra_yaml).items():
+                if sc_id in merged:
+                    raise ValueError(f"Duplicate custom scenario id '{sc_id}'.")
+                merged[sc_id] = sc_obj
         if prompt:
             compiled = generate_custom_scenario_from_prompt(
                 prompt,
@@ -605,6 +618,7 @@ def api_predict(req: PredictRequest) -> dict[str, Any]:
         spec,
         req.custom_scenarios_yaml,
         req.custom_scenario_prompt,
+        yaml_list=req.custom_scenarios_yaml_list,
         use_llm=req.use_llm,
         strict_llm=req.strict_llm,
     )
@@ -636,6 +650,7 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
         spec,
         req.custom_scenarios_yaml,
         req.custom_scenario_prompt,
+        yaml_list=req.custom_scenarios_yaml_list,
         use_llm=req.use_llm,
         strict_llm=req.strict_llm,
     )
@@ -834,6 +849,7 @@ def api_simulate_stream(req: StreamSimulateRequest) -> StreamingResponse:
         spec,
         req.custom_scenarios_yaml,
         req.custom_scenario_prompt,
+        yaml_list=req.custom_scenarios_yaml_list,
         use_llm=req.use_llm,
         strict_llm=req.strict_llm,
     )

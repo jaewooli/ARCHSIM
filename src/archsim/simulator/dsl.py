@@ -240,13 +240,19 @@ def _extract_raw_scenario_items(data: Any) -> list[dict[str, Any]]:
 
 
 def load_custom_scenarios_yaml(text: str) -> dict[str, CustomAttackScenario]:
-    """Strictly parse and validate one or more custom scenarios from YAML text."""
+    """Strictly parse and validate one or more custom scenarios from single or multi-document YAML text."""
     try:
-        raw = yaml.safe_load(text)
+        docs = [doc for doc in yaml.safe_load_all(text) if doc is not None]
     except yaml.YAMLError as exc:
         raise ValueError(f"Invalid custom scenario YAML: {exc}") from exc
 
-    items = _extract_raw_scenario_items(raw)
+    if not docs:
+        raise ValueError("Custom scenario YAML contains no scenarios.")
+
+    items: list[dict[str, Any]] = []
+    for doc in docs:
+        items.extend(_extract_raw_scenario_items(doc))
+
     scenarios: dict[str, CustomAttackScenario] = {}
     for item in items:
         try:

@@ -342,7 +342,7 @@ def predict_cohorts(
         if cat not in overrides
     }
     threat_weights = {
-        cat: 1.0
+        cat: float(max(1, sum(1 for sc in threat_by_category[cat] if custom_scenarios and sc.id in custom_scenarios)))
         for cat in threat_by_category
         if cat not in overrides
     }
@@ -364,6 +364,15 @@ def predict_cohorts(
                 remaining_threat = 1
             reserve_for_baseline = 1 if (baseline_weights and fixed_baseline == 0) else 0
             max_threat = dynamic_total - reserve_for_baseline
+            if custom_scenarios:
+                active_custom_cnt = sum(
+                    1
+                    for cat_scs in threat_by_category.values()
+                    for sc in cat_scs
+                    if sc.id in custom_scenarios
+                )
+                min_custom_threat = max(0, active_custom_cnt - fixed_threat)
+                remaining_threat = max(remaining_threat, min(max_threat, min_custom_threat))
             remaining_threat = min(remaining_threat, max_threat)
     else:
         remaining_threat = 0

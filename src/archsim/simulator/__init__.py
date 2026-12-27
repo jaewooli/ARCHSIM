@@ -27,6 +27,11 @@ from archsim.models import (
     SimulationSummary,
     VolumeProfile,
 )
+from archsim.simulator.adaptive import (
+    CrossActorPivotTracker,
+    apply_adaptive_evasion,
+    iter_cross_actor_pivot_events,
+)
 from archsim.simulator.baseline import generate_baseline_event, select_weighted_log_source
 from archsim.simulator.context import TopologyContext
 from archsim.simulator.cross_hop import (
@@ -409,6 +414,9 @@ def _apply_defense_outcome(
     spec: ArchitectureSpec,
     rng: random.Random,
     scenario_run_idx: int,
+    *,
+    actor: MockActor | None = None,
+    ctx: TopologyContext | None = None,
 ) -> list[SecurityEvent]:
     """Evaluate real topology security controls, explicit misconfigurations/hardening, and Crown Jewel impact."""
     if not chain_events:
@@ -485,6 +493,17 @@ def _apply_defense_outcome(
                     tev.labels["campaign_outcome"] = outcome_tag
                     tev.labels["defense_control"] = control
                     tev.labels["defense_reason"] = reason
+            if actor is not None and ctx is not None:
+                truncated = apply_adaptive_evasion(
+                    truncated,
+                    chain_events,
+                    spec,
+                    actor,
+                    ctx,
+                    rng,
+                    blocked_idx=idx,
+                    control=control,
+                )
             _apply_crown_jewel_impact(truncated, spec)
             return truncated
 
@@ -538,7 +557,14 @@ def _generate_actor_events(
         if scenario_run_counts is not None:
             run_idx = scenario_run_counts.get(sc_key, 0)
             scenario_run_counts[sc_key] = run_idx + 1
-        chain_events = _apply_defense_outcome(chain_events, spec, rng, run_idx)
+        chain_events = _apply_defense_outcome(
+            chain_events,
+            spec,
+            rng,
+            run_idx,
+            actor=actor,
+            ctx=ctx,
+        )
         if chain_events and chain_events[-1].timestamp > end_dt:
             orig_timestamps = [cev.timestamp for cev in chain_events]
             anchor = start_dt if chain_ts >= end_dt else chain_ts
@@ -805,6 +831,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
 
         if not self.sort_events:
             world_state = WorldStateTracker()
+            pivot_tracker = CrossActorPivotTracker()
             try:
                 for actor in self.prediction.actors:
                     batch = _generate_actor_events(
@@ -823,6 +850,8 @@ class TelemetryStream(Iterable[SecurityEvent]):
                     )
                     for ev in batch:
                         world_state.observe(ev)
+                        comp_obj = self._ctx.by_id.get(ev.dst_component)
+                        pivot_tracker.observe(ev, comp_type=comp_obj.type if comp_obj else None)
                         self._tracker.record(ev)
                         yield ev
                 for bg_ev in iter_infra_background_events(
@@ -860,6 +889,18 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 ):
                     self._tracker.record(rip_ev)
                     yield rip_ev
+                for piv_ev in iter_cross_actor_pivot_events(
+                    pivot_tracker,
+                    self._rng,
+                    self.spec,
+                    self.prediction.actors,
+                    self.cfg,
+                    self._ctx,
+                    self._end_dt,
+                    self.telemetry_plan,
+                ):
+                    self._tracker.record(piv_ev)
+                    yield piv_ev
             finally:
                 self._active_iter = None
                 self._finalize_summary()
@@ -871,6 +912,7 @@ class TelemetryStream(Iterable[SecurityEvent]):
         buffer: list[tuple[datetime, int, SecurityEvent]] = []
         seq_idx = 0
         world_state = WorldStateTracker()
+        pivot_tracker = CrossActorPivotTracker()
 
         try:
             for actor in self.prediction.actors:
@@ -890,6 +932,8 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 )
                 for ev in batch:
                     world_state.observe(ev)
+                    comp_obj = self._ctx.by_id.get(ev.dst_component)
+                    pivot_tracker.observe(ev, comp_type=comp_obj.type if comp_obj else None)
                     buffer.append((ev.timestamp, seq_idx, ev))
                     seq_idx += 1
                     if len(buffer) >= self.chunk_size:
@@ -956,6 +1000,28 @@ class TelemetryStream(Iterable[SecurityEvent]):
                 self.telemetry_plan,
             ):
                 buffer.append((rip_ev.timestamp, seq_idx, rip_ev))
+                seq_idx += 1
+                if len(buffer) >= self.chunk_size:
+                    if spill_dir is None:
+                        spill_dir = tempfile.TemporaryDirectory(prefix="archsim_stream_")
+                        tmp_root = Path(spill_dir.name)
+                    assert tmp_root is not None
+                    spill_path = tmp_root / f"chunk_{len(spill_paths):05d}.ndjson"
+                    _write_spill_chunk(spill_path, buffer)
+                    spill_paths.append(spill_path)
+                    buffer.clear()
+
+            for piv_ev in iter_cross_actor_pivot_events(
+                pivot_tracker,
+                self._rng,
+                self.spec,
+                self.prediction.actors,
+                self.cfg,
+                self._ctx,
+                self._end_dt,
+                self.telemetry_plan,
+            ):
+                buffer.append((piv_ev.timestamp, seq_idx, piv_ev))
                 seq_idx += 1
                 if len(buffer) >= self.chunk_size:
                     if spill_dir is None:
@@ -1043,6 +1109,7 @@ def simulate_telemetry(
     fallback_sources = spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
     scenario_run_counts: dict[str, int] = {}
     world_state = WorldStateTracker()
+    pivot_tracker = CrossActorPivotTracker()
     events: list[SecurityEvent] = []
     for actor in pred.actors:
         batch = _generate_actor_events(
@@ -1061,6 +1128,8 @@ def simulate_telemetry(
         )
         for ev in batch:
             world_state.observe(ev)
+            comp_obj = ctx.by_id.get(ev.dst_component)
+            pivot_tracker.observe(ev, comp_type=comp_obj.type if comp_obj else None)
         events.extend(batch)
 
     events.extend(
@@ -1071,6 +1140,9 @@ def simulate_telemetry(
     )
     events.extend(
         iter_world_state_ripple_events(world_state, rng, spec, pred.actors, cfg, ctx, end_dt, plan)
+    )
+    events.extend(
+        iter_cross_actor_pivot_events(pivot_tracker, rng, spec, pred.actors, cfg, ctx, end_dt, plan)
     )
     events.sort(key=lambda e: e.timestamp)
     tracker = StreamingSummaryTracker()

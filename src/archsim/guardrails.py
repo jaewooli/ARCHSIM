@@ -160,6 +160,19 @@ def sanitize_event_details(
         if k in ("target_username", "target_user") and isinstance(v, str) and has_leak_marker(v):
             cleaned[k] = fallback_username
             continue
+        if k.endswith("_actor_id") and isinstance(v, str):
+            import hashlib
+
+            cleaned[k] = f"actor_{hashlib.sha256(v.encode()).hexdigest()[:10]}"
+            continue
+        if k.endswith("_correlation_id") and isinstance(v, str):
+            cleaned[k] = sanitize_correlation_id(v, True)
+            continue
+        if isinstance(v, str) and has_leak_marker(v):
+            import hashlib
+
+            cleaned[k] = f"ref_{hashlib.sha256(v.encode()).hexdigest()[:10]}"
+            continue
         cleaned[k] = v
     return cleaned
 

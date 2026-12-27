@@ -62,6 +62,7 @@ class ReplayRequest(BaseModel):
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
     custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
     custom_scenario_prompt: str | None = Field(default=None, max_length=4_000)
     use_llm: bool = True
     strict_llm: bool = False
@@ -134,8 +135,18 @@ def _resolve_replay_custom_scenarios(
 ) -> dict[str, CustomAttackScenario]:
     custom_map: dict[str, CustomAttackScenario] = {}
     try:
-        if req.custom_scenarios_yaml:
-            custom_map.update(load_custom_scenarios_yaml(req.custom_scenarios_yaml))
+        if req.custom_scenarios_yaml and req.custom_scenarios_yaml.strip():
+            for sc_id, loaded_sc in load_custom_scenarios_yaml(req.custom_scenarios_yaml).items():
+                if sc_id in custom_map:
+                    raise ValueError(f"Duplicate custom scenario id '{sc_id}'.")
+                custom_map[sc_id] = loaded_sc
+        for extra_yaml in req.custom_scenarios_yaml_list:
+            if not extra_yaml or not extra_yaml.strip():
+                continue
+            for sc_id, loaded_sc in load_custom_scenarios_yaml(extra_yaml).items():
+                if sc_id in custom_map:
+                    raise ValueError(f"Duplicate custom scenario id '{sc_id}'.")
+                custom_map[sc_id] = loaded_sc
         if req.custom_scenario_prompt:
             sc_obj = generate_custom_scenario_from_prompt(
                 req.custom_scenario_prompt,

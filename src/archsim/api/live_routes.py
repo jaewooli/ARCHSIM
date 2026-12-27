@@ -42,6 +42,7 @@ class LiveStartRequest(BaseModel):
     architecture: ArchitectureSpec | None = None
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
     custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
     use_llm: bool = False
     strict_llm: bool = False
 
@@ -75,6 +76,7 @@ class LiveInjectRequest(BaseModel):
     seed: int | None = None
     time_scale: float = Field(default=1.0, ge=0.1, le=50.0)
     custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
 
 
 class LiveReinjectRequest(BaseModel):
@@ -164,20 +166,34 @@ def _build_live_sink(req: LiveStartRequest) -> TelemetrySink:
     raise HTTPException(status_code=422, detail=f"Unsupported sink_type '{req.sink_type}'.")
 
 
-def _load_custom_map(raw_yaml: str | None) -> dict[str, CustomAttackScenario] | None:
-    if not raw_yaml or not raw_yaml.strip():
-        return None
+def _load_custom_map(
+    raw_yaml: str | None,
+    raw_yaml_list: list[str] | None = None,
+) -> dict[str, CustomAttackScenario] | None:
+    merged: dict[str, CustomAttackScenario] = {}
     try:
-        return load_custom_scenarios_yaml(raw_yaml)
+        if raw_yaml and raw_yaml.strip():
+            for sc_id, sc_obj in load_custom_scenarios_yaml(raw_yaml).items():
+                if sc_id in merged:
+                    raise ValueError(f"Duplicate custom scenario id '{sc_id}'.")
+                merged[sc_id] = sc_obj
+        for extra_yaml in raw_yaml_list or []:
+            if not extra_yaml or not extra_yaml.strip():
+                continue
+            for sc_id, sc_obj in load_custom_scenarios_yaml(extra_yaml).items():
+                if sc_id in merged:
+                    raise ValueError(f"Duplicate custom scenario id '{sc_id}'.")
+                merged[sc_id] = sc_obj
     except (ValueError, yaml.YAMLError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return merged or None
 
 
 @router.post("/api/v1/live/start")
 def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     """Start (or restart) a continuous `now`-anchored live telemetry stream."""
     spec = _resolve_live_spec(req)
-    custom_map = _load_custom_map(req.custom_scenarios_yaml)
+    custom_map = _load_custom_map(req.custom_scenarios_yaml, req.custom_scenarios_yaml_list)
     try:
         sink = _build_live_sink(req)
         status = LIVE_MANAGER.start(
@@ -218,7 +234,7 @@ def api_live_status() -> dict[str, Any]:
 @router.post("/api/v1/live/inject")
 def api_live_inject(req: LiveInjectRequest) -> dict[str, Any]:
     """Inject an attack scenario at `now` into the running live telemetry stream."""
-    custom_map = _load_custom_map(req.custom_scenarios_yaml)
+    custom_map = _load_custom_map(req.custom_scenarios_yaml, req.custom_scenarios_yaml_list)
     try:
         rec = LIVE_MANAGER.inject_attack(
             req.scenario_id,
