@@ -44,6 +44,7 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
         "/static/js/simulation.js",
         "/static/js/llm_modal.js",
         "/static/js/replay_modal.js",
+        "/static/js/live_lab.js",
         "/static/js/workspace.js",
     ):
         r_mod = client.get(mod_path)
@@ -95,7 +96,7 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     # ARTEX Console navigation views & interactive tools present
     for expected_id in ("activity-feed", "severity-strip", "zone-filter-pills", "cmd-palette-modal", "btn-theme-toggle"):
         assert expected_id in html_ids
-    for view_name in ("dashboard", "graph", "events", "mitre", "scope"):
+    for view_name in ("dashboard", "live", "graph", "events", "mitre", "scope"):
         assert f'data-view="{view_name}"' in html and f'id="view-{view_name}"' in html
 
 

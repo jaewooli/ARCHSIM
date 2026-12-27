@@ -45,6 +45,16 @@
           <span id="nav-badge-campaigns" class="nav-badge">0</span>
         </button>
 
+        <button class="nav-item" data-view="live" type="button">
+          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="2.5"/>
+            <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>
+          </svg>
+          <span data-i18n="nav.live">Live SIEM Lab</span>
+          <span id="nav-badge-live" class="nav-badge">OFF</span>
+        </button>
+
         <button class="nav-item" data-view="graph" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
@@ -299,6 +309,167 @@
               </div>
             </section>
           </div>
+        </section>
+
+        <!-- VIEW: Live Continuous SIEM Lab (V2 Roadmap #9) -->
+        <section id="view-live" class="view-pane">
+          <div class="live-grid-2">
+            <section class="card">
+              <div class="card-header">
+                <h2 data-i18n="live.ctrl_title">Live Multi-Host Telemetry Stream</h2>
+                <span id="live-kpi-state" class="mono live-state-badge">STOPPED</span>
+              </div>
+              <div class="live-kpi-grid">
+                <div class="live-mini-stat"><div class="muted live-mini-label">Virtual Hosts</div><div id="live-kpi-hosts" class="mono live-mini-val">0</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label">Events Sent</div><div id="live-kpi-sent" class="mono live-mini-val">0</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label">Throughput</div><div id="live-kpi-eps" class="mono live-mini-val">0/s</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label">Failed</div><div id="live-kpi-errors" class="mono live-mini-val">0</div></div>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="live-sink-type">Destination Sink</label>
+                  <select id="live-sink-type" class="input">
+                    <option value="preview-only" selected>In-Memory Preview (Zero Setup)</option>
+                    <option value="syslog-udp">Wazuh / Syslog UDP</option>
+                    <option value="syslog-tcp">Wazuh / Syslog TCP</option>
+                    <option value="splunk-hec">Splunk HEC</option>
+                    <option value="opensearch">OpenSearch / Elastic</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="field-label" for="live-speed">Stream Speed (x)</label>
+                  <input id="live-speed" class="input mono" type="number" min="0.25" max="20" step="0.25" value="1">
+                </div>
+              </div>
+              <div id="live-syslog-fields" class="grid-2 hidden" style="margin-top:8px;">
+                <div>
+                  <label class="field-label" for="live-host">SIEM Host / IP</label>
+                  <input id="live-host" class="input mono" type="text" value="127.0.0.1">
+                </div>
+                <div>
+                  <label class="field-label" for="live-port">Port</label>
+                  <input id="live-port" class="input mono" type="number" min="1" max="65535" value="514">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wire-format">Wire Format</label>
+                  <select id="live-wire-format" class="input">
+                    <option value="wazuh_raw" selected>Wazuh Decoder Native</option>
+                    <option value="syslog">RFC 5424 Syslog</option>
+                    <option value="cef">ArcSight CEF</option>
+                    <option value="nginx">Nginx Combined</option>
+                    <option value="firewall">Palo Alto Firewall</option>
+                  </select>
+                </div>
+              </div>
+              <div id="live-http-fields" class="grid-2 hidden" style="margin-top:8px;">
+                <div>
+                  <label class="field-label" for="live-url">Endpoint URL</label>
+                  <input id="live-url" class="input mono" type="text" autocomplete="off">
+                </div>
+                <div>
+                  <label class="field-label" for="live-index">Target Index</label>
+                  <input id="live-index" class="input mono" type="text" value="archsim-live">
+                </div>
+                <div>
+                  <label class="field-label" for="live-token">Token / API Key</label>
+                  <input id="live-token" class="input" type="password" autocomplete="off">
+                </div>
+                <div>
+                  <label class="field-label" for="live-export-format">Payload Schema</label>
+                  <select id="live-export-format" class="input">
+                    <option value="wazuh" selected>Wazuh Manager JSON</option>
+                    <option value="ocsf">OCSF v1.1</option>
+                    <option value="windows_event">Windows Event / Sysmon</option>
+                    <option value="json">Raw ArchSim JSON</option>
+                  </select>
+                </div>
+              </div>
+              <label class="checkbox-label" style="margin-top:10px;">
+                <input id="live-strip-labels" type="checkbox" checked>
+                <span data-i18n="live.strip_labels">Strip Ground-Truth Labels (Blind Defense Mode)</span>
+              </label>
+              <div class="btn-group" style="margin-top:10px;">
+                <button id="btn-live-start" class="btn btn-primary btn-mini" type="button" data-i18n="live.start">Start Live Stream</button>
+                <button id="btn-live-stop" class="btn btn-secondary btn-mini" type="button" data-i18n="live.stop" disabled>Stop Stream</button>
+              </div>
+              <div id="live-status-msg" class="llm-modal-msg hidden" style="margin-top:8px;"></div>
+            </section>
+
+            <section class="card">
+              <div class="card-header">
+                <h2 data-i18n="live.inject_title">On-Demand Attack Injection &amp; Rule Tuning</h2>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="live-inject-scenario">Attack Scenario</label>
+                  <select id="live-inject-scenario" class="input"></select>
+                </div>
+                <div>
+                  <label class="field-label" for="live-inject-timescale">Time Compression (x)</label>
+                  <input id="live-inject-timescale" class="input mono" type="number" min="0.5" max="50" step="0.5" value="2">
+                </div>
+              </div>
+              <div class="btn-group" style="margin-top:10px;">
+                <button id="btn-live-inject" class="btn btn-primary btn-mini" type="button" data-i18n="live.inject" disabled>Inject Attack Now</button>
+              </div>
+              <div id="live-inject-list" class="live-list-stack"></div>
+            </section>
+          </div>
+
+          <section class="card" style="margin-top:14px;">
+            <div class="card-header">
+              <h2 data-i18n="live.ar_title">Closed-Loop Active Response / SOAR Actions</h2>
+            </div>
+            <div class="live-ar-form">
+              <div>
+                <label class="field-label" for="live-ar-type">Action</label>
+                <select id="live-ar-type" class="input">
+                  <option value="block_ip">block_ip</option>
+                  <option value="isolate_host">isolate_host</option>
+                  <option value="lock_user">lock_user</option>
+                </select>
+              </div>
+              <div>
+                <label class="field-label" for="live-ar-target">Target (IP / Host / Username)</label>
+                <input id="live-ar-target" class="input mono" type="text" placeholder="198.51.100.42">
+              </div>
+              <div>
+                <label class="field-label" for="live-ar-reason">Reason</label>
+                <input id="live-ar-reason" class="input" type="text" value="Wazuh Active Response">
+              </div>
+              <button id="btn-live-ar-apply" class="btn btn-primary btn-mini" type="button" data-i18n="live.ar_apply">Apply Mitigation</button>
+            </div>
+            <div id="live-ar-list" class="live-list-stack"></div>
+            <details style="margin-top:10px;">
+              <summary class="muted" style="cursor:pointer;font-size:12px;" data-i18n="live.wazuh_guide">Wazuh Remote Syslog &amp; Active Response Setup Snippet</summary>
+              <pre id="live-wazuh-snippet" class="code-box mono" style="margin-top:8px;max-height:220px;overflow:auto;"></pre>
+            </details>
+          </section>
+
+          <section class="card" style="margin-top:14px;">
+            <div class="card-header">
+              <h2 data-i18n="live.feed_title">Live Emulated Hosts &amp; Telemetry Feed</h2>
+              <button id="btn-live-answer-key" class="btn btn-secondary btn-mini" type="button" data-i18n="live.answer_key">Reveal Answer Key (IoCs)</button>
+            </div>
+            <div id="live-hosts-chips" class="live-hosts-wrap"></div>
+            <pre id="live-answer-key-box" class="code-box mono hidden" style="margin-bottom:10px;max-height:200px;overflow:auto;"></pre>
+            <div class="table-wrap" style="max-height:300px;overflow:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Time (UTC)</th>
+                    <th>Host</th>
+                    <th>Source</th>
+                    <th>User</th>
+                    <th>Src IP</th>
+                    <th>Event</th>
+                    <th>Outcome</th>
+                  </tr>
+                </thead>
+                <tbody id="live-feed-body"></tbody>
+              </table>
+            </div>
+          </section>
         </section>
 
         <!-- VIEW 2: Full-Bleed Dot-Grid Asset Graph -->
@@ -1048,6 +1219,7 @@
   <script src="/static/js/simulation.js"></script>
   <script src="/static/js/llm_modal.js"></script>
   <script src="/static/js/replay_modal.js"></script>
+  <script src="/static/js/live_lab.js"></script>
   <script src="/static/js/workspace.js"></script>
   <script src="/static/app.js"></script>
 </body>

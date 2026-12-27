@@ -1,0 +1,277 @@
+"""Continuous Live SIEM Lab REST API (/api/v1/live/*)."""
+
+from __future__ import annotations
+
+from typing import Any, Literal
+
+import yaml
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+
+from archsim.api.replay_routes import _resolve_replay_spec, _scrub_secret, _validate_sink_url
+from archsim.exporters import ExportFormat
+from archsim.llm import LLMError
+from archsim.models import ArchitectureSpec, ScaleConfig
+from archsim.parsers import InputFormat, parse_architecture_text
+from archsim.parsers.base import enrich_architecture
+from archsim.simulator.dsl import CustomAttackScenario, load_custom_scenarios_yaml
+from archsim.simulator.live_engine import (
+    LIVE_MANAGER,
+    ActiveResponseActionType,
+    MemoryRingSink,
+)
+from archsim.sinks import (
+    OpenSearchSink,
+    SinkError,
+    SplunkHECSink,
+    SyslogLineFormat,
+    SyslogSink,
+    TelemetrySink,
+)
+
+router = APIRouter(tags=["live"])
+
+LiveSinkKind = Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch"]
+
+
+class LiveStartRequest(BaseModel):
+    """Configuration for starting a continuous `now`-anchored live telemetry lab session."""
+
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    scale: ScaleConfig = Field(default_factory=ScaleConfig)
+    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    use_llm: bool = False
+    strict_llm: bool = False
+
+    # Target SIEM sink
+    sink_type: LiveSinkKind = "preview-only"
+    host: str | None = Field(default=None, max_length=255)
+    port: int = Field(default=514, ge=1, le=65535)
+    line_format: SyslogLineFormat = "wazuh_raw"
+
+    url: str | None = Field(default=None, max_length=512)
+    token: str | None = Field(default=None, max_length=512)
+    index: str = Field(default="archsim-live", max_length=255)
+    sourcetype: str = Field(default="archsim:live", max_length=128)
+    username: str | None = Field(default=None, max_length=128)
+    password: str | None = Field(default=None, max_length=256)
+    api_key: str | None = Field(default=None, max_length=512)
+    verify_tls: bool = True
+    export_format: ExportFormat = "wazuh"
+
+    # Live pacing
+    strip_labels: bool = True
+    speed: float = Field(default=1.0, ge=0.25, le=20.0)
+    tick_seconds: float = Field(default=1.0, ge=0.2, le=5.0)
+    timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
+
+
+class LiveInjectRequest(BaseModel):
+    """Inject an attack scenario into the currently running live session at `now`."""
+
+    scenario_id: str = Field(..., min_length=1, max_length=128)
+    seed: int | None = None
+    time_scale: float = Field(default=1.0, ge=0.1, le=50.0)
+    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+
+
+class LiveReinjectRequest(BaseModel):
+    """Time-shift re-inject a prior attack with the exact same seed anchored at `now`."""
+
+    injection_id: str = Field(..., min_length=1, max_length=64)
+    time_scale: float = Field(default=1.0, ge=0.1, le=50.0)
+
+
+class LiveActionRequest(BaseModel):
+    """SIEM/SOAR/Wazuh Active Response webhook action."""
+
+    action_type: ActiveResponseActionType
+    target: str = Field(..., min_length=1, max_length=255)
+    reason: str = Field(default="SIEM/SOAR Active Response", max_length=255)
+
+
+def _resolve_live_spec(req: LiveStartRequest) -> ArchitectureSpec:
+    if req.architecture is not None:
+        return enrich_architecture(req.architecture.model_copy(deep=True))
+    if req.content:
+        try:
+            return parse_architecture_text(
+                req.content,
+                fmt=req.format,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+            )
+        except LLMError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    # Fallback cleanly to _resolve_replay_spec error semantics
+    from archsim.api.replay_routes import ReplayRequest
+
+    return _resolve_replay_spec(ReplayRequest())
+
+
+def _build_live_sink(req: LiveStartRequest) -> TelemetrySink:
+    if req.sink_type == "preview-only":
+        return MemoryRingSink(maxlen=500)
+    if req.sink_type in ("syslog-udp", "syslog-tcp"):
+        if not req.host or not req.host.strip():
+            raise HTTPException(status_code=422, detail="Syslog sink requires a non-empty 'host'.")
+        proto: Literal["udp", "tcp"] = "udp" if req.sink_type == "syslog-udp" else "tcp"
+        return SyslogSink(
+            host=req.host.strip(),
+            port=req.port,
+            protocol=proto,
+            line_format=req.line_format,
+            strip_labels=req.strip_labels,
+            timeout_seconds=req.timeout_seconds,
+        )
+    if req.sink_type == "splunk-hec":
+        if not req.url or not req.url.strip():
+            raise HTTPException(status_code=422, detail="Splunk HEC sink requires a non-empty 'url'.")
+        _validate_sink_url(req.url.strip())
+        if not req.token or not req.token.strip():
+            raise HTTPException(status_code=422, detail="Splunk HEC sink requires a non-empty 'token'.")
+        return SplunkHECSink(
+            url=req.url.strip(),
+            token=req.token.strip(),
+            index=req.index.strip() or "main",
+            sourcetype=req.sourcetype.strip() or "archsim:live",
+            export_format=req.export_format,
+            strip_labels=req.strip_labels,
+            verify_tls=req.verify_tls,
+            timeout_seconds=req.timeout_seconds,
+            max_retries=1,
+        )
+    if req.sink_type == "opensearch":
+        if not req.url or not req.url.strip():
+            raise HTTPException(status_code=422, detail="OpenSearch sink requires a non-empty 'url'.")
+        _validate_sink_url(req.url.strip())
+        return OpenSearchSink(
+            url=req.url.strip(),
+            index=req.index.strip() or "archsim-live",
+            username=req.username.strip() if req.username else None,
+            password=req.password if req.password else None,
+            api_key=req.api_key.strip() if req.api_key else None,
+            export_format=req.export_format,
+            strip_labels=req.strip_labels,
+            verify_tls=req.verify_tls,
+            timeout_seconds=req.timeout_seconds,
+            max_retries=1,
+        )
+    raise HTTPException(status_code=422, detail=f"Unsupported sink_type '{req.sink_type}'.")
+
+
+def _load_custom_map(raw_yaml: str | None) -> dict[str, CustomAttackScenario] | None:
+    if not raw_yaml or not raw_yaml.strip():
+        return None
+    try:
+        return load_custom_scenarios_yaml(raw_yaml)
+    except (ValueError, yaml.YAMLError) as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/api/v1/live/start")
+def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
+    """Start (or restart) a continuous `now`-anchored live telemetry stream."""
+    spec = _resolve_live_spec(req)
+    custom_map = _load_custom_map(req.custom_scenarios_yaml)
+    try:
+        sink = _build_live_sink(req)
+        status = LIVE_MANAGER.start(
+            spec,
+            req.scale,
+            sink,
+            speed=req.speed,
+            tick_seconds=req.tick_seconds,
+            strip_labels=req.strip_labels,
+            use_llm=req.use_llm,
+            allow_fallback=not req.strict_llm,
+            custom_scenarios=custom_map,
+        )
+    except SinkError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=_scrub_secret(str(exc), req.token, req.password, req.api_key),
+        ) from exc
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, **status}
+
+
+@router.post("/api/v1/live/stop")
+def api_live_stop() -> dict[str, Any]:
+    """Stop the active live telemetry stream."""
+    return {"ok": True, **LIVE_MANAGER.stop()}
+
+
+@router.get("/api/v1/live/status")
+def api_live_status() -> dict[str, Any]:
+    """Return live session status, virtual host inventory, delivery counters, recent events & Wazuh snippets."""
+    return LIVE_MANAGER.status()
+
+
+@router.post("/api/v1/live/inject")
+def api_live_inject(req: LiveInjectRequest) -> dict[str, Any]:
+    """Inject an attack scenario at `now` into the running live telemetry stream."""
+    custom_map = _load_custom_map(req.custom_scenarios_yaml)
+    try:
+        rec = LIVE_MANAGER.inject_attack(
+            req.scenario_id,
+            seed=req.seed,
+            time_scale=req.time_scale,
+            custom_scenarios=custom_map,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, "injection": rec}
+
+
+@router.post("/api/v1/live/reinject")
+def api_live_reinject(req: LiveReinjectRequest) -> dict[str, Any]:
+    """Time-shift re-inject a prior attack with identical seed anchored at `now`."""
+    try:
+        rec = LIVE_MANAGER.reinject_attack(req.injection_id, time_scale=req.time_scale)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, "injection": rec}
+
+
+@router.post("/api/v1/live/actions")
+def api_live_apply_action(req: LiveActionRequest) -> dict[str, Any]:
+    """Apply a SIEM/SOAR/Wazuh Active Response mitigation (`block_ip`, `isolate_host`, `lock_user`)."""
+    try:
+        rule = LIVE_MANAGER.apply_action(req.action_type, req.target, req.reason)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, "rule": rule, "active_responses": LIVE_MANAGER.status()["active_responses"]}
+
+
+@router.post("/api/v1/live/actions/revoke")
+def api_live_revoke_action(req: LiveActionRequest) -> dict[str, Any]:
+    """Revoke a previously applied Active Response mitigation."""
+    removed = LIVE_MANAGER.revoke_action(req.action_type, req.target)
+    return {"ok": True, "removed": removed, "active_responses": LIVE_MANAGER.status()["active_responses"]}
+
+
+@router.delete("/api/v1/live/actions")
+def api_live_delete_action(req: LiveActionRequest) -> dict[str, Any]:
+    """REST DELETE alias for revoking an Active Response mitigation."""
+    removed = LIVE_MANAGER.revoke_action(req.action_type, req.target)
+    return {"ok": True, "removed": removed, "active_responses": LIVE_MANAGER.status()["active_responses"]}
+
+
+@router.get("/api/v1/live/answer-key")
+def api_live_answer_key() -> dict[str, Any]:
+    """Return ground-truth IoCs and attack timelines for post-exercise debriefing."""
+    return LIVE_MANAGER.answer_key()

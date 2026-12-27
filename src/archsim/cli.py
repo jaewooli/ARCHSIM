@@ -585,6 +585,136 @@ def cmd_catalog() -> None:
     console.print(sc_table)
 
 
+@app.command("live")
+def cmd_live(
+    source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
+    input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
+    sink: Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch"] = typer.Option(
+        "preview-only",
+        "--sink",
+        help="preview-only|syslog-udp|syslog-tcp|splunk-hec|opensearch",
+    ),
+    target: str = typer.Option("127.0.0.1:514", "--target", help="Destination host:port or HTTP(S) URL."),
+    export_fmt: ExportFormat | None = typer.Option(
+        None,
+        "--format",
+        "-f",
+        help="Payload format (defaults to 'wazuh' for syslog sinks, 'ocsf' for HTTP sinks).",
+    ),
+    scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
+    volume: VolumeProfile = typer.Option(
+        VolumeProfile.REALISTIC,
+        "--volume",
+        help="Log volume profile: compact | realistic | high_noise.",
+    ),
+    speed: float = typer.Option(1.0, "--speed", help="Pacing speed multiplier."),
+    tick_seconds: float = typer.Option(1.0, "--tick-seconds", help="Interval between live ticks in seconds."),
+    duration_seconds: float = typer.Option(0.0, "--duration-seconds", help="Stop after N seconds (0 = run until Ctrl+C)."),
+    strip_labels: bool = typer.Option(
+        True,
+        "--strip-labels/--keep-labels",
+        help="Strip ground-truth labels before sending to SIEM (default: strip).",
+    ),
+    inject_scenario: str | None = typer.Option(None, "--inject-scenario", help="Optional attack scenario to inject during the run."),
+    inject_delay: float = typer.Option(2.0, "--inject-delay", help="Seconds to wait before injecting --inject-scenario."),
+    token: str | None = typer.Option(None, "--token", help="Splunk HEC token or OpenSearch API key."),
+    username: str | None = typer.Option(None, "--username", help="OpenSearch Basic auth username."),
+    password: str | None = typer.Option(None, "--password", help="OpenSearch Basic auth password."),
+    index: str = typer.Option("archsim-live", "--index", help="Target index name for Splunk/OpenSearch."),
+    sourcetype: str = typer.Option("archsim:live", "--sourcetype", help="Splunk HEC sourcetype."),
+    insecure: bool = typer.Option(False, "--insecure", help="Disable TLS certificate verification."),
+    use_llm: bool = typer.Option(False, "--llm/--no-llm", help="Use configured LLM."),
+    strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail if LLM fails or is unconfigured."),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """Continuously stream now-anchored multi-host security telemetry for live SIEM/SOAR practice."""
+    import time
+
+    from archsim.simulator.live_engine import LiveSessionManager, MemoryRingSink
+
+    spec = _load_spec(source, text, input_fmt, use_llm=use_llm, allow_fallback=not strict_llm)
+    try:
+        sink_client: TelemetrySink
+        if sink == "preview-only":
+            sink_client = MemoryRingSink(maxlen=500)
+        else:
+            default_fmt: ExportFormat = "wazuh" if sink in ("syslog-udp", "syslog-tcp") else "ocsf"
+            sink_client = _build_sink(
+                sink,
+                target,
+                export_fmt=export_fmt or default_fmt,
+                strip_labels=strip_labels,
+                token=token,
+                username=username,
+                password=password,
+                index=index,
+                sourcetype=sourcetype,
+                verify_tls=not insecure,
+            )
+    except SinkError as exc:
+        console.print(f"[bold red]Sink Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    cfg = ScaleConfig(
+        preset=scale,
+        total_actors=total_actors,
+        volume_profile=volume,
+        seed=seed,
+    )
+    manager = LiveSessionManager()
+    st = manager.start(
+        spec,
+        cfg,
+        sink_client,
+        speed=speed,
+        tick_seconds=tick_seconds,
+        strip_labels=strip_labels,
+        use_llm=use_llm,
+        allow_fallback=not strict_llm,
+    )
+    console.print(
+        f"[bold green]Live SIEM session started[/bold green] | arch={spec.name} "
+        f"hosts={st['virtual_host_count']} sink={st['sink_type']} target={st['sink_target']} "
+        f"strip_labels={strip_labels}"
+    )
+
+    t0 = time.monotonic()
+    injected = False
+    last_print = 0.0
+    try:
+        while True:
+            elapsed = time.monotonic() - t0
+            if inject_scenario and not injected and elapsed >= inject_delay:
+                inj = manager.inject_attack(inject_scenario)
+                injected = True
+                console.print(
+                    f"[bold yellow]Injected attack:[/bold yellow] id={inj['injection_id']} "
+                    f"scenario={inj['scenario_id']} steps={inj['total_steps']} seed={inj['seed']}"
+                )
+            if duration_seconds > 0 and elapsed >= duration_seconds:
+                break
+            if elapsed - last_print >= 5.0:
+                cur = manager.status()
+                console.print(
+                    f"[dim]t={elapsed:5.1f}s[/dim] sent={cur['events_sent']} "
+                    f"eps={cur['events_per_second']} failed={cur['failed_events']} "
+                    f"queued_atk={cur['queued_attack_steps']}"
+                )
+                last_print = elapsed
+            time.sleep(0.1)
+    except KeyboardInterrupt:
+        console.print("\n[yellow]Stopping live session...[/yellow]")
+    finally:
+        final = manager.stop()
+
+    console.print(
+        f"[bold green]Live session stopped![/bold green] sent={final['events_sent']} "
+        f"failed={final['failed_events']} bytes={final['bytes_sent']} hosts={final['virtual_host_count']}"
+    )
+
+
 @app.command("serve")
 def cmd_serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host."),

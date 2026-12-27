@@ -40,6 +40,7 @@
   const VIEW_BREADCRUMBS = {
     dashboard: 'Operations / <strong>Dashboard</strong>',
     simulation: 'Operations / <strong>Scenario</strong>',
+    live: 'Operations / <strong>Live SIEM Lab</strong>',
     graph: 'Operations / <strong>Asset Graph</strong>',
     events: 'Operations / <strong>Events &amp; Traffic</strong>',
     mitre: 'Operations / <strong>MITRE Matrix</strong>',
@@ -154,6 +155,8 @@
     lastScVerify: null,
     llmModalMode: 'rule',
   };
+
+  let liveLab = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -293,6 +296,7 @@
     if (state.activeView !== viewName) {
       try { if (typeof stopSimReplay === 'function') stopSimReplay(); } catch (_) { /* init */ }
       try { if (typeof stopTopologyFlowAnimation === 'function') stopTopologyFlowAnimation(false); } catch (_) { /* init */ }
+      if (state.activeView === 'live' && liveLab) liveLab.onViewDeactivated();
     }
     state.activeView = viewName;
     renderBreadcrumb(viewName);
@@ -308,6 +312,9 @@
     document.querySelectorAll('.view-pane').forEach((pane) => {
       pane.classList.toggle('active', pane.id === `view-${viewName}`);
     });
+    if (viewName === 'live' && liveLab) {
+      liveLab.onViewActivated();
+    }
     if (viewName === 'graph') {
       requestAnimationFrame(() => {
         if (state.topoNeedsFit) {
@@ -841,6 +848,7 @@
       { kind: 'Lang', label: '日本語 (Japanese)', run: () => applyLanguage('ja', true) },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.dashboard')}`, run: () => switchView('dashboard') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.simulation')}`, run: () => switchView('simulation') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.live')}`, run: () => switchView('live') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.graph')}`, run: () => switchView('graph') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.events')}`, run: () => switchView('events') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.mitre')}`, run: () => switchView('mitre') },
@@ -1661,6 +1669,8 @@
       closeReplayModal,
       executeSiemReplay,
     } = window.createArchSimReplayModal({ state, $, t, escapeHtml, apiJson, buildScalePayload });
+    liveLab = window.createArchSimLiveLab({ state, $, t, escapeHtml, apiJson, buildScalePayload });
+    liveLab.wireLiveLab();
     $('btn-replay-siem').addEventListener('click', openReplayModal);
     $('btn-replay-close').addEventListener('click', closeReplayModal);
     $('btn-replay-cancel').addEventListener('click', closeReplayModal);
@@ -2296,6 +2306,7 @@
         });
       });
       updateScenarioBadge();
+      if (liveLab) liveLab.syncScenarioOptions();
 
       state.examples = examplesResp.examples || [];
       $('example-select').innerHTML = state.examples
