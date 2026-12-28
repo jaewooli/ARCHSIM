@@ -3,6 +3,14 @@
 ArchSim의 **Wazuh Virtual Agent Fleet (`wazuh-agent` 싱크)** 를 사용하면 별도 Docker 에이전트 컨테이너나 물리 VM 없이도, 가상 인프라 호스트들이 **Wazuh `Endpoints` 탭에 실제 `Active` 🟢 에이전트**로 등록되어 실시간 암호화(`1514/tcp` AES-256-CBC) 로그를 전송합니다.
 
 ## 1. 사전 준비 (Wazuh Manager)
+Docker 환경에서 원클릭으로 단일 노드 Wazuh 4.9.2 실습 환경을 띄우려면 사전 마운트된 Compose 파일을 사용할 수 있습니다 (`archsim_rules.xml`, `archsim-active-response.sh` 자동 포함, 대시보드 `https://127.0.0.1:8443`):
+```bash
+docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
+```
+- 토폴로지/시나리오 맞춤형 탐지 룰을 추가로 생성하려면:
+  ```bash
+  .venv/bin/archsim rules examples/enterprise_saas.yaml --format wazuh --out archsim_generated_rules.xml --no-llm
+  ```
 - Manager의 `1515/tcp` (`wazuh-authd`) 및 `1514/tcp` (`wazuh-remoted`) 포트가 ArchSim에서 접근 가능해야 합니다.
 - 기본 설정에서는 별도 비밀번호 없이 자동 등록되며, `authd.pass`가 설정된 경우에만 Enrollment Password를 입력하면 됩니다.
 - (선택) 그룹 정리를 위해 Manager에 `archsim` 그룹을 미리 만들어 두면 한 번에 필터링할 수 있습니다.

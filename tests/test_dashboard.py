@@ -100,6 +100,19 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     for view_name in ("dashboard", "live", "graph", "events", "mitre", "audit", "scope"):
         assert f'data-view="{view_name}"' in html and f'id="view-{view_name}"' in html
 
+    # i18n completeness guard: every key referenced in HTML or JS must exist in en, ko, and ja
+    i18n_src = (STATIC_DIR / "js" / "i18n.js").read_text(encoding="utf-8")
+    en_sec = i18n_src.split("ko: {")[0]
+    ko_sec = i18n_src.split("ko: {")[1].split("ja: {")[0]
+    ja_sec = i18n_src.split("ja: {")[1].split("};")[0]
+    used_i18n_keys = set(re.findall(r'data-i18n(?:-(?:placeholder|title|tip))?="([^"]+)"', html)) | set(
+        re.findall(r"\bt\(\s*'([^']+)'", js)
+    )
+    for locale_name, sec in (("en", en_sec), ("ko", ko_sec), ("ja", ja_sec)):
+        locale_keys = set(re.findall(r"'([^']+)':", sec))
+        missing_keys = used_i18n_keys - locale_keys
+        assert missing_keys == set(), f"Missing i18n keys in '{locale_name}': {sorted(missing_keys)}"
+
 
 def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, monkeypatch):
     client = TestClient(app_mod.app)

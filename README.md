@@ -14,8 +14,8 @@ Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.t
 | **Actor Prediction (13 Categories)** | External Customers, Anonymous Crawlers/Visitors, Internal Employees (EDR workstations), Developers, Privileged Admins, Service Accounts, CI/CD Runners, Security Agents, B2B Partners + 4 Threat Categories (`external_attacker`, `compromised_endpoint`, `insider_threat`, `compromised_service`) with collision-free hostnames, zone-aligned IPs, MACs, and EDR Agent IDs |
 | **V2 Realism & Threat Simulation** | Cross-hop correlation (`trace_id`, `X-Forwarded-For`), Diurnal traffic curves & gray-area SOC noise, session fingerprints (`session_id`/`tls_ja3`) & causal World State, graph-traversal dynamic attack paths with SG/NetworkPolicy port awareness, misconfig/CVE & Tier-0 Crown Jewel impact modeling, adaptive attacker evasion, cross-actor Stage-2 pivots, and multi-custom scenario YAML execution |
 | **Streaming & 13 Export Formats** | Bounded-memory 64-way external merge sort (`O(chunk_size)` RAM) or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), `wazuh`, `windows_event` (Security/Sysmon), `nginx`, `firewall` (PAN-OS), and `native` auto-router (`--strip-labels` supported across all formats) |
-| **Live SIEM Lab & Wazuh Virtual Agent Fleet** | Real-time continuous streaming into Syslog UDP/TCP, Splunk HEC, OpenSearch `_bulk`, or native **Wazuh 4.x Virtual Agent Fleet (`1515/tcp` TLS enrollment + `1514/tcp|udp` AES-256-CBC)** appearing as `Active` agents inside Wazuh `Endpoints` with live attack injection, Active Response webhook & native `#!-execd` auto-blocking |
-| **Shift-Left CI/CD Security Gate (`archsim audit`)** | Deterministic architecture & BFS attack-path security auditing outputting GitHub PR **Markdown**, **SARIF v2.1.0** (Code Scanning), or JSON with `--fail-on` exit-code gating (`0` pass / `2` fail) and optional LLM remediation summary |
+| **Live SIEM Lab & Wazuh Virtual Agent Fleet** | Real-time continuous streaming into Syslog UDP/TCP, Splunk HEC, OpenSearch `_bulk`, or native **Wazuh 4.x Virtual Agent Fleet (`1515/tcp` TLS enrollment + `1514/tcp|udp` AES-256-CBC)** appearing as `Active` agents inside Wazuh `Endpoints`, with **Blind Purple-Team Drill Mode**, Answer Key scorecard, one-click feed mitigation, saved settings, and **Wazuh XML / Sigma YAML** rule generation |
+| **Shift-Left CI/CD Security Gate (`archsim audit`)** | Deterministic architecture & BFS attack-path security auditing outputting GitHub PR **Markdown** (with IaC fix snippets), **SARIF v2.1.0** (Code Scanning), or JSON with `--fail-on` exit-code gating (`0` pass / `2` fail), plus a dedicated **Security Audit** dashboard view |
 | **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` (`GET /` + `/static/*`) with Live SIEM Lab, AI Refine (natural-language topology/scenario partial edits), compatibility auto-remap, pre-export format preview, device-role & fleet-scaled SVG topology graph, MITRE heatmap, and multi-provider runtime LLM switcher |
 
 ---
@@ -78,7 +78,7 @@ docker compose --profile demo-siem up --build -d
 
 ---
 
-## CLI Reference (All 8 Commands)
+## CLI Reference (All 9 Commands)
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
@@ -88,7 +88,8 @@ docker compose --profile demo-siem up --build -d
 | `archsim replay` | Stream/replay simulated logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
 | `archsim live` | Run continuous real-time log streaming (incl. native `wazuh-agent` fleet) & attack injection | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515 --no-llm` |
 | `archsim audit` | Shift-Left CI/CD architecture & attack-path audit (`markdown`, `sarif`, `json`) | `.venv/bin/archsim audit examples/aws_infra.tf --format sarif --fail-on high --no-llm` |
-| `archsim catalog` | List scale presets (`tiny`–`enterprise`) and 10 built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
+| `archsim rules` | Generate topology- & scenario-tailored **Wazuh Custom Rules XML** and **Sigma YAML** | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --out ./rules_out --no-llm` |
+| `archsim catalog` | List scale presets (`tiny`–`enterprise`) and 10+ built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
 | `archsim serve` | Launch FastAPI server + SOC Web Dashboard (`/`) + OpenAPI Docs (`/docs`) | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |
 
 Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multiplier`, `--threat-ratio`, `--scenario`, `--custom-scenario`, `--scenario-prompt`, `--duration`, `--events-per-actor`, `--volume`, `--format` (`json|ndjson|ocsf|syslog|cef|cloudtrail|okta|crowdstrike|wazuh|windows_event|nginx|firewall|native`), `--strip-labels`, `--unsorted`, `--seed`, `--llm/--no-llm`, `--strict-llm`.
@@ -115,8 +116,9 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | `POST /api/v1/simulate/stream` | Bounded-memory streaming NDJSON/OCSF/Native/Syslog/CEF/JSON response |
 | `POST /api/v1/export/preview` | Preview 1–5 real formatted log records before export or SIEM replay |
 | `POST /api/v1/replay` | Stream simulated telemetry directly into Syslog UDP/TCP, Splunk HEC, or OpenSearch |
-| `POST /api/v1/audit` | Run Shift-Left security & attack-path audit (`json`, `markdown`, `sarif`) |
-| `GET/POST /api/v1/live/*` | Live SIEM Lab session lifecycle (`start`, `stop`, `status`, `inject`, `actions`, `ground-truth`, `wazuh/test`) |
+| `POST /api/v1/audit` | Run Shift-Left security & attack-path audit (`json`, `markdown`, `sarif`, IaC fix snippets) |
+| `POST /api/v1/rules/generate` | Generate topology- & scenario-tailored Wazuh Custom Rules XML & Sigma YAML |
+| `GET/POST /api/v1/live/*` | Live SIEM Lab session lifecycle (`start`, `stop`, `status`, `inject`, `reinject`, `drill/start`, `drill/stop`, `actions`, `answer-key`, `wazuh/test`) |
 | `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, and persistent local config (`0600`) |
 | `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies and custom scenarios store (`~/.archsim/workspace/`) |
 

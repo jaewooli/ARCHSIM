@@ -26,17 +26,32 @@ def test_rules_gen_builtin_enterprise_and_k8s_xml_sigma_valid() -> None:
         assert res.rule_count >= 1
         assert len(res.scenarios_covered) >= 1
 
-        # Validate Wazuh XML well-formedness & parent rule linkage
+        # Validate Wazuh XML well-formedness & wire-format decoder alignment
         root = ET.fromstring(res.wazuh_xml)
         assert root.tag == "group"
         rule_elems = root.findall("rule")
         assert len(rule_elems) == res.rule_count + 1
         assert rule_elems[0].attrib["id"] == "100600"
-        for elem in rule_elems[1:]:
-            if_sid = elem.find("if_sid")
-            assert if_sid is not None and if_sid.text == "100600"
+        by_id = {e.attrib["id"]: e for e in rule_elems[1:]}
+        for r in res.rules:
+            elem = by_id[r.rule_id]
             desc = elem.find("description")
             assert desc is not None and desc.text
+            loc = elem.find("location")
+            if_sid = elem.find("if_sid")
+            if r.log_source in ("waf", "http_access"):
+                assert loc is not None and loc.text == "/var/log/nginx/access.log"
+                assert if_sid is None
+            elif r.log_source == "firewall":
+                assert loc is not None and loc.text == "/var/log/paloalto.log"
+                assert if_sid is None
+            elif r.log_source == "ssh_auth":
+                assert loc is not None and loc.text == "/var/log/auth.log"
+                assert if_sid is None
+            else:
+                assert if_sid is not None and if_sid.text == "100600"
+                ls_field = elem.find("field[@name='log_source']")
+                assert ls_field is not None and ls_field.text
 
         # Validate Sigma multi-document YAML structure
         docs = [d for d in yaml.safe_load_all(res.sigma_yaml) if d is not None]

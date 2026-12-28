@@ -659,8 +659,10 @@
         }
         const dlW = $('btn-live-rules-dl-wazuh');
         const dlS = $('btn-live-rules-dl-sigma');
+        const cpBtn = $('btn-live-rules-copy');
         if (dlW) dlW.disabled = !res.wazuh_xml;
         if (dlS) dlS.disabled = !res.sigma_yaml;
+        if (cpBtn) cpBtn.disabled = !(res.wazuh_xml || res.sigma_yaml);
         renderRulesPreview();
         showLiveMsg(true, `Generated ${res.rule_count} tailored Wazuh XML + Sigma YAML detection rules.`);
       } catch (err) {
@@ -731,6 +733,26 @@
           downloadTextFile('archsim_sigma_rules.yml', lastRulesPack.sigma_yaml, 'application/x-yaml');
         }
       });
+      $('btn-live-rules-copy').addEventListener('click', async () => {
+        if (!lastRulesPack) return;
+        const text = activeRulesTab === 'sigma' ? (lastRulesPack.sigma_yaml || '') : (lastRulesPack.wazuh_xml || '');
+        if (!text) return;
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            await navigator.clipboard.writeText(text);
+          } else {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            document.body.appendChild(ta);
+            ta.select();
+            document.execCommand('copy');
+            document.body.removeChild(ta);
+          }
+          showLiveMsg(true, t('live.rules_copied'));
+        } catch (err) {
+          showLiveMsg(false, err.message || String(err));
+        }
+      });
       $('btn-live-rules-tab-wazuh').addEventListener('click', () => {
         activeRulesTab = 'wazuh';
         renderRulesPreview();
@@ -753,12 +775,19 @@
       stopPolling();
     }
 
+    function refreshLanguage() {
+      if (lastStatus) {
+        renderLiveStatus(lastStatus);
+      }
+    }
+
     return {
       wireLiveLab,
       syncScenarioOptions,
       onViewActivated,
       onViewDeactivated,
       pollLiveStatus,
+      refreshLanguage,
     };
   };
 })(window);

@@ -183,7 +183,7 @@
         use_llm: Boolean(llmEl && llmEl.checked && !autoTriggered),
         artifact_uri: (state.architecture && state.architecture.name) || 'architecture',
       };
-      const contentKey = `${body.format}|${body.fail_on}|${content}`;
+      const contentKey = `${body.format}|${body.fail_on}|${body.use_llm}|${content}`;
       showStatus(true, t('audit.running'));
       try {
         const res = await apiJson('/api/v1/audit', {
@@ -273,10 +273,17 @@
       const archEl = $('arch-input');
       const fmtEl = $('input-format');
       const failOnEl = $('audit-fail-on');
+      const llmEl = $('audit-use-llm');
       const content = archEl ? archEl.value.trim() : '';
-      const key = `${fmtEl ? fmtEl.value : 'auto'}|${failOnEl ? failOnEl.value : 'high'}|${content}`;
+      const key = `${fmtEl ? fmtEl.value : 'auto'}|${failOnEl ? failOnEl.value : 'high'}|${Boolean(llmEl && llmEl.checked)}|${content}`;
       if (content && (!lastReport || lastContentKey !== key)) {
         runAudit(true);
+      }
+    }
+
+    function refreshLanguage() {
+      if (lastReport) {
+        renderReport(lastReport);
       }
     }
 
@@ -284,6 +291,7 @@
       wireAuditView,
       onViewActivated,
       runAudit,
+      refreshLanguage,
     };
   };
 })(window);

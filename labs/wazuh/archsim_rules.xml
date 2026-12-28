@@ -16,7 +16,7 @@
   <rule id="100501" level="3">
     <if_sid>100500</if_sid>
     <field name="outcome">^allowed$|^success$|^info$</field>
-    <description>ArchSim: baseline allowed event ($(event_type) on $(target_component)).</description>
+    <description>ArchSim: baseline allowed event ($(event_type) on $(dst_component)).</description>
     <group>baseline,</group>
   </rule>
 

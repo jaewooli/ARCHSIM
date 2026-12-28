@@ -342,7 +342,18 @@ def _check_component_misconfigs(
             )
         )
 
-    if meta.get("privileged") is True or meta.get("run_as_root") is True or meta.get("host_network") is True:
+    raw_risks = meta.get("security_risks")
+    risks: set[str] = (
+        {str(x).lower() for x in raw_risks}
+        if isinstance(raw_risks, (list, tuple, set))
+        else set()
+    )
+    if (
+        meta.get("privileged") is True
+        or meta.get("run_as_root") is True
+        or meta.get("host_network") is True
+        or bool(risks & {"privileged", "run_as_root", "host_network", "host_pid"})
+    ):
         risky_comp_ids.add(comp.id)
         findings.append(
             AuditFinding(
@@ -353,7 +364,7 @@ def _check_component_misconfigs(
                 category="misconfiguration",
                 description=(
                     f"Workload '{comp.id}' runs with elevated container/host privileges "
-                    "(privileged/run_as_root/host_network)."
+                    "(privileged/run_as_root/host_network/host_pid)."
                 ),
                 remediation=(
                     "Drop privileged/hostNetwork flags, set runAsNonRoot: true, and enforce "
@@ -364,6 +375,7 @@ def _check_component_misconfigs(
                     "privileged": meta.get("privileged"),
                     "run_as_root": meta.get("run_as_root"),
                     "host_network": meta.get("host_network"),
+                    "security_risks": sorted(risks),
                 },
                 fix_snippet=(
                     f"# Kubernetes Pod securityContext ({comp.id})\n"
@@ -377,6 +389,69 @@ def _check_component_misconfigs(
                     f"        allowPrivilegeEscalation: false\n"
                     f"        capabilities:\n"
                     f"          drop: [\"ALL\"]"
+                ),
+            )
+        )
+
+    if "docker_sock" in risks or "docker_sock_mount" in comp.vulnerabilities:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-006",
+                severity="critical",
+                title=f"Host Docker socket mounted into '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Workload '{comp.id}' mounts /var/run/docker.sock, enabling trivial container "
+                    "escape to full host root control."
+                ),
+                remediation=(
+                    "Remove the /var/run/docker.sock mount and use rootless builds (BuildKit/Kaniko) "
+                    "or a narrowly scoped Docker socket proxy."
+                ),
+                mitre_techniques=["T1611"],
+                evidence={"security_risks": sorted(risks), "vulnerabilities": list(comp.vulnerabilities)},
+                fix_snippet=(
+                    f"# Remove docker.sock volume mount from {comp.id}\n"
+                    f"services:\n"
+                    f"  {comp.id}:\n"
+                    f"    volumes: [] # Do NOT mount /var/run/docker.sock\n"
+                    f"    security_opt:\n"
+                    f"      - no-new-privileges:true"
+                ),
+            )
+        )
+
+    if comp.tags.get("rbac_overprivileged") == "true" or bool(meta.get("overprivileged_bindings")):
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-007",
+                severity="high",
+                title=f"Over-privileged Kubernetes RBAC binding on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Component '{comp.id}' is associated with overly permissive RBAC Role/ClusterRole "
+                    "bindings (e.g. wildcard verbs/resources or cluster-admin)."
+                ),
+                remediation=(
+                    "Replace ClusterRoleBinding/wildcard rules with namespace-scoped Roles granting "
+                    "only the minimum required verbs and resources."
+                ),
+                mitre_techniques=["T1078.004"],
+                evidence={"rbac_overprivileged": comp.tags.get("rbac_overprivileged")},
+                fix_snippet=(
+                    f"# Least-privilege Kubernetes Role example ({comp.id})\n"
+                    f"apiVersion: rbac.authorization.k8s.io/v1\n"
+                    f"kind: Role\n"
+                    f"metadata:\n"
+                    f"  name: {comp.id}-readonly\n"
+                    f"rules:\n"
+                    f"  - apiGroups: [\"\"]\n"
+                    f"    resources: [\"configmaps\"]\n"
+                    f"    verbs: [\"get\", \"list\"]"
                 ),
             )
         )
@@ -482,6 +557,12 @@ def _check_attack_paths(
 ) -> list[AttackPathSummary]:
     topo = TopologyContext(spec)
     raw_paths = find_attack_paths(topo, max_hops=5)
+    barrier_protected_ids: set[str] = {
+        edge.target
+        for comp in spec.components
+        if comp.type in _INSPECTION_BARRIER_TYPES
+        for edge in topo.outgoing_edges.get(comp.id, [])
+    }
     seen_pairs: set[tuple[str, str]] = set()
     summaries: list[AttackPathSummary] = []
 
@@ -500,7 +581,10 @@ def _check_attack_paths(
             if edge is not None
         ]
         crown = _is_crown_jewel(end_comp)
-        has_barrier = any(comp.type in _INSPECTION_BARRIER_TYPES for comp, _ in path)
+        has_barrier = (
+            any(comp.type in _INSPECTION_BARRIER_TYPES for comp, _ in path)
+            or start_comp.id in barrier_protected_ids
+        )
         has_risky_node = any(comp.id in risky_comp_ids for comp, _ in path)
 
         path_risk = 30
@@ -560,7 +644,16 @@ def _check_attack_paths(
                     )
                 )
             elif len(hops) >= 3:
-                sev: AuditSeverity = "high" if has_risky_node else "medium"
+                sev: AuditSeverity
+                if has_risky_node:
+                    sev = "high"
+                    suffix = " via vulnerable/misconfigured nodes."
+                elif not has_barrier:
+                    sev = "medium"
+                    suffix = " without WAF/Firewall/API Gateway mediation."
+                else:
+                    sev = "info"
+                    suffix = " (mediated by perimeter security controls)."
                 findings.append(
                     AuditFinding(
                         rule_id="ARCHSIM-PATH-002",
@@ -570,15 +663,19 @@ def _check_attack_paths(
                         category="attack_path",
                         description=(
                             f"Reachable path '{chain_str}' (ports: {ports_str}) connects '{start_comp.id}' "
-                            f"to Crown Jewel '{end_comp.id}'"
-                            + (" via vulnerable/misconfigured nodes." if has_risky_node else ".")
+                            f"to Crown Jewel '{end_comp.id}'{suffix}"
                         ),
                         remediation=(
                             "Patch intermediate vulnerabilities, enforce least-privilege NetworkPolicies, "
                             "and monitor lateral transitions in SIEM."
                         ),
                         mitre_techniques=["T1021", "T1190"],
-                        evidence={"hops": hops, "ports": ports, "has_risky_node": has_risky_node},
+                        evidence={
+                            "hops": hops,
+                            "ports": ports,
+                            "has_risky_node": has_risky_node,
+                            "has_barrier": has_barrier,
+                        },
                     )
                 )
 

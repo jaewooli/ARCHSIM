@@ -232,6 +232,8 @@
     renderCustomScenarioBar();
     renderWorkspaceSelectors();
     renderSimVerifyPill(state.lastSimVerify);
+    if (liveLab && liveLab.refreshLanguage) liveLab.refreshLanguage();
+    if (auditView && auditView.refreshLanguage) auditView.refreshLanguage();
     if (state.tourActive) renderTourStep();
     if (state.selectedEventIdx === null) {
       $('event-detail-pre').textContent = t('events.select_row');

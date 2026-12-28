@@ -320,3 +320,44 @@ def test_audit_cli_exit_codes_and_output_file(tmp_path: Path) -> None:
         assert res_tf.exit_code == 0
         tf_data = json.loads(res_tf.stdout)
         assert tf_data["component_count"] >= 1
+
+
+def test_audit_k8s_docker_risks_and_hardened_calibration() -> None:
+    spec = ArchitectureSpec(
+        name="ContainerRisks",
+        components=[
+            InfraComponent(
+                id="ci-runner",
+                name="Build Runner",
+                type=AssetType.CICD,
+                zone=NetworkZone.MANAGEMENT,
+                exposure="internal",
+                metadata={"security_risks": ["docker_sock", "host_pid"]},
+                log_sources=[LogSourceType.CICD_AUDIT],
+            ),
+            InfraComponent(
+                id="k8s-cp",
+                name="K8s API",
+                type=AssetType.KUBERNETES,
+                zone=NetworkZone.PRIVATE_APP,
+                exposure="internal",
+                tags={"rbac_overprivileged": "true"},
+                log_sources=[LogSourceType.K8S_AUDIT],
+            ),
+        ],
+    )
+    report = run_architecture_audit(spec, fail_on="high", use_llm=False)
+    rids = {f.rule_id for f in report.findings}
+    assert "ARCHSIM-MISC-004" in rids
+    assert "ARCHSIM-MISC-006" in rids
+    assert "ARCHSIM-MISC-007" in rids
+    assert report.passed is False
+
+    from archsim.parsers import parse_architecture_path
+
+    ent_path = Path("examples/enterprise_saas.yaml")
+    if ent_path.is_file():
+        ent = parse_architecture_path(ent_path, use_llm=False)
+        ent_rep = run_architecture_audit(ent, fail_on="medium", use_llm=False)
+        assert ent_rep.risk_score <= 15
+        assert ent_rep.passed is True

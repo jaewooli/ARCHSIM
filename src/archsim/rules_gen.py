@@ -308,14 +308,23 @@ def _render_wazuh_xml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary],
     ]
 
     for r in rules:
-        src_re = f"^{re.escape(r.log_source)}$"
         match_expr = "|".join(_regex_escape_pattern(p) for p in r.match_patterns)
         lines.append(f'  <rule id="{xml_escape(r.rule_id)}" level="{r.wazuh_level}">')
-        lines.append(f"    <if_sid>{base_rule_id}</if_sid>")
-        lines.append(f'    <field name="log_source">{xml_escape(src_re)}</field>')
-        if r.target_components:
-            comp_re = "^(" + "|".join(re.escape(c) for c in r.target_components) + ")$"
-            lines.append(f'    <field name="dst_component">{xml_escape(comp_re)}</field>')
+        if r.log_source in ("waf", "http_access"):
+            lines.append("    <decoded_as>web-accesslog</decoded_as>")
+            lines.append("    <location>/var/log/nginx/access.log</location>")
+        elif r.log_source == "firewall":
+            lines.append("    <location>/var/log/paloalto.log</location>")
+        elif r.log_source == "ssh_auth":
+            lines.append("    <decoded_as>sshd</decoded_as>")
+            lines.append("    <location>/var/log/auth.log</location>")
+        else:
+            src_re = f"^{re.escape(r.log_source)}$"
+            lines.append(f"    <if_sid>{base_rule_id}</if_sid>")
+            lines.append(f'    <field name="log_source">{xml_escape(src_re)}</field>')
+            if r.target_components:
+                comp_re = "^(" + "|".join(re.escape(c) for c in r.target_components) + ")$"
+                lines.append(f'    <field name="dst_component">{xml_escape(comp_re)}</field>')
         if match_expr:
             lines.append(f"    <match>{xml_escape(match_expr)}</match>")
         lines.append(f"    <description>{xml_escape(f'ArchSim [{r.scenario_id}]: {r.title}')}</description>")
