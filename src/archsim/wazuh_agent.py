@@ -632,6 +632,11 @@ class VirtualWazuhAgent:
             self._drain_incoming(wait_seconds=0.0, raise_on_err=False)
         return sent
 
+    def drain_incoming(self) -> None:
+        """Non-blockingly drain any inbound manager frames (e.g. ``#!-execd`` Active Response)."""
+        with self._lock:
+            self._drain_incoming(wait_seconds=0.0, raise_on_err=False)
+
     def send_log_message(self, msg_bytes: bytes) -> int:
         sent = self._send_raw(msg_bytes)
         with self._lock:
@@ -856,6 +861,10 @@ class WazuhAgentFleetSink(TelemetrySink):
                 failed += 1
                 if len(errors) < 5:
                     errors.append(str(exc))
+        with self._lock:
+            active_agents = list(self._agents)
+        for ag in active_agents:
+            ag.drain_incoming()
         return total_bytes, failed, errors
 
     def agent_summary(self) -> dict[str, Any]:

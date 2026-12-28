@@ -289,8 +289,15 @@ def _select_compatible_builtins(spec: ArchitectureSpec) -> list[str]:
     return selected
 
 
-def _render_wazuh_xml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary], base_rule_id: int) -> str:
+def _render_wazuh_xml(
+    spec: ArchitectureSpec,
+    rules: list[GeneratedRuleSummary],
+    base_rule_id: int,
+    *,
+    parent_rule_id: int | None = None,
+) -> str:
     safe_arch = xml_escape(spec.name).replace("--", "-")
+    effective_parent = parent_rule_id if parent_rule_id is not None else base_rule_id
     lines = [
         "<!--",
         f"  ArchSim Generated Wazuh Custom Rules for: {safe_arch}",
@@ -299,13 +306,18 @@ def _render_wazuh_xml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary],
         "-->",
         '<group name="archsim,custom_detection,">',
         "",
-        f'  <rule id="{base_rule_id}" level="0">',
-        "    <decoded_as>json</decoded_as>",
-        "    <location>/var/log/archsim</location>",
-        f"    <description>ArchSim ({safe_arch}): base synthetic telemetry parent rule.</description>",
-        "  </rule>",
-        "",
     ]
+    if parent_rule_id is None:
+        lines.extend(
+            [
+                f'  <rule id="{base_rule_id}" level="0">',
+                "    <decoded_as>json</decoded_as>",
+                "    <location>/var/log/archsim</location>",
+                f"    <description>ArchSim ({safe_arch}): base synthetic telemetry parent rule.</description>",
+                "  </rule>",
+                "",
+            ]
+        )
 
     for r in rules:
         match_expr = "|".join(_regex_escape_pattern(p) for p in r.match_patterns)
@@ -320,8 +332,9 @@ def _render_wazuh_xml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary],
             lines.append("    <location>/var/log/auth.log</location>")
         else:
             src_re = f"^{re.escape(r.log_source)}$"
-            lines.append(f"    <if_sid>{base_rule_id}</if_sid>")
+            lines.append(f"    <if_sid>{effective_parent}</if_sid>")
             lines.append(f'    <field name="log_source" type="pcre2">{xml_escape(src_re)}</field>')
+            lines.append('    <field name="severity" type="pcre2">^(medium|high|critical)$</field>')
             if r.target_components:
                 comp_re = "^(" + "|".join(re.escape(c) for c in r.target_components) + ")$"
                 lines.append(f'    <field name="dst_component" type="pcre2">{xml_escape(comp_re)}</field>')
@@ -393,6 +406,7 @@ def generate_detection_rules(
     scenario_ids: list[str] | None = None,
     custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
     base_rule_id: int = 100600,
+    parent_rule_id: int | None = None,
 ) -> RulesGenerationResult:
     """Generate topology- & scenario-tailored Wazuh Custom Rules XML and Sigma YAML."""
     custom_map = dict(custom_scenarios or {})
@@ -470,7 +484,7 @@ def generate_detection_rules(
                 )
             )
 
-    wazuh_xml = _render_wazuh_xml(spec, rules, base_rule_id)
+    wazuh_xml = _render_wazuh_xml(spec, rules, base_rule_id, parent_rule_id=parent_rule_id)
     sigma_yaml = _render_sigma_yaml(spec, rules)
     return RulesGenerationResult(
         architecture_name=spec.name,

@@ -849,6 +849,13 @@ def cmd_rules(
         max=120000,
         help="Starting Wazuh custom rule ID.",
     ),
+    parent_rule_id: int | None = typer.Option(
+        None,
+        "--parent-rule-id",
+        min=100000,
+        max=120000,
+        help="Attach generated JSON rules to an existing parent rule ID (e.g. 100500) to avoid shadowing.",
+    ),
     out: Path | None = typer.Option(
         None,
         "--out",
@@ -877,6 +884,7 @@ def cmd_rules(
         scenario_ids=scenario or None,
         custom_scenarios=custom_map or None,
         base_rule_id=base_rule_id,
+        parent_rule_id=parent_rule_id,
     )
 
     if out is not None:

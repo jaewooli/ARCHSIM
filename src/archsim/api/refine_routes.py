@@ -1296,6 +1296,7 @@ class RulesGenerateRequest(BaseModel):
     custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
     rule_format: RuleFormat = "both"
     base_rule_id: int = Field(default=100600, ge=100000, le=120000)
+    parent_rule_id: int | None = Field(default=None, ge=100000, le=120000)
 
 
 @router.post("/rules/generate")
@@ -1317,6 +1318,7 @@ def api_rules_generate(req: RulesGenerateRequest) -> dict[str, Any]:
         scenario_ids=req.scenario_ids or None,
         custom_scenarios=custom_map or None,
         base_rule_id=req.base_rule_id,
+        parent_rule_id=req.parent_rule_id,
     )
     payload: dict[str, Any] = {
         "architecture_name": res.architecture_name,

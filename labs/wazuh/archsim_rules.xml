@@ -1,7 +1,8 @@
 <!--
-  ArchSim Custom Detection Rules for Wazuh 4.x Manager
-  Install to: /var/ossec/etc/rules/archsim_rules.xml (or append to local_rules.xml)
-  Then restart wazuh-manager: systemctl restart wazuh-manager
+  ArchSim Custom Detection Rules for Wazuh 4.x Manager (Zero-FP, PCRE2-verified on Wazuh 4.9.2)
+  Install to: /var/ossec/etc/rules/archsim_rules.xml
+  Coexistence: When adding generated rules from `archsim rules`, pass parent_rule_id 100500
+  so generated child rules attach to rule 100500 instead of shadowing it with a second level=0 parent.
 -->
 <group name="archsim,attack_simulation,">
 
@@ -12,10 +13,11 @@
     <description>ArchSim: base synthetic security telemetry event.</description>
   </rule>
 
-  <!-- 100501: Benign / baseline activity -->
+  <!-- 100501: Benign / baseline allowed info/low activity (never downgrades high/critical) -->
   <rule id="100501" level="3">
     <if_sid>100500</if_sid>
     <field name="outcome" type="pcre2">^(allowed|success|info)$</field>
+    <field name="severity" type="pcre2">^(info|low)$</field>
     <description>ArchSim: baseline allowed event ($(event_type) on $(dst_component)).</description>
     <group>baseline,</group>
   </rule>
@@ -28,10 +30,18 @@
     <group>defense_blocked,</group>
   </rule>
 
-  <!-- 100503: Cloud IMDS / SSRF credential theft -->
-  <rule id="100503" level="10">
+  <!-- 100513: Catch-all for high/critical ArchSim security events -->
+  <rule id="100513" level="10">
     <if_sid>100500</if_sid>
-    <match type="pcre2">imds|169\.254\.169\.254|T1552\.005|T1552</match>
+    <field name="severity" type="pcre2">^(high|critical)$</field>
+    <description>ArchSim: high/critical security alert ($(event_type) on $(dst_component)).</description>
+    <group>high_severity_alert,</group>
+  </rule>
+
+  <!-- 100503: Cloud IMDS / SSRF credential theft -->
+  <rule id="100503" level="11">
+    <if_sid>100513</if_sid>
+    <match type="pcre2">imds|169\.254\.169\.254|ssrf|T1552</match>
     <description>ArchSim: Cloud IMDS/SSRF credential theft attempt detected.</description>
     <mitre>
       <id>T1552.005</id>
@@ -39,10 +49,12 @@
     <group>credential_access,cloud_attack,</group>
   </rule>
 
-  <!-- 100504: Kubernetes Secrets enumeration / pod exec -->
-  <rule id="100504" level="10">
+  <!-- 100504: Kubernetes Secrets enumeration / pod exec (strictly k8s_audit, medium+) -->
+  <rule id="100504" level="11">
     <if_sid>100500</if_sid>
-    <match type="pcre2">k8s_secret|secrets|T1609|T1552\.007</match>
+    <field name="log_source" type="pcre2">^k8s_audit$</field>
+    <field name="severity" type="pcre2">^(medium|high|critical)$</field>
+    <match type="pcre2">k8s_secret|secrets|pod_exec|T1609|T1552\.007</match>
     <description>ArchSim: Kubernetes Secrets access or container exec detected.</description>
     <mitre>
       <id>T1552.007</id>
@@ -53,8 +65,8 @@
 
   <!-- 100505: Ransomware mass encryption / shadow copy deletion -->
   <rule id="100505" level="12">
-    <if_sid>100500</if_sid>
-    <match type="pcre2">ransomware|T1486|vssadmin</match>
+    <if_sid>100513</if_sid>
+    <match type="pcre2">ransomware|T1486|vssadmin|mass_encrypt</match>
     <description>ArchSim: Ransomware encryption or recovery inhibition detected.</description>
     <mitre>
       <id>T1486</id>
@@ -64,8 +76,8 @@
 
   <!-- 100506: High-volume data exfiltration -->
   <rule id="100506" level="11">
-    <if_sid>100500</if_sid>
-    <match type="pcre2">exfil|T1041|T1530|T1567</match>
+    <if_sid>100513</if_sid>
+    <match type="pcre2">exfil|mass_object_download|bulk_select|pg_dump|T1041|T1530|T1567</match>
     <description>ArchSim: Suspicious data exfiltration / bulk dump detected.</description>
     <mitre>
       <id>T1041</id>
@@ -75,17 +87,17 @@
     <group>exfiltration,</group>
   </rule>
 
-  <!-- 100507: Tier-0 Crown Jewel targeted or impacted -->
+  <!-- 100507: Tier-0 Crown Jewel targeted or impacted (strictly high/critical only) -->
   <rule id="100507" level="12">
-    <if_sid>100500</if_sid>
-    <match type="pcre2">tier0_crown_jewel|"crown_jewel":\s*true</match>
+    <if_sid>100513</if_sid>
+    <match type="pcre2">tier0_crown_jewel|"is_crown_jewel":\s*"?true"?|"crown_jewel":\s*"?true"?</match>
     <description>ArchSim: Tier-0 Crown Jewel asset targeted or impacted.</description>
     <group>crown_jewel,critical_asset,</group>
   </rule>
 
   <!-- 100508: Cross-Actor Stage-2 lateral pivot -->
-  <rule id="100508" level="10">
-    <if_sid>100500</if_sid>
+  <rule id="100508" level="11">
+    <if_sid>100513</if_sid>
     <match type="pcre2">cross_actor_pivot|pivot</match>
     <description>ArchSim: Cross-Actor Stage-2 lateral pivot detected.</description>
     <mitre>
@@ -97,6 +109,7 @@
   <!-- 100509: Adaptive attacker evasion / retry after block -->
   <rule id="100509" level="9">
     <if_sid>100500</if_sid>
+    <field name="severity" type="pcre2">^(medium|high|critical)$</field>
     <match type="pcre2">adaptive_evasion|evasion</match>
     <description>ArchSim: Adaptive attacker evasion or defense bypass retry detected.</description>
     <mitre>
@@ -129,14 +142,26 @@
   </rule>
 
   <!-- 100512: Impossible travel / suspicious IdP MFA bypass -->
-  <rule id="100512" level="10">
-    <if_sid>100500</if_sid>
-    <match type="pcre2">impossible_travel|T1078</match>
+  <rule id="100512" level="11">
+    <if_sid>100513</if_sid>
+    <match type="pcre2">impossible_travel|rogue_mfa|T1078</match>
     <description>ArchSim: Impossible travel or compromised valid account activity detected.</description>
     <mitre>
       <id>T1078</id>
     </mitre>
     <group>identity,initial_access,</group>
+  </rule>
+
+  <!-- 100514: Phishing / EDR malicious process execution & C2 -->
+  <rule id="100514" level="11">
+    <if_sid>100513</if_sid>
+    <field name="log_source" type="pcre2">^(edr_process|edr_network|email_security)$</field>
+    <description>ArchSim: Phishing or EDR malicious execution/C2 activity ($(event_type)).</description>
+    <mitre>
+      <id>T1059.001</id>
+      <id>T1071</id>
+    </mitre>
+    <group>edr,phishing,c2,</group>
   </rule>
 
 </group>

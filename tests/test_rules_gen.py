@@ -144,3 +144,20 @@ def test_rules_cli_formats_and_out_dir(tmp_path: Path) -> None:
     assert r_dir.exit_code == 0, r_dir.output
     assert (out_dir / "archsim_generated_rules.xml").is_file()
     assert (out_dir / "archsim_sigma_rules.yml").is_file()
+
+
+def test_rules_gen_parent_rule_id_coexistence_mode() -> None:
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    res = generate_detection_rules(spec, base_rule_id=100600, parent_rule_id=100500)
+    root = ET.fromstring(res.wazuh_xml)
+    rule_elems = root.findall("rule")
+    # No duplicate level=0 parent rule emitted when parent_rule_id is specified
+    assert len(rule_elems) == res.rule_count
+    assert all(e.attrib["id"] != "100600" for e in rule_elems)
+    json_children = [e for e in rule_elems if e.find("if_sid") is not None]
+    assert json_children
+    for child in json_children:
+        if_sid = child.find("if_sid")
+        assert if_sid is not None and if_sid.text == "100500"
+        sev_field = child.find("field[@name='severity']")
+        assert sev_field is not None and sev_field.attrib.get("type") == "pcre2"
