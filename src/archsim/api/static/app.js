@@ -44,6 +44,7 @@
     graph: 'Operations / <strong>Asset Graph</strong>',
     events: 'Operations / <strong>Events &amp; Traffic</strong>',
     mitre: 'Operations / <strong>MITRE Matrix</strong>',
+    audit: 'Operations / <strong>Security Audit</strong>',
     scope: 'Workspace / <strong>Topology &amp; Scope</strong>',
   };
 
@@ -159,6 +160,7 @@
   };
 
   let liveLab = null;
+  let auditView = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -316,6 +318,9 @@
     });
     if (viewName === 'live' && liveLab) {
       liveLab.onViewActivated();
+    }
+    if (viewName === 'audit' && auditView) {
+      auditView.onViewActivated();
     }
     if (viewName === 'graph') {
       requestAnimationFrame(() => {
@@ -854,6 +859,7 @@
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.graph')}`, run: () => switchView('graph') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.events')}`, run: () => switchView('events') },
       { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.mitre')}`, run: () => switchView('mitre') },
+      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.audit')}`, run: () => switchView('audit') },
       { kind: 'View', label: `${t('nav.group.workspace')} / ${t('nav.scope')}`, run: () => switchView('scope') },
     ];
     for (const ex of state.examples) {
@@ -1891,6 +1897,8 @@
     } = window.createArchSimReplayModal({ state, $, t, escapeHtml, apiJson, buildScalePayload });
     liveLab = window.createArchSimLiveLab({ state, $, t, escapeHtml, apiJson, buildScalePayload });
     liveLab.wireLiveLab();
+    auditView = window.createArchSimAuditView({ state, $, t, escapeHtml, apiJson });
+    auditView.wireAuditView();
     $('btn-replay-siem').addEventListener('click', openReplayModal);
     $('btn-replay-close').addEventListener('click', closeReplayModal);
     $('btn-replay-cancel').addEventListener('click', closeReplayModal);

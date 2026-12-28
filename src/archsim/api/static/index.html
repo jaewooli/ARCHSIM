@@ -81,6 +81,15 @@
           <span id="nav-badge-mitre" class="nav-badge">0</span>
         </button>
 
+        <button class="nav-item" data-view="audit" type="button">
+          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span data-i18n="nav.audit">Security Audit</span>
+          <span id="nav-badge-audit" class="nav-badge">-</span>
+        </button>
+
         <div class="nav-group-label" data-i18n="nav.group.workspace">WORKSPACE</div>
         <button class="nav-item" data-view="scope" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -685,6 +694,84 @@
           </div>
         </section>
 
+        <!-- VIEW: Shift-Left Security Audit & CI/CD Gate -->
+        <section id="view-audit" class="view-pane">
+          <section class="card" style="margin-bottom:14px;">
+            <div class="card-header">
+              <h2 data-i18n="audit.title">Shift-Left Security Audit &amp; CI/CD Gate</h2>
+              <span id="audit-gate-badge" class="mono live-state-badge">READY</span>
+            </div>
+            <div class="live-kpi-grid" style="margin-bottom:12px;">
+              <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="audit.kpi_risk">Risk Score</div><div id="audit-kpi-risk" class="mono live-mini-val">0/100</div></div>
+              <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="audit.kpi_crit">Critical / High</div><div id="audit-kpi-crit" class="mono live-mini-val">0</div></div>
+              <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="audit.kpi_med">Medium / Low</div><div id="audit-kpi-med" class="mono live-mini-val">0</div></div>
+              <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="audit.kpi_paths">Attack Paths</div><div id="audit-kpi-paths" class="mono live-mini-val">0</div></div>
+            </div>
+            <div style="display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;">
+              <div>
+                <label class="field-label" for="audit-fail-on" data-i18n="audit.fail_on">Fail Gate At</label>
+                <select id="audit-fail-on" class="input input-sm">
+                  <option value="critical">Critical</option>
+                  <option value="high" selected>High</option>
+                  <option value="medium">Medium</option>
+                  <option value="low">Low</option>
+                  <option value="none">None (Report Only)</option>
+                </select>
+              </div>
+              <label class="checkbox-label" style="margin-bottom:6px;">
+                <input id="audit-use-llm" type="checkbox">
+                <span data-i18n="audit.use_llm">Include AI Remediation Summary</span>
+              </label>
+              <button id="btn-audit-run" class="btn btn-primary btn-mini" type="button" data-i18n="audit.run">Run Security Audit</button>
+              <button id="btn-audit-copy-md" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="audit.copy_md">Copy PR Markdown</button>
+              <button id="btn-audit-dl-sarif" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="audit.dl_sarif">Download SARIF</button>
+              <button id="btn-audit-toggle-md" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="audit.toggle_md">Preview Markdown</button>
+            </div>
+            <div id="audit-status-msg" class="llm-modal-msg hidden" style="margin-top:10px;"></div>
+            <pre id="audit-md-preview" class="code-preview hidden mono" style="margin-top:10px;max-height:240px;overflow:auto;font-size:11px;padding:10px;border-radius:6px;border:1px solid var(--border);white-space:pre-wrap;"></pre>
+          </section>
+
+          <section id="audit-llm-card" class="card hidden" style="margin-bottom:14px;">
+            <div class="card-header">
+              <h2 data-i18n="audit.llm_title">AI Remediation Summary</h2>
+            </div>
+            <pre id="audit-llm-body" style="margin:0;white-space:pre-wrap;font-size:12px;line-height:1.5;font-family:inherit;"></pre>
+          </section>
+
+          <section class="card" style="margin-bottom:14px;">
+            <div class="card-header">
+              <h2 data-i18n="audit.paths_title">Discovered Attack Paths (BFS + SG/NetworkPolicy Ports)</h2>
+            </div>
+            <div id="audit-paths-list" style="font-size:12px;"></div>
+          </section>
+
+          <section class="card">
+            <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+              <h2 data-i18n="audit.findings_title">Security Findings &amp; IaC Fix Suggestions</h2>
+              <div id="audit-sev-filter" style="display:flex;gap:4px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-secondary btn-mini active" data-sev="all">All</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="critical">Critical</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="high">High</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="medium">Medium</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="low">Low</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="audit.col_sev">Severity</th>
+                    <th data-i18n="audit.col_rule">Rule</th>
+                    <th data-i18n="audit.col_target">Target</th>
+                    <th data-i18n="audit.col_detail">Finding &amp; Remediation</th>
+                  </tr>
+                </thead>
+                <tbody id="audit-findings-body"></tbody>
+              </table>
+            </div>
+          </section>
+        </section>
+
         <!-- VIEW 5: Topology & Scope Configuration Studio -->
         <section id="view-scope" class="view-pane">
           <div class="scope-grid">
@@ -1273,6 +1360,7 @@
   <script src="/static/js/llm_modal.js"></script>
   <script src="/static/js/replay_modal.js"></script>
   <script src="/static/js/live_lab.js"></script>
+  <script src="/static/js/audit_view.js"></script>
   <script src="/static/js/workspace.js"></script>
   <script src="/static/app.js"></script>
 </body>

@@ -185,6 +185,10 @@ def test_audit_vulnerable_topology_detects_all_classes() -> None:
     assert "ARCHSIM-PATH-001" in rule_ids
     assert report.risk_score == 100
 
+    by_rule = {f.rule_id: f for f in report.findings}
+    for rid in ("ARCHSIM-EXP-001", "ARCHSIM-MISC-001", "ARCHSIM-MISC-003", "ARCHSIM-MISC-004", "ARCHSIM-SG-001"):
+        assert by_rule[rid].fix_snippet, f"Expected fix_snippet on {rid}"
+
     pass_none = run_architecture_audit(_vulnerable_spec(), fail_on="none", use_llm=False)
     assert pass_none.passed is True
 
@@ -198,6 +202,8 @@ def test_audit_markdown_and_sarif_formats() -> None:
     assert "public-rds" in md
     assert "public-gateway -> public-rds" in md
     assert "[Crown Jewel]" in md
+    assert "<details>" in md
+    assert "aws_s3_bucket_public_access_block" in md
 
     sarif = format_audit_sarif(report, artifact_uri="infra/main.tf")
     assert sarif["version"] == "2.1.0"
@@ -210,6 +216,7 @@ def test_audit_markdown_and_sarif_formats() -> None:
         assert res["ruleId"] in rule_ids
         assert res["level"] in ("error", "warning", "note")
         assert res["locations"][0]["physicalLocation"]["artifactLocation"]["uri"] == "infra/main.tf"
+    assert any("fix_snippet" in r["properties"] for r in run["results"])
 
 
 def test_audit_api_endpoint_formats_and_validation() -> None:
@@ -253,6 +260,19 @@ edges: []
     assert res_sarif.status_code == 200
     assert res_sarif.json()["passed"] is True
     assert res_sarif.json()["sarif"]["version"] == "2.1.0"
+
+    res_combo = client.post(
+        "/api/v1/audit",
+        json={
+            "content": vuln_yaml,
+            "format": "topology",
+            "include_markdown": True,
+            "include_sarif": True,
+        },
+    )
+    assert res_combo.status_code == 200
+    combo = res_combo.json()
+    assert "markdown" in combo and "sarif" in combo and combo["sarif"]["version"] == "2.1.0"
 
 
 def test_audit_cli_exit_codes_and_output_file(tmp_path: Path) -> None:

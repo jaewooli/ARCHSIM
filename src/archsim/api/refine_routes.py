@@ -1248,6 +1248,8 @@ class AuditRequest(BaseModel):
     architecture: ArchitectureSpec | None = None
     fail_on: FailOnLevel = "high"
     output_format: Literal["json", "markdown", "sarif"] = "json"
+    include_markdown: bool = False
+    include_sarif: bool = False
     use_llm: bool = False
     artifact_uri: str = "architecture"
 
@@ -1277,9 +1279,9 @@ def api_audit(req: AuditRequest) -> dict[str, Any]:
         "attack_paths": [p.model_dump() for p in report.attack_paths],
         "llm_review": report.llm_review,
     }
-    if req.output_format == "markdown":
+    if req.output_format == "markdown" or req.include_markdown:
         payload["markdown"] = format_audit_markdown(report)
-    elif req.output_format == "sarif":
+    if req.output_format == "sarif" or req.include_sarif:
         payload["sarif"] = format_audit_sarif(report, artifact_uri=req.artifact_uri)
     return payload
 

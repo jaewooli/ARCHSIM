@@ -109,6 +109,7 @@ class AuditFinding(BaseModel):
     remediation: str
     mitre_techniques: list[str] = Field(default_factory=list)
     evidence: dict[str, Any] = Field(default_factory=dict)
+    fix_snippet: str | None = None
 
 
 class AttackPathSummary(BaseModel):
@@ -171,6 +172,16 @@ def _check_component_exposure_and_cves(
                 ),
                 mitre_techniques=["T1190", "T1530"],
                 evidence={"type": comp.type.value, "zone": comp.zone.value, "exposure": comp.exposure},
+                fix_snippet=(
+                    f"# Topology / Terraform remediation for {comp.id}\n"
+                    f"components:\n"
+                    f"  - id: {comp.id}\n"
+                    f"    type: {comp.type.value}\n"
+                    f"    zone: data\n"
+                    f"    exposure: restricted\n"
+                    f"# Terraform RDS example:\n"
+                    f"publicly_accessible = false"
+                ),
             )
         )
     elif comp.exposure == "public" and comp.type in _RESTRICTED_PUBLIC_MGMT_TYPES:
@@ -191,6 +202,13 @@ def _check_component_exposure_and_cves(
                 ),
                 mitre_techniques=["T1133", "T1190"],
                 evidence={"type": comp.type.value, "zone": comp.zone.value, "exposure": comp.exposure},
+                fix_snippet=(
+                    f"# Terraform EKS / Management endpoint hardening ({comp.id})\n"
+                    f"vpc_config {{\n"
+                    f"  endpoint_private_access = true\n"
+                    f"  endpoint_public_access  = false\n"
+                    f"}}"
+                ),
             )
         )
 
@@ -218,6 +236,12 @@ def _check_component_exposure_and_cves(
                 ),
                 mitre_techniques=["T1190", "T1203"],
                 evidence={"vulnerabilities": list(comp.vulnerabilities), "exposure": comp.exposure},
+                fix_snippet=(
+                    f"# Patch & virtual-patch plan for {comp.id}\n"
+                    f"# CVEs: {', '.join(comp.vulnerabilities)}\n"
+                    f"# 1) Upgrade container image / engine_version to patched release\n"
+                    f"# 2) Remove patched CVE IDs from inventory & enable WAF managed rules"
+                ),
             )
         )
 
@@ -245,6 +269,15 @@ def _check_component_misconfigs(
                 remediation="Enforce IMDSv2 by setting metadata_options.http_tokens = 'required'.",
                 mitre_techniques=["T1552.005"],
                 evidence={"imds_v1": meta.get("imds_v1"), "http_tokens": meta.get("http_tokens")},
+                fix_snippet=(
+                    f'resource "aws_instance" "{comp.id.replace("-", "_")}" {{\n'
+                    f"  metadata_options {{\n"
+                    f'    http_endpoint               = "enabled"\n'
+                    f'    http_tokens                 = "required" # Enforce IMDSv2\n'
+                    f"    http_put_response_hop_limit = 1\n"
+                    f"  }}\n"
+                    f"}}"
+                ),
             )
         )
 
@@ -264,6 +297,12 @@ def _check_component_misconfigs(
                 remediation="Enforce phishing-resistant MFA (FIDO2/WebAuthn) for all users and privileged roles.",
                 mitre_techniques=["T1078"],
                 evidence={"mfa_enforced": meta.get("mfa_enforced"), "mfa_disabled": meta.get("mfa_disabled")},
+                fix_snippet=(
+                    f"# IdP MFA Policy ({comp.id})\n"
+                    f"metadata:\n"
+                    f"  mfa_enforced: true\n"
+                    f"  mfa_factors: [fido2_webauthn, totp]"
+                ),
             )
         )
 
@@ -291,6 +330,15 @@ def _check_component_misconfigs(
                     "acl": meta.get("acl"),
                     "block_public_access": meta.get("block_public_access"),
                 },
+                fix_snippet=(
+                    f'resource "aws_s3_bucket_public_access_block" "{comp.id.replace("-", "_")}" {{\n'
+                    f"  bucket                  = aws_s3_bucket.{comp.id.replace('-', '_')}.id\n"
+                    f"  block_public_acls       = true\n"
+                    f"  block_public_policy     = true\n"
+                    f"  ignore_public_acls      = true\n"
+                    f"  restrict_public_buckets = true\n"
+                    f"}}"
+                ),
             )
         )
 
@@ -317,6 +365,19 @@ def _check_component_misconfigs(
                     "run_as_root": meta.get("run_as_root"),
                     "host_network": meta.get("host_network"),
                 },
+                fix_snippet=(
+                    f"# Kubernetes Pod securityContext ({comp.id})\n"
+                    f"spec:\n"
+                    f"  hostNetwork: false\n"
+                    f"  containers:\n"
+                    f"    - name: {comp.id}\n"
+                    f"      securityContext:\n"
+                    f"        privileged: false\n"
+                    f"        runAsNonRoot: true\n"
+                    f"        allowPrivilegeEscalation: false\n"
+                    f"        capabilities:\n"
+                    f"          drop: [\"ALL\"]"
+                ),
             )
         )
 
@@ -332,6 +393,12 @@ def _check_component_misconfigs(
                 remediation="Enable encryption at rest (KMS/AES-256) and enforce TLS 1.2+ in transit.",
                 mitre_techniques=["T1040"],
                 evidence={"encrypted": meta.get("encrypted"), "tls_enabled": meta.get("tls_enabled")},
+                fix_snippet=(
+                    f"# Enable encryption at rest & TLS 1.2+ ({comp.id})\n"
+                    f"storage_encrypted = true\n"
+                    f"tls_enabled       = true\n"
+                    f"min_tls_version   = \"TLS1_2\""
+                ),
             )
         )
 
@@ -376,6 +443,17 @@ def _check_network_edges(
                         ),
                         mitre_techniques=["T1021"],
                         evidence={"ports": risky_ports, "protocol": edge.protocol},
+                        fix_snippet=(
+                            f"# Restrict perimeter edge {edge.source} -> {edge.target}\n"
+                            f"# Remove direct ports {risky_ports}; route via app tier / Bastion:\n"
+                            f'resource "aws_security_group_rule" "allow_app_only" {{\n'
+                            f'  type                     = "ingress"\n'
+                            f"  from_port                = {risky_ports[0]}\n"
+                            f"  to_port                  = {risky_ports[0]}\n"
+                            f'  protocol                 = "tcp"\n'
+                            f"  source_security_group_id = aws_security_group.private_app.id\n"
+                            f"}}"
+                        ),
                     )
                 )
         elif not edge.allowed_ports and (dst.zone == NetworkZone.DATA or dst.criticality == "tier0_crown_jewel"):
@@ -472,6 +550,13 @@ def _check_attack_paths(
                         ),
                         mitre_techniques=["T1190", "T1021"],
                         evidence={"hops": hops, "ports": ports},
+                        fix_snippet=(
+                            f"# Insert WAF & app mediation before {end_comp.id}\n"
+                            f"edges:\n"
+                            f"  - {{source: {start_comp.id}, target: edge-waf, protocol: https, allowed_ports: [443]}}\n"
+                            f"  - {{source: edge-waf, target: web-api, protocol: https, allowed_ports: [8443]}}\n"
+                            f"  - {{source: web-api, target: {end_comp.id}, protocol: tls, allowed_ports: [{ports[0] if ports else 5432}]}}"
+                        ),
                     )
                 )
             elif len(hops) >= 3:
@@ -669,6 +754,23 @@ def format_audit_markdown(report: AuditReport) -> str:
             target = f.target.replace("|", "\\|")
             lines.append(f"| **{f.severity.upper()}** | `{f.rule_id}` | `{target}` | {title} | {rem} |")
         lines.append("")
+
+        snippets = [f for f in report.findings if f.fix_snippet]
+        if snippets:
+            lines.extend(["### Suggested Fixes (IaC / Config)", ""])
+            for f in snippets[:8]:
+                lines.extend(
+                    [
+                        f"<details><summary><strong>{f.rule_id}</strong> — <code>{f.target}</code> ({f.severity.upper()})</summary>",
+                        "",
+                        "```yaml",
+                        f.fix_snippet or "",
+                        "```",
+                        "",
+                        "</details>",
+                        "",
+                    ]
+                )
     else:
         lines.extend(["### Findings", "", "No security findings detected.", ""])
 
@@ -714,6 +816,7 @@ def format_audit_sarif(report: AuditReport, *, artifact_uri: str = "architecture
                     "target": f.target,
                     "remediation": f.remediation,
                     "mitre_techniques": list(f.mitre_techniques),
+                    **({"fix_snippet": f.fix_snippet} if f.fix_snippet else {}),
                 },
             }
         )
