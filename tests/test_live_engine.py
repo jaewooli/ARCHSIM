@@ -323,3 +323,90 @@ def test_audit_regressions_guardrail_idempotency_stripped_lock_and_error_clear()
         assert mgr.status()["last_error"] is None
     finally:
         mgr.stop()
+
+
+def test_purple_team_blind_drill_masking_tick_and_scorecard() -> None:
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    mgr = LiveSessionManager()
+    sink = MemoryRingSink(maxlen=200)
+    try:
+        mgr.start(
+            spec,
+            ScaleConfig(preset=ScalePreset.TINY, volume_profile="compact", seed=42),
+            sink,
+            speed=4.0,
+            tick_seconds=10.0,
+            strip_labels=True,
+        )
+        drill = mgr.start_drill(
+            scenario_ids=["web_exploit_and_bruteforce", "phishing_edr_c2"],
+            count=2,
+            interval_seconds=2.0,
+            jitter_seconds=0.0,
+            time_scale=4.0,
+            blind=True,
+            seed=7,
+        )
+        assert drill["active"] is True
+        assert drill["total_steps"] == 2
+        assert all("hidden" in s["scenario_id"] for s in drill["steps"])
+
+        # Step 1 triggers immediately (delay=0.0); Step 2 stays scheduled
+        mgr._tick_once()
+        st = mgr.status()
+        assert st["drill"]["injected_count"] == 1
+        assert st["drill"]["remaining_count"] == 1
+        assert all("hidden" in inj["scenario_id"] for inj in st["injections"] if inj["from_drill"])
+
+        # Answer key reveals unmasked scenario & IoCs + scorecard
+        ak_mid = mgr.answer_key()
+        assert ak_mid["injection_count"] == 1
+        attacker_ip = ak_mid["ioc_summary"]["attacker_ips"][0]
+        assert ak_mid["scorecard"]["containment_rate_pct"] == 0.0
+        mgr.apply_action("block_ip", attacker_ip, "Blind drill containment")
+        ak_after = mgr.answer_key()
+        assert attacker_ip in ak_after["scorecard"]["mitigated_attacker_ips"]
+
+        # Stopping drill cancels remaining step and reveals drill summary
+        stopped = mgr.stop_drill()
+        assert stopped["active"] is False
+        assert any(s["status"] == "cancelled" for s in stopped["steps"])
+        assert all("hidden" not in s["scenario_id"] for s in stopped["steps"])
+    finally:
+        mgr.stop()
+
+
+def test_api_live_drill_start_stop_and_conflict() -> None:
+    client = TestClient(app_mod)
+    client.post("/api/v1/live/stop")
+
+    conflict = client.post("/api/v1/live/drill/start", json={"count": 2})
+    assert conflict.status_code == 409
+
+    content = (EXAMPLES / "enterprise_saas.yaml").read_text(encoding="utf-8")
+    try:
+        r_start = client.post(
+            "/api/v1/live/start",
+            json={
+                "content": content,
+                "format": "topology",
+                "sink_type": "preview-only",
+                "tick_seconds": 1.0,
+                "scale": {"preset": "tiny", "volume_profile": "compact", "seed": 42},
+            },
+        )
+        assert r_start.status_code == 200
+        r_drill = client.post(
+            "/api/v1/live/drill/start",
+            json={"count": 2, "interval_seconds": 10.0, "blind": True},
+        )
+        assert r_drill.status_code == 200
+        d = r_drill.json()["drill"]
+        assert d["active"] is True and d["total_steps"] == 2
+        assert all("hidden" in s["scenario_id"] for s in d["steps"])
+
+        r_stop = client.post("/api/v1/live/drill/stop")
+        assert r_stop.status_code == 200
+        assert r_stop.json()["drill"]["active"] is False
+    finally:
+        client.post("/api/v1/live/stop")

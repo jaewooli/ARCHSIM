@@ -216,6 +216,20 @@ class InjectedAttackRecord(BaseModel):
     mitre_techniques: list[str] = Field(default_factory=list)
     timeline: list[dict[str, Any]] = Field(default_factory=list)
     reinjected_from: str | None = None
+    from_drill: bool = False
+
+
+class ScheduledDrillStep(BaseModel):
+    """One timed attack step inside a Purple-Team blind drill."""
+
+    step_index: int
+    scenario_id: str
+    trigger_mono: float
+    trigger_at: str
+    time_scale: float = 2.0
+    seed: int
+    status: Literal["scheduled", "injected", "cancelled"] = "scheduled"
+    injection_id: str | None = None
 
 
 def build_wazuh_setup_snippet(port: int = 514, api_port: int = 8767) -> dict[str, str]:
@@ -381,6 +395,12 @@ class LiveSessionManager:
         self._contained_injections: set[str] = set()
         self._scenario_run_counts: dict[str, int] = {}
 
+        self._drill_id: str | None = None
+        self._drill_active: bool = False
+        self._drill_blind: bool = True
+        self._drill_steps: list[ScheduledDrillStep] = []
+        self._drill_custom_map: dict[str, CustomAttackScenario] = {}
+
         self._events_sent = 0
         self._failed_events = 0
         self._bytes_sent = 0
@@ -498,6 +518,12 @@ class LiveSessionManager:
             self._contained_injections.clear()
             self._scenario_run_counts.clear()
 
+            self._drill_id = None
+            self._drill_active = False
+            self._drill_blind = True
+            self._drill_steps.clear()
+            self._drill_custom_map.clear()
+
             self._events_sent = 0
             self._failed_events = 0
             self._bytes_sent = 0
@@ -525,6 +551,10 @@ class LiveSessionManager:
             self._running = False
             self._thread = None
             self._sink = None
+            self._drill_active = False
+            for step in self._drill_steps:
+                if step.status == "scheduled":
+                    step.status = "cancelled"
             stop_ev.set()
 
         if thread is not None and thread.is_alive() and thread is not threading.current_thread():
@@ -568,6 +598,30 @@ class LiveSessionManager:
             rng = self._rng
             strip_labels = self._strip_labels
             fallback_sources = spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
+
+            # Phase 0: Fire due Purple-Team drill steps before popping queued attack steps
+            due_steps = [
+                step
+                for step in self._drill_steps
+                if step.status == "scheduled" and step.trigger_mono <= now_mono
+            ]
+            if due_steps:
+                drill_custom = dict(self._drill_custom_map)
+                for step in due_steps:
+                    try:
+                        inj_rec = self.inject_attack(
+                            step.scenario_id,
+                            seed=step.seed,
+                            time_scale=step.time_scale,
+                            custom_scenarios=drill_custom or None,
+                            from_drill=True,
+                        )
+                        step.status = "injected"
+                        step.injection_id = str(inj_rec["injection_id"])
+                    except (ValueError, RuntimeError):
+                        step.status = "cancelled"
+                if not any(s.status == "scheduled" for s in self._drill_steps):
+                    self._drill_active = False
 
             # Phase A: Pop due injected attack steps
             while self._attack_queue and self._attack_queue[0][0] <= now_mono:
@@ -761,6 +815,7 @@ class LiveSessionManager:
         time_scale: float = 1.0,
         custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
         reinjected_from: str | None = None,
+        from_drill: bool = False,
     ) -> dict[str, Any]:
         """Queue a real-time attack chain anchored at `now` for on-demand injection."""
         with self._lock:
@@ -842,6 +897,7 @@ class LiveSessionManager:
                 target_components=targets,
                 mitre_techniques=techs,
                 reinjected_from=reinjected_from,
+                from_drill=from_drill,
             )
             self._injections[inj_id] = rec
             self._injection_order.append(inj_id)
@@ -878,13 +934,135 @@ class LiveSessionManager:
     def revoke_action(self, action_type: ActiveResponseActionType, target: str) -> bool:
         return self._active_responses.revoke_action(action_type, target)
 
+    def _drill_snapshot_locked(self, *, mask_blind: bool = True) -> dict[str, Any]:
+        now_mono = time.monotonic()
+        hide = mask_blind and self._drill_active and self._drill_blind
+        scheduled = [s for s in self._drill_steps if s.status == "scheduled"]
+        injected = [s for s in self._drill_steps if s.status == "injected"]
+        next_in: float | None = None
+        if scheduled:
+            next_in = round(max(0.0, min(s.trigger_mono for s in scheduled) - now_mono), 1)
+        steps_out: list[dict[str, Any]] = []
+        for s in self._drill_steps:
+            steps_out.append(
+                {
+                    "step_index": s.step_index,
+                    "scenario_id": "<hidden — blind drill>" if hide else s.scenario_id,
+                    "trigger_at": s.trigger_at,
+                    "status": s.status,
+                    "injection_id": s.injection_id,
+                }
+            )
+        return {
+            "drill_id": self._drill_id,
+            "active": self._drill_active,
+            "blind": self._drill_blind,
+            "total_steps": len(self._drill_steps),
+            "injected_count": len(injected),
+            "remaining_count": len(scheduled),
+            "next_trigger_in_seconds": next_in,
+            "steps": steps_out,
+        }
+
+    def start_drill(
+        self,
+        *,
+        scenario_ids: list[str] | None = None,
+        count: int = 3,
+        interval_seconds: float = 20.0,
+        jitter_seconds: float = 5.0,
+        time_scale: float = 2.0,
+        blind: bool = True,
+        seed: int | None = None,
+        custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
+    ) -> dict[str, Any]:
+        """Schedule a timed multi-scenario Purple-Team drill on the active live stream."""
+        if not (1 <= count <= 6):
+            raise ValueError("count must be between 1 and 6.")
+        if interval_seconds < 1.0:
+            raise ValueError("interval_seconds must be >= 1.0.")
+        if jitter_seconds < 0.0:
+            raise ValueError("jitter_seconds must be >= 0.0.")
+        if time_scale <= 0.0:
+            raise ValueError("time_scale must be > 0.")
+
+        with self._lock:
+            if not self._running or self._spec is None:
+                raise RuntimeError("No active live session. Start a live session first.")
+            merged_custom = dict(self._custom_scenarios)
+            if custom_scenarios:
+                merged_custom.update(custom_scenarios)
+            available = list(dict.fromkeys([*merged_custom.keys(), *ATTACK_SCENARIOS.keys()]))
+            if scenario_ids:
+                cleaned = [s.strip() for s in scenario_ids if s and s.strip()]
+                for sid in cleaned:
+                    if sid not in ATTACK_SCENARIOS and sid not in merged_custom:
+                        raise ValueError(f"Unknown scenario_id '{sid}'.")
+                pool = cleaned
+            else:
+                pool = available
+            if not pool:
+                raise ValueError("No attack scenarios available for drill.")
+
+            drill_seed = seed if seed is not None else random.SystemRandom().randint(1000, 999_999)
+            rng = random.Random(drill_seed)
+            if len(pool) >= count:
+                chosen = rng.sample(pool, k=count)
+            else:
+                chosen = [pool[i % len(pool)] for i in range(count)]
+
+            now_dt = datetime.now(timezone.utc)
+            now_mono = time.monotonic()
+            max_jitter = min(jitter_seconds, interval_seconds * 0.5)
+            steps: list[ScheduledDrillStep] = []
+            for idx, sid in enumerate(chosen):
+                if idx == 0:
+                    delay = 0.0 if interval_seconds <= 2.0 else min(3.0, interval_seconds * 0.25)
+                else:
+                    delay = idx * interval_seconds + (rng.uniform(0.0, max_jitter) if max_jitter > 0 else 0.0)
+                trig_dt = now_dt + timedelta(seconds=delay)
+                steps.append(
+                    ScheduledDrillStep(
+                        step_index=idx + 1,
+                        scenario_id=sid,
+                        trigger_mono=now_mono + delay,
+                        trigger_at=trig_dt.isoformat().replace("+00:00", "Z"),
+                        time_scale=time_scale,
+                        seed=rng.randint(1000, 999_999),
+                    )
+                )
+
+            self._drill_id = f"drill-{uuid.uuid4().hex[:8]}"
+            self._drill_active = True
+            self._drill_blind = blind
+            self._drill_steps = steps
+            self._drill_custom_map = merged_custom
+            return self._drill_snapshot_locked(mask_blind=True)
+
+    def stop_drill(self) -> dict[str, Any]:
+        """Cancel any remaining scheduled steps in the active Purple-Team drill."""
+        with self._lock:
+            for step in self._drill_steps:
+                if step.status == "scheduled":
+                    step.status = "cancelled"
+            self._drill_active = False
+            return self._drill_snapshot_locked(mask_blind=False)
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             elapsed = max(0.001, time.monotonic() - self._started_mono) if self._started_at and self._running else 0.0
             eps = round(self._events_sent / elapsed, 2) if self._running and elapsed > 0 else 0.0
             recent_list = list(self._recent_events)[-40:]
             recent_list.reverse()
-            injections_list = [self._injections[iid].model_dump(mode="json") for iid in reversed(self._injection_order[-20:])]
+            mask_blind = self._drill_active and self._drill_blind
+            injections_list: list[dict[str, Any]] = []
+            for iid in reversed(self._injection_order[-20:]):
+                rec_dict = self._injections[iid].model_dump(mode="json")
+                if mask_blind and rec_dict.get("from_drill"):
+                    rec_dict["scenario_id"] = "<hidden — blind drill>"
+                    rec_dict["attacker_ips"] = []
+                    rec_dict["mitre_techniques"] = []
+                injections_list.append(rec_dict)
             sink_obj = self._sink
             agent_summary_fn = getattr(sink_obj, "agent_summary", None) if sink_obj is not None else None
             virtual_agents = agent_summary_fn() if callable(agent_summary_fn) else None
@@ -909,25 +1087,45 @@ class LiveSessionManager:
                 "last_error": self._last_error,
                 "active_responses": self._active_responses.snapshot(),
                 "injections": injections_list,
+                "drill": self._drill_snapshot_locked(mask_blind=True),
                 "recent_events": recent_list,
                 "wazuh_setup": build_wazuh_setup_snippet(port=self._sink_port),
             }
 
     def answer_key(self) -> dict[str, Any]:
-        """Return ground-truth IoCs and attack timelines for post-exercise debriefing."""
+        """Return ground-truth IoCs, drill summary, and containment scorecard for debriefing."""
         with self._lock:
             records = [self._injections[iid].model_dump(mode="json") for iid in reversed(self._injection_order)]
             all_ips = sorted({ip for iid in self._injection_order for ip in self._injections[iid].attacker_ips})
             all_users = sorted({u for iid in self._injection_order for u in self._injections[iid].compromised_users})
+            all_targets = sorted({t for iid in self._injection_order for t in self._injections[iid].target_components})
             all_techs = sorted({t for iid in self._injection_order for t in self._injections[iid].mitre_techniques})
+
+            ar_snap = self._active_responses.snapshot()
+            blocked_ip_set = {r["target"] for r in ar_snap["blocked_ips"]}
+            locked_user_set = {r["target"] for r in ar_snap["locked_users"]}
+            isolated_host_set = {r["target"] for r in ar_snap["isolated_hosts"]}
+
+            contained_cnt = sum(1 for r in records if r["status"] == "contained_by_soar")
+            total_inj = len(records)
+            scorecard = {
+                "total_injections": total_inj,
+                "contained_injections": contained_cnt,
+                "mitigated_attacker_ips": sorted(set(all_ips) & blocked_ip_set),
+                "mitigated_users": sorted(set(all_users) & locked_user_set),
+                "mitigated_hosts": sorted(set(all_targets) & isolated_host_set),
+                "containment_rate_pct": round((contained_cnt / total_inj) * 100.0, 1) if total_inj > 0 else 0.0,
+            }
             return {
                 "architecture_name": self._architecture_name,
-                "injection_count": len(records),
+                "injection_count": total_inj,
                 "ioc_summary": {
                     "attacker_ips": all_ips,
                     "compromised_users": all_users,
                     "mitre_techniques": all_techs,
                 },
+                "scorecard": scorecard,
+                "drill": self._drill_snapshot_locked(mask_blind=False) if self._drill_id else None,
                 "injections": records,
             }
 

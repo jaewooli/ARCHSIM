@@ -453,6 +453,30 @@
                 <button id="btn-live-inject" class="btn btn-primary btn-mini" type="button" data-i18n="live.inject" disabled>Inject Attack Now</button>
               </div>
               <div id="live-inject-list" class="live-list-stack"></div>
+
+              <hr style="border:0;border-top:1px solid var(--border);margin:14px 0;">
+              <div class="card-header" style="padding:0;margin-bottom:8px;">
+                <h2 style="font-size:13px;" data-i18n="live.drill_title">Timed Purple-Team Blind Drill</h2>
+                <span id="live-drill-status" class="mono muted" style="font-size:11px;">IDLE</span>
+              </div>
+              <div class="grid-2">
+                <div>
+                  <label class="field-label" for="live-drill-count" data-i18n="live.drill_count">Scenario Count (1–6)</label>
+                  <input id="live-drill-count" class="input mono" type="number" min="1" max="6" value="3">
+                </div>
+                <div>
+                  <label class="field-label" for="live-drill-interval" data-i18n="live.drill_interval">Interval (sec)</label>
+                  <input id="live-drill-interval" class="input mono" type="number" min="5" max="300" value="20">
+                </div>
+              </div>
+              <label class="checkbox-label" style="margin-top:8px;">
+                <input id="live-drill-blind" type="checkbox" checked>
+                <span data-i18n="live.drill_blind">Blind Mode (hide scenario names &amp; IoCs until debrief)</span>
+              </label>
+              <div class="btn-group" style="margin-top:8px;">
+                <button id="btn-live-drill-start" class="btn btn-primary btn-mini" type="button" data-i18n="live.drill_start" disabled>Start Drill</button>
+                <button id="btn-live-drill-stop" class="btn btn-secondary btn-mini" type="button" data-i18n="live.drill_stop" disabled>Stop Drill</button>
+              </div>
             </section>
           </div>
 
@@ -504,6 +528,7 @@
                     <th>Src IP</th>
                     <th>Event</th>
                     <th>Outcome</th>
+                    <th data-i18n="live.col_actions">Quick Action</th>
                   </tr>
                 </thead>
                 <tbody id="live-feed-body"></tbody>

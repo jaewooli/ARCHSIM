@@ -5,8 +5,74 @@
   global.createArchSimLiveLab = function createArchSimLiveLab(ctx) {
     const { state, $, t, escapeHtml, apiJson, buildScalePayload } = ctx;
 
+    const LIVE_PREFS_KEY = 'archsim_live_prefs_v1';
     let pollTimer = null;
     let lastStatus = null;
+
+    function saveLivePrefs() {
+      try {
+        const prefs = {
+          sink_type: $('live-sink-type').value,
+          speed: $('live-speed').value,
+          strip_labels: $('live-strip-labels').checked,
+          wa_host: $('live-wa-host').value,
+          wa_port: $('live-wa-port').value,
+          wa_auth_port: $('live-wa-auth-port').value,
+          wa_max_agents: $('live-wa-max-agents').value,
+          wa_groups: $('live-wa-groups').value,
+          syslog_host: $('live-host').value,
+          syslog_port: $('live-port').value,
+          wire_format: $('live-wire-format').value,
+          http_url: $('live-url').value,
+          http_index: $('live-index').value,
+          export_format: $('live-export-format').value,
+          inject_timescale: $('live-inject-timescale').value,
+          drill_count: $('live-drill-count').value,
+          drill_interval: $('live-drill-interval').value,
+          drill_blind: $('live-drill-blind').checked,
+        };
+        localStorage.setItem(LIVE_PREFS_KEY, JSON.stringify(prefs));
+      } catch (_) {
+        // ignore storage quota / privacy mode errors
+      }
+    }
+
+    function restoreLivePrefs() {
+      try {
+        const raw = localStorage.getItem(LIVE_PREFS_KEY);
+        if (!raw) return;
+        const p = JSON.parse(raw);
+        if (!p || typeof p !== 'object') return;
+        const setVal = (id, val) => {
+          const el = $(id);
+          if (el && val !== undefined && val !== null) el.value = String(val);
+        };
+        const setChk = (id, val) => {
+          const el = $(id);
+          if (el && typeof val === 'boolean') el.checked = val;
+        };
+        setVal('live-sink-type', p.sink_type);
+        setVal('live-speed', p.speed);
+        setChk('live-strip-labels', p.strip_labels);
+        setVal('live-wa-host', p.wa_host);
+        setVal('live-wa-port', p.wa_port);
+        setVal('live-wa-auth-port', p.wa_auth_port);
+        setVal('live-wa-max-agents', p.wa_max_agents);
+        setVal('live-wa-groups', p.wa_groups);
+        setVal('live-host', p.syslog_host);
+        setVal('live-port', p.syslog_port);
+        setVal('live-wire-format', p.wire_format);
+        setVal('live-url', p.http_url);
+        setVal('live-index', p.http_index);
+        setVal('live-export-format', p.export_format);
+        setVal('live-inject-timescale', p.inject_timescale);
+        setVal('live-drill-count', p.drill_count);
+        setVal('live-drill-interval', p.drill_interval);
+        setChk('live-drill-blind', p.drill_blind);
+      } catch (_) {
+        // ignore malformed saved prefs
+      }
+    }
 
     function syncSinkFields() {
       const sinkSel = $('live-sink-type');
@@ -92,6 +158,30 @@
       if (startBtn) startBtn.disabled = running;
       if (stopBtn) stopBtn.disabled = !running;
       if (injectBtn) injectBtn.disabled = !running;
+
+      const drill = st && st.drill;
+      const drillActive = Boolean(drill && drill.active);
+      const drillStartBtn = $('btn-live-drill-start');
+      const drillStopBtn = $('btn-live-drill-stop');
+      const drillStatusEl = $('live-drill-status');
+      if (drillStartBtn) drillStartBtn.disabled = !running || drillActive;
+      if (drillStopBtn) drillStopBtn.disabled = !drillActive;
+      if (drillStatusEl) {
+        if (drillActive) {
+          const nextTxt = drill.next_trigger_in_seconds !== null && drill.next_trigger_in_seconds !== undefined
+            ? ` · next ${drill.next_trigger_in_seconds}s`
+            : '';
+          const modeTxt = drill.blind ? 'BLIND' : 'OPEN';
+          drillStatusEl.textContent = `${modeTxt} ${drill.injected_count}/${drill.total_steps}${nextTxt}`;
+          drillStatusEl.style.color = '#d97706';
+        } else if (drill && drill.total_steps > 0) {
+          drillStatusEl.textContent = `DONE ${drill.injected_count}/${drill.total_steps}`;
+          drillStatusEl.style.color = '#16a34a';
+        } else {
+          drillStatusEl.textContent = 'IDLE';
+          drillStatusEl.style.color = '';
+        }
+      }
 
       if (st && st.last_error) {
         showLiveMsg(false, st.last_error);
@@ -210,7 +300,7 @@
       if (tbody) {
         const recent = (st && st.recent_events) || [];
         if (recent.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="7" class="muted" style="text-align:center;">${escapeHtml(t('live.no_events'))}</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center;">${escapeHtml(t('live.no_events'))}</td></tr>`;
         } else {
           tbody.innerHTML = recent
             .map((ev) => {
@@ -218,19 +308,45 @@
               const badgeAr = ev.active_response_action
                 ? ` <span class="mono" style="color:#16a34a;font-weight:600;">[SOAR:${escapeHtml(ev.active_response_action)}]</span>`
                 : '';
+              const hostTarget = ev.hostname || ev.dst_component || '';
+              const btns = [];
+              if (ev.src_ip && ev.src_ip !== '-') {
+                btns.push(
+                  `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
+                  `data-quick-ar="block_ip" data-quick-target="${escapeHtml(ev.src_ip)}">${escapeHtml(t('live.quick_block'))}</button>`
+                );
+              }
+              if (hostTarget) {
+                btns.push(
+                  `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
+                  `data-quick-ar="isolate_host" data-quick-target="${escapeHtml(hostTarget)}">${escapeHtml(t('live.quick_isolate'))}</button>`
+                );
+              }
+              if (ev.username && ev.username !== 'anonymous' && ev.username !== '-') {
+                btns.push(
+                  `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
+                  `data-quick-ar="lock_user" data-quick-target="${escapeHtml(ev.username)}">${escapeHtml(t('live.quick_lock'))}</button>`
+                );
+              }
               return (
                 `<tr>` +
                 `<td class="mono">${escapeHtml(shortTs)}</td>` +
-                `<td class="mono">${escapeHtml(ev.hostname || ev.dst_component)}</td>` +
+                `<td class="mono">${escapeHtml(hostTarget)}</td>` +
                 `<td class="mono">${escapeHtml(ev.log_source)}</td>` +
                 `<td class="mono">${escapeHtml(ev.username)}</td>` +
                 `<td class="mono">${escapeHtml(ev.src_ip)}</td>` +
                 `<td>${escapeHtml(ev.event_type)}${badgeAr}</td>` +
                 `<td class="mono">${escapeHtml(ev.outcome)}</td>` +
+                `<td style="white-space:nowrap;"><div style="display:flex;gap:3px;">${btns.join('')}</div></td>` +
                 `</tr>`
               );
             })
             .join('');
+          tbody.querySelectorAll('button[data-quick-ar]').forEach((btn) => {
+            btn.addEventListener('click', () =>
+              applyQuickAction(btn.getAttribute('data-quick-ar'), btn.getAttribute('data-quick-target'))
+            );
+          });
         }
       }
     }
@@ -453,13 +569,93 @@
       }
     }
 
+    async function applyQuickAction(actionType, target) {
+      if (!actionType || !target) return;
+      try {
+        await apiJson('/api/v1/live/actions', {
+          method: 'POST',
+          body: JSON.stringify({
+            action_type: actionType,
+            target,
+            reason: 'Live Feed Quick Mitigation',
+          }),
+        });
+        showLiveMsg(true, `Quick mitigation applied: ${actionType} -> ${target}`);
+        pollLiveStatus();
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
+    }
+
+    async function startLiveDrill() {
+      const count = Math.max(1, Math.min(6, parseInt($('live-drill-count').value || '3', 10) || 3));
+      const interval = Math.max(5, Math.min(300, parseFloat($('live-drill-interval').value || '20') || 20));
+      const blind = $('live-drill-blind').checked;
+      const timeScale = parseFloat($('live-inject-timescale').value || '2') || 2.0;
+      try {
+        const res = await apiJson('/api/v1/live/drill/start', {
+          method: 'POST',
+          body: JSON.stringify({
+            count,
+            interval_seconds: interval,
+            jitter_seconds: Math.min(5, Math.round(interval * 0.2)),
+            time_scale: timeScale,
+            blind,
+            custom_scenarios_yaml: state.customScenarioYaml || null,
+          }),
+        });
+        showLiveMsg(true, `Drill started (${res.drill.total_steps} scenarios, ${blind ? 'blind' : 'open'} mode).`);
+        pollLiveStatus();
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
+    }
+
+    async function stopLiveDrill() {
+      try {
+        await apiJson('/api/v1/live/drill/stop', { method: 'POST' });
+        showLiveMsg(true, 'Purple-Team drill stopped.');
+        pollLiveStatus();
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
+    }
+
     function wireLiveLab() {
+      restoreLivePrefs();
       syncSinkFields();
       syncScenarioOptions();
-      $('live-sink-type').addEventListener('change', syncSinkFields);
+      $('live-sink-type').addEventListener('change', () => {
+        syncSinkFields();
+        saveLivePrefs();
+      });
+      [
+        'live-speed',
+        'live-strip-labels',
+        'live-wa-host',
+        'live-wa-port',
+        'live-wa-auth-port',
+        'live-wa-max-agents',
+        'live-wa-groups',
+        'live-host',
+        'live-port',
+        'live-wire-format',
+        'live-url',
+        'live-index',
+        'live-export-format',
+        'live-inject-timescale',
+        'live-drill-count',
+        'live-drill-interval',
+        'live-drill-blind',
+      ].forEach((id) => {
+        const el = $(id);
+        if (el) el.addEventListener('change', saveLivePrefs);
+      });
       $('btn-live-start').addEventListener('click', startLiveSession);
       $('btn-live-stop').addEventListener('click', stopLiveSession);
       $('btn-live-inject').addEventListener('click', injectLiveAttack);
+      $('btn-live-drill-start').addEventListener('click', startLiveDrill);
+      $('btn-live-drill-stop').addEventListener('click', stopLiveDrill);
       $('btn-live-ar-apply').addEventListener('click', applyActiveResponse);
       $('btn-live-answer-key').addEventListener('click', loadAnswerKey);
       $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);

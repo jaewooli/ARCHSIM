@@ -103,6 +103,20 @@ class LiveActionRequest(BaseModel):
     reason: str = Field(default="SIEM/SOAR Active Response", max_length=255)
 
 
+class LiveDrillStartRequest(BaseModel):
+    """Schedule a timed multi-scenario Purple-Team drill on the active live stream."""
+
+    scenario_ids: list[str] = Field(default_factory=list)
+    count: int = Field(default=3, ge=1, le=6)
+    interval_seconds: float = Field(default=20.0, ge=1.0, le=600.0)
+    jitter_seconds: float = Field(default=5.0, ge=0.0, le=120.0)
+    time_scale: float = Field(default=2.0, ge=0.1, le=50.0)
+    blind: bool = True
+    seed: int | None = None
+    custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
+
+
 def _resolve_live_spec(req: LiveStartRequest) -> ArchitectureSpec:
     if req.architecture is not None:
         return enrich_architecture(req.architecture.model_copy(deep=True))
@@ -340,6 +354,34 @@ def api_live_delete_action(req: LiveActionRequest) -> dict[str, Any]:
     """REST DELETE alias for revoking an Active Response mitigation."""
     removed = LIVE_MANAGER.revoke_action(req.action_type, req.target)
     return {"ok": True, "removed": removed, "active_responses": LIVE_MANAGER.status()["active_responses"]}
+
+
+@router.post("/api/v1/live/drill/start")
+def api_live_drill_start(req: LiveDrillStartRequest) -> dict[str, Any]:
+    """Start a timed blind Purple-Team drill on the running live telemetry stream."""
+    custom_map = _load_custom_map(req.custom_scenarios_yaml, req.custom_scenarios_yaml_list)
+    try:
+        drill = LIVE_MANAGER.start_drill(
+            scenario_ids=req.scenario_ids or None,
+            count=req.count,
+            interval_seconds=req.interval_seconds,
+            jitter_seconds=req.jitter_seconds,
+            time_scale=req.time_scale,
+            blind=req.blind,
+            seed=req.seed,
+            custom_scenarios=custom_map,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, "drill": drill}
+
+
+@router.post("/api/v1/live/drill/stop")
+def api_live_drill_stop() -> dict[str, Any]:
+    """Stop any active Purple-Team drill and cancel remaining scheduled steps."""
+    return {"ok": True, "drill": LIVE_MANAGER.stop_drill()}
 
 
 @router.get("/api/v1/live/answer-key")
