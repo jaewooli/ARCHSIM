@@ -22,7 +22,8 @@ ArchSim의 **Wazuh Virtual Agent Fleet (`wazuh-agent` 싱크)** 를 사용하면
    - **Enrollment Password**: `authd.pass` 사용 시 입력 (미사용 시 비워둠)
    - **Virtual Agents Count**: 등록할 가상 에이전트 수 (기본 `30`, 최대 `200`)
    - **Agent Group**: `archsim`
-4. **Start Live Stream**을 클릭합니다.
+4. **Test 1515/1514 Connection** 버튼으로 Manager의 `wazuh-authd(1515)` 및 `wazuh-remoted(1514)` 포트 연결을 사전 점검합니다 (`POST /api/v1/live/wazuh/test`).
+5. **Start Live Stream**을 클릭합니다.
 
 ### 방법 B. CLI (`archsim live`)
 ```bash
@@ -41,10 +42,22 @@ ArchSim의 **Wazuh Virtual Agent Fleet (`wazuh-agent` 싱크)** 를 사용하면
 1. **Endpoints → Summary**: 가상 호스트 수만큼 `Active` 🟢 에이전트가 표시됩니다.
    - Linux 서버는 `Ubuntu 22.04.4 LTS`, Windows 단말은 `Microsoft Windows 11 Pro`, macOS는 `Darwin 23.5.0`으로 등록됩니다.
    - 각 에이전트에는 고유 `id` (`001`~), `name`, 가상 `ip` (`#"_agent_ip":...`)가 부여됩니다.
-2. **Threat Hunting / Events**: `agent.name`별로 실제 웹(`nginx`), 방화벽(`paloalto`), SSH(`sshd`), Windows EventChannel, JSON(`/var/log/archsim.json`) 로그가 실시간으로 수집됩니다.
+2. **Threat Hunting / Events**: `agent.name`별로 실제 웹(`nginx`), 방화벽(`paloalto`), SSH(`sshd`), Windows JSON(`/var/log/archsim-win.json`), 일반 JSON(`/var/log/archsim.json`) 로그가 실시간으로 수집됩니다.
+   - Windows JSON 텔레메트리는 Wazuh reserved `EventChannel`(XML 전용)과 충돌하지 않도록 `1:/var/log/archsim-win.json:` 경로로 전송됩니다.
 3. **키 캐시 & 재연결**: 발급된 키와 RIDS 카운터는 `~/.archsim/wazuh_agents/<host>_<auth_port>.json` (`0600`)에 자동 저장되어 재시작 시 중복 등록 없이 바로 재연결됩니다.
 
-## 4. Wazuh Active Response 양방향 차단 연동 (선택)
+## 4. ArchSim 커스텀 탐지 룰 설치 (`archsim_rules.xml`)
+Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim_rules.xml) (`100500`–`100512`: IMDS SSRF, K8s Secrets, Ransomware, Exfiltration, Crown Jewel, Cross-Actor Pivot, Adaptive Evasion, Windows `4625`/`4688`, Impossible Travel)을 설치합니다.
+```bash
+cp labs/wazuh/archsim_rules.xml /var/ossec/etc/rules/archsim_rules.xml
+chown root:wazuh /var/ossec/etc/rules/archsim_rules.xml
+chmod 660 /var/ossec/etc/rules/archsim_rules.xml
+systemctl restart wazuh-manager
+```
+
+## 5. Wazuh Active Response 양방향 차단 연동 (네이티브 `#!-execd` & Webhook)
+- **네이티브 `#!-execd` 자동 차단 (별도 스크립트 불필요)**: `wazuh-agent` 싱크는 `1514/tcp` 수신 스트림을 논블로킹으로 감시하여 Wazuh Manager가 직접 내려보내는 `#!-execd` Active Response 명령(`block_ip` 등)을 인프로세스로 즉시 파싱·반영합니다.
+- **서버 측 Webhook 스크립트 연동 (선택)**:
 1. [archsim-active-response.sh](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim-active-response.sh)를 Wazuh Manager의 `/var/ossec/active-response/bin/`에 복사합니다.
    ```bash
    cp labs/wazuh/archsim-active-response.sh /var/ossec/active-response/bin/

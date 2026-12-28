@@ -11,6 +11,12 @@ import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
+from archsim.audit import (
+    FailOnLevel,
+    format_audit_markdown,
+    format_audit_sarif,
+    run_architecture_audit,
+)
 from archsim.catalog import ASSET_CATALOG
 from archsim.exporters import ExportFormat, event_to_record, export_events, export_extension
 from archsim.exporters.siem_native import to_wazuh_syslog_line
@@ -1234,6 +1240,48 @@ def _select_diverse_samples(events: list[SecurityEvent], count: int) -> list[Sec
         used_idx.add(i)
 
     return chosen
+
+
+class AuditRequest(BaseModel):
+    content: str | None = None
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    fail_on: FailOnLevel = "high"
+    output_format: Literal["json", "markdown", "sarif"] = "json"
+    use_llm: bool = False
+    artifact_uri: str = "architecture"
+
+
+@router.post("/audit")
+def api_audit(req: AuditRequest) -> dict[str, Any]:
+    """Run Shift-Left architecture security audit and return JSON, Markdown, or SARIF v2.1.0."""
+    if req.architecture is None and not (req.content and req.content.strip()):
+        raise HTTPException(status_code=422, detail="Provide either 'content' or 'architecture'.")
+    spec = _resolve_target_spec(req.architecture, req.content, req.format, require_explicit=True)
+    report = run_architecture_audit(
+        spec,
+        fail_on=req.fail_on,
+        use_llm=req.use_llm,
+        source_file=req.artifact_uri,
+    )
+    payload: dict[str, Any] = {
+        "architecture_name": report.architecture_name,
+        "source_format": report.source_format,
+        "component_count": report.component_count,
+        "edge_count": report.edge_count,
+        "risk_score": report.risk_score,
+        "fail_on": report.fail_on,
+        "passed": report.passed,
+        "summary": report.summary,
+        "findings": [f.model_dump() for f in report.findings],
+        "attack_paths": [p.model_dump() for p in report.attack_paths],
+        "llm_review": report.llm_review,
+    }
+    if req.output_format == "markdown":
+        payload["markdown"] = format_audit_markdown(report)
+    elif req.output_format == "sarif":
+        payload["sarif"] = format_audit_sarif(report, artifact_uri=req.artifact_uri)
+    return payload
 
 
 @router.post("/export/preview")

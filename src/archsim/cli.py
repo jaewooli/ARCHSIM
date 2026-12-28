@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 import os
+import sys
 from itertools import islice
 from pathlib import Path
 from typing import Literal
@@ -15,6 +17,12 @@ from rich.console import Console
 from rich.table import Table
 
 from archsim.api.llm_routes import load_persisted_llm_config
+from archsim.audit import (
+    FailOnLevel,
+    format_audit_markdown,
+    format_audit_sarif,
+    run_architecture_audit,
+)
 from archsim.catalog import ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, export_extension, write_events_stream
 from archsim.llm import LLMError
@@ -751,6 +759,63 @@ def cmd_live(
         f"[bold green]Live session stopped![/bold green] sent={final['events_sent']} "
         f"failed={final['failed_events']} bytes={final['bytes_sent']} hosts={final['virtual_host_count']}"
     )
+
+
+@app.command("audit")
+def cmd_audit(
+    source: str = typer.Argument(
+        ...,
+        help="Path to architecture file (YAML, Terraform, K8s, Compose, NL) or '-' for stdin.",
+    ),
+    input_format: InputFormat = typer.Option("auto", "--input-format", "-i", help="Input format."),
+    output_format: Literal["markdown", "sarif", "json"] = typer.Option(
+        "markdown",
+        "--format",
+        "-f",
+        help="Report format: markdown, sarif, or json.",
+    ),
+    fail_on: FailOnLevel = typer.Option(
+        "high",
+        "--fail-on",
+        help="Fail CI gate (exit code 2) at or above severity: critical, high, medium, low, none.",
+    ),
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Write report output to file instead of stdout.",
+    ),
+    use_llm: bool = typer.Option(
+        False,
+        "--llm/--no-llm",
+        help="Enable optional LLM remediation summary.",
+    ),
+) -> None:
+    """Run Shift-Left architecture security audit (Markdown, SARIF v2.1.0, or JSON)."""
+    if source == "-":
+        raw = sys.stdin.read()
+        spec = _load_spec(None, raw, fmt=input_format, use_llm=use_llm, allow_fallback=True)
+        artifact_uri = "stdin"
+    else:
+        spec = _load_spec(source, None, fmt=input_format, use_llm=use_llm, allow_fallback=True)
+        artifact_uri = source
+
+    report = run_architecture_audit(spec, fail_on=fail_on, use_llm=use_llm, source_file=artifact_uri)
+    if output_format == "markdown":
+        rendered = format_audit_markdown(report)
+    elif output_format == "sarif":
+        rendered = json.dumps(format_audit_sarif(report, artifact_uri=artifact_uri), indent=2, ensure_ascii=False)
+    else:
+        rendered = report.model_dump_json(indent=2)
+
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(rendered if rendered.endswith("\n") else rendered + "\n", encoding="utf-8")
+    else:
+        typer.echo(rendered.rstrip("\n"))
+
+    if not report.passed:
+        raise typer.Exit(code=2)
 
 
 @app.command("serve")

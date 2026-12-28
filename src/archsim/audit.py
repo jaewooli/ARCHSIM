@@ -1,0 +1,737 @@
+"""Shift-Left CI/CD architecture security auditing, attack-path analysis, Markdown & SARIF v2.1.0 reporting."""
+
+from __future__ import annotations
+
+import json
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field
+
+from archsim import __version__
+from archsim.llm import LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.models import (
+    ArchitectureSpec,
+    AssetType,
+    InfraComponent,
+    NetworkZone,
+)
+from archsim.simulator.context import TopologyContext
+from archsim.simulator.threats.graph_path import find_attack_paths, resolve_edge_port
+from archsim.verifier import VerificationReport, verify_topology
+
+AuditSeverity = Literal["critical", "high", "medium", "low", "info"]
+FailOnLevel = Literal["critical", "high", "medium", "low", "none"]
+
+_SEVERITY_RANK: dict[str, int] = {
+    "critical": 4,
+    "high": 3,
+    "medium": 2,
+    "low": 1,
+    "info": 0,
+}
+
+_SARIF_LEVEL: dict[AuditSeverity, str] = {
+    "critical": "error",
+    "high": "error",
+    "medium": "warning",
+    "low": "note",
+    "info": "note",
+}
+
+_SENSITIVE_DATA_TYPES: frozenset[AssetType] = frozenset(
+    {
+        AssetType.DATABASE,
+        AssetType.OBJECT_STORAGE,
+        AssetType.DATA_WAREHOUSE,
+        AssetType.SECRETS_MANAGER,
+        AssetType.CACHE,
+        AssetType.ACTIVE_DIRECTORY,
+    }
+)
+
+_ALLOWED_PUBLIC_EDGE_TYPES: frozenset[AssetType] = frozenset(
+    {
+        AssetType.WAF,
+        AssetType.CDN,
+        AssetType.LOAD_BALANCER,
+        AssetType.API_GATEWAY,
+        AssetType.DNS,
+        AssetType.IDP_SSO,
+        AssetType.FIREWALL,
+        AssetType.VPN,
+    }
+)
+
+_RESTRICTED_PUBLIC_MGMT_TYPES: frozenset[AssetType] = frozenset(
+    {
+        AssetType.BASTION,
+        AssetType.KUBERNETES,
+        AssetType.CICD,
+    }
+)
+
+_CROWN_JEWEL_TYPES: frozenset[AssetType] = frozenset(
+    {
+        AssetType.DATABASE,
+        AssetType.DATA_WAREHOUSE,
+        AssetType.OBJECT_STORAGE,
+        AssetType.SECRETS_MANAGER,
+    }
+)
+
+_INSPECTION_BARRIER_TYPES: frozenset[AssetType] = frozenset(
+    {
+        AssetType.WAF,
+        AssetType.FIREWALL,
+        AssetType.API_GATEWAY,
+    }
+)
+
+_SENSITIVE_PORTS: frozenset[int] = frozenset({22, 3389, 445, 2375, 5432, 3306, 6379})
+
+
+class AuditFinding(BaseModel):
+    """Single actionable security finding produced by `run_architecture_audit`."""
+
+    rule_id: str
+    severity: AuditSeverity
+    title: str
+    target: str
+    category: Literal[
+        "invariant",
+        "exposure",
+        "misconfiguration",
+        "vulnerability",
+        "attack_path",
+        "network_policy",
+    ]
+    description: str
+    remediation: str
+    mitre_techniques: list[str] = Field(default_factory=list)
+    evidence: dict[str, Any] = Field(default_factory=dict)
+
+
+class AttackPathSummary(BaseModel):
+    """Summarized multi-hop attack path discovered over the topology graph."""
+
+    entrypoint: str
+    target: str
+    target_type: str
+    is_crown_jewel: bool
+    hops: list[str] = Field(default_factory=list)
+    ports: list[int] = Field(default_factory=list)
+    risk_score: int = Field(default=0, ge=0, le=100)
+
+
+class AuditReport(BaseModel):
+    """Full CI/CD security gate audit report for an ArchitectureSpec."""
+
+    architecture_name: str
+    source_format: str
+    component_count: int
+    edge_count: int
+    risk_score: int = Field(default=0, ge=0, le=100)
+    fail_on: FailOnLevel = "high"
+    passed: bool
+    summary: dict[str, int] = Field(default_factory=dict)
+    findings: list[AuditFinding] = Field(default_factory=list)
+    attack_paths: list[AttackPathSummary] = Field(default_factory=list)
+    verification: VerificationReport
+    llm_review: str | None = None
+
+
+def _is_crown_jewel(comp: InfraComponent) -> bool:
+    return comp.criticality == "tier0_crown_jewel" or comp.type in _CROWN_JEWEL_TYPES
+
+
+def _check_component_exposure_and_cves(
+    comp: InfraComponent,
+    findings: list[AuditFinding],
+    risky_comp_ids: set[str],
+) -> None:
+    if comp.exposure == "public" and (
+        comp.type in _SENSITIVE_DATA_TYPES
+        or (comp.criticality == "tier0_crown_jewel" and comp.type not in _ALLOWED_PUBLIC_EDGE_TYPES)
+    ):
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-EXP-001",
+                severity="critical",
+                title=f"Sensitive or Tier-0 asset '{comp.id}' is publicly exposed",
+                target=comp.id,
+                category="exposure",
+                description=(
+                    f"Component '{comp.name}' ({comp.type.value}, criticality={comp.criticality or 'unspecified'}) "
+                    f"is marked exposure='public' in zone '{comp.zone.value}'."
+                ),
+                remediation=(
+                    "Move the asset to a private/data subnet, set exposure='restricted' (or 'internal'), "
+                    "and front access with WAF/API Gateway/Bastion controls."
+                ),
+                mitre_techniques=["T1190", "T1530"],
+                evidence={"type": comp.type.value, "zone": comp.zone.value, "exposure": comp.exposure},
+            )
+        )
+    elif comp.exposure == "public" and comp.type in _RESTRICTED_PUBLIC_MGMT_TYPES:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-EXP-002",
+                severity="high",
+                title=f"Management/orchestration asset '{comp.id}' is publicly exposed",
+                target=comp.id,
+                category="exposure",
+                description=(
+                    f"Component '{comp.name}' ({comp.type.value}) is directly exposed to the internet."
+                ),
+                remediation=(
+                    "Restrict ingress behind VPN/Zero-Trust proxy, disable public endpoint access, "
+                    "and enforce MFA + IP allow-listing."
+                ),
+                mitre_techniques=["T1133", "T1190"],
+                evidence={"type": comp.type.value, "zone": comp.zone.value, "exposure": comp.exposure},
+            )
+        )
+
+    if comp.vulnerabilities:
+        risky_comp_ids.add(comp.id)
+        sev: AuditSeverity = (
+            "critical"
+            if (comp.exposure == "public" or comp.criticality == "tier0_crown_jewel")
+            else "high"
+        )
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-CVE-001",
+                severity=sev,
+                title=f"Known vulnerabilities on '{comp.id}' ({len(comp.vulnerabilities)} CVE(s))",
+                target=comp.id,
+                category="vulnerability",
+                description=(
+                    f"Component '{comp.name}' ({comp.type.value}, exposure={comp.exposure}) "
+                    f"lists unresolved vulnerabilities: {', '.join(comp.vulnerabilities)}."
+                ),
+                remediation=(
+                    "Patch/upgrade affected software to fixed versions and apply compensating WAF "
+                    "or network segmentation rules until patched."
+                ),
+                mitre_techniques=["T1190", "T1203"],
+                evidence={"vulnerabilities": list(comp.vulnerabilities), "exposure": comp.exposure},
+            )
+        )
+
+
+def _check_component_misconfigs(
+    comp: InfraComponent,
+    findings: list[AuditFinding],
+    risky_comp_ids: set[str],
+) -> None:
+    meta = comp.metadata or {}
+
+    if meta.get("imds_v1") is True or str(meta.get("http_tokens", "")).lower() == "optional":
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-001",
+                severity="high",
+                title=f"IMDSv1 enabled on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Component '{comp.id}' allows IMDSv1 (http_tokens=optional), enabling SSRF-to-IAM "
+                    "credential theft."
+                ),
+                remediation="Enforce IMDSv2 by setting metadata_options.http_tokens = 'required'.",
+                mitre_techniques=["T1552.005"],
+                evidence={"imds_v1": meta.get("imds_v1"), "http_tokens": meta.get("http_tokens")},
+            )
+        )
+
+    if meta.get("mfa_enforced") is False or meta.get("mfa_disabled") is True:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-002",
+                severity="high",
+                title=f"MFA not enforced on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Component '{comp.id}' disables or does not enforce MFA, leaving accounts exposed "
+                    "to credential stuffing and phishing."
+                ),
+                remediation="Enforce phishing-resistant MFA (FIDO2/WebAuthn) for all users and privileged roles.",
+                mitre_techniques=["T1078"],
+                evidence={"mfa_enforced": meta.get("mfa_enforced"), "mfa_disabled": meta.get("mfa_disabled")},
+            )
+        )
+
+    acl_val = str(meta.get("acl", "")).lower()
+    if (
+        meta.get("public_access") is True
+        or acl_val in ("public-read", "public-read-write")
+        or meta.get("block_public_access") is False
+    ):
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-003",
+                severity="critical",
+                title=f"Public storage access enabled on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Storage resource '{comp.id}' allows public access (acl={acl_val or 'public_access=true'})."
+                ),
+                remediation="Enable Block Public Access and apply a least-privilege private bucket policy.",
+                mitre_techniques=["T1530"],
+                evidence={
+                    "public_access": meta.get("public_access"),
+                    "acl": meta.get("acl"),
+                    "block_public_access": meta.get("block_public_access"),
+                },
+            )
+        )
+
+    if meta.get("privileged") is True or meta.get("run_as_root") is True or meta.get("host_network") is True:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-004",
+                severity="high",
+                title=f"Privileged workload configuration on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Workload '{comp.id}' runs with elevated container/host privileges "
+                    "(privileged/run_as_root/host_network)."
+                ),
+                remediation=(
+                    "Drop privileged/hostNetwork flags, set runAsNonRoot: true, and enforce "
+                    "Pod Security Standards 'restricted'."
+                ),
+                mitre_techniques=["T1611"],
+                evidence={
+                    "privileged": meta.get("privileged"),
+                    "run_as_root": meta.get("run_as_root"),
+                    "host_network": meta.get("host_network"),
+                },
+            )
+        )
+
+    if meta.get("encrypted") is False or meta.get("tls_enabled") is False:
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-MISC-005",
+                severity="medium",
+                title=f"Encryption/TLS disabled on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=f"Component '{comp.id}' disables encryption at rest or TLS in transit.",
+                remediation="Enable encryption at rest (KMS/AES-256) and enforce TLS 1.2+ in transit.",
+                mitre_techniques=["T1040"],
+                evidence={"encrypted": meta.get("encrypted"), "tls_enabled": meta.get("tls_enabled")},
+            )
+        )
+
+
+def _check_network_edges(
+    spec: ArchitectureSpec,
+    comp_by_id: dict[str, InfraComponent],
+    findings: list[AuditFinding],
+) -> None:
+    for edge in spec.edges:
+        src = comp_by_id.get(edge.source)
+        dst = comp_by_id.get(edge.target)
+        if src is None or dst is None:
+            continue
+        edge_label = f"{edge.source}->{edge.target}"
+
+        if (
+            (src.exposure == "public" or src.zone == NetworkZone.DMZ)
+            and dst.zone in (NetworkZone.DATA, NetworkZone.PRIVATE_APP)
+            and edge.allowed_ports
+        ):
+            risky_ports = sorted(
+                p
+                for p in edge.allowed_ports
+                if p in _SENSITIVE_PORTS and not (p == 22 and dst.type == AssetType.BASTION)
+            )
+            if risky_ports:
+                findings.append(
+                    AuditFinding(
+                        rule_id="ARCHSIM-SG-001",
+                        severity="high",
+                        title=f"Sensitive ports exposed across perimeter edge '{edge_label}'",
+                        target=edge_label,
+                        category="network_policy",
+                        description=(
+                            f"Edge '{edge_label}' permits sensitive admin/data port(s) {risky_ports} "
+                            f"from {src.zone.value}/{src.exposure} directly into {dst.zone.value}."
+                        ),
+                        remediation=(
+                            "Remove direct admin/database ports from perimeter Security Groups / NetworkPolicies "
+                            "and route traffic via application tier or Bastion/VPN."
+                        ),
+                        mitre_techniques=["T1021"],
+                        evidence={"ports": risky_ports, "protocol": edge.protocol},
+                    )
+                )
+        elif not edge.allowed_ports and (dst.zone == NetworkZone.DATA or dst.criticality == "tier0_crown_jewel"):
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-SG-002",
+                    severity="low",
+                    title=f"Missing explicit allowed_ports policy on edge '{edge_label}'",
+                    target=edge_label,
+                    category="network_policy",
+                    description=(
+                        f"Edge '{edge_label}' targets sensitive zone/asset '{dst.id}' without explicit "
+                        "allowed_ports restrictions."
+                    ),
+                    remediation="Specify least-privilege allowed_ports in Security Group / NetworkPolicy definitions.",
+                    mitre_techniques=["T1021"],
+                    evidence={"protocol": edge.protocol, "dst_zone": dst.zone.value},
+                )
+            )
+
+
+def _check_attack_paths(
+    spec: ArchitectureSpec,
+    findings: list[AuditFinding],
+    risky_comp_ids: set[str],
+) -> list[AttackPathSummary]:
+    topo = TopologyContext(spec)
+    raw_paths = find_attack_paths(topo, max_hops=5)
+    seen_pairs: set[tuple[str, str]] = set()
+    summaries: list[AttackPathSummary] = []
+
+    for path in raw_paths:
+        start_comp = path[0][0]
+        end_comp = path[-1][0]
+        pair = (start_comp.id, end_comp.id)
+        if pair in seen_pairs:
+            continue
+        seen_pairs.add(pair)
+
+        hops = [comp.id for comp, _ in path]
+        ports = [
+            resolve_edge_port(edge, comp)
+            for comp, edge in path[1:]
+            if edge is not None
+        ]
+        crown = _is_crown_jewel(end_comp)
+        has_barrier = any(comp.type in _INSPECTION_BARRIER_TYPES for comp, _ in path)
+        has_risky_node = any(comp.id in risky_comp_ids for comp, _ in path)
+
+        path_risk = 30
+        if crown:
+            path_risk += 30
+        if start_comp.exposure == "public":
+            path_risk += 15
+        if not has_barrier:
+            path_risk += 15
+        if has_risky_node:
+            path_risk += 15
+        if len(hops) <= 2:
+            path_risk += 10
+        path_risk = min(100, path_risk)
+
+        summaries.append(
+            AttackPathSummary(
+                entrypoint=start_comp.id,
+                target=end_comp.id,
+                target_type=end_comp.type.value,
+                is_crown_jewel=crown,
+                hops=hops,
+                ports=ports,
+                risk_score=path_risk,
+            )
+        )
+
+        if crown:
+            chain_str = " -> ".join(hops)
+            ports_str = ", ".join(str(p) for p in ports) if ports else "unspecified"
+            if len(hops) <= 2 and start_comp.exposure == "public" and not has_barrier:
+                findings.append(
+                    AuditFinding(
+                        rule_id="ARCHSIM-PATH-001",
+                        severity="high",
+                        title=f"Direct public attack path to Crown Jewel '{end_comp.id}'",
+                        target=f"{start_comp.id}->{end_comp.id}",
+                        category="attack_path",
+                        description=(
+                            f"Short {len(hops)}-node path '{chain_str}' (ports: {ports_str}) reaches "
+                            f"Crown Jewel '{end_comp.id}' from public entrypoint '{start_comp.id}' "
+                            "without WAF/Firewall/API Gateway mediation."
+                        ),
+                        remediation=(
+                            "Insert WAF/API Gateway/application tier segmentation and restrict direct ingress "
+                            "to Crown Jewel assets."
+                        ),
+                        mitre_techniques=["T1190", "T1021"],
+                        evidence={"hops": hops, "ports": ports},
+                    )
+                )
+            elif len(hops) >= 3:
+                sev: AuditSeverity = "high" if has_risky_node else "medium"
+                findings.append(
+                    AuditFinding(
+                        rule_id="ARCHSIM-PATH-002",
+                        severity=sev,
+                        title=f"Multi-hop attack path reaches Crown Jewel '{end_comp.id}'",
+                        target=f"{start_comp.id}->{end_comp.id}",
+                        category="attack_path",
+                        description=(
+                            f"Reachable path '{chain_str}' (ports: {ports_str}) connects '{start_comp.id}' "
+                            f"to Crown Jewel '{end_comp.id}'"
+                            + (" via vulnerable/misconfigured nodes." if has_risky_node else ".")
+                        ),
+                        remediation=(
+                            "Patch intermediate vulnerabilities, enforce least-privilege NetworkPolicies, "
+                            "and monitor lateral transitions in SIEM."
+                        ),
+                        mitre_techniques=["T1021", "T1190"],
+                        evidence={"hops": hops, "ports": ports, "has_risky_node": has_risky_node},
+                    )
+                )
+
+        if len(summaries) >= 8:
+            break
+
+    return summaries
+
+
+def _generate_llm_review(
+    spec: ArchitectureSpec,
+    findings: list[AuditFinding],
+    attack_paths: list[AttackPathSummary],
+) -> str | None:
+    cfg = LLMConfig.from_env()
+    if cfg is None or not findings:
+        return None
+    compact_findings = [
+        {
+            "rule_id": f.rule_id,
+            "severity": f.severity,
+            "target": f.target,
+            "title": f.title,
+        }
+        for f in findings[:12]
+    ]
+    compact_paths = [
+        {"hops": p.hops, "ports": p.ports, "crown_jewel": p.is_crown_jewel}
+        for p in attack_paths[:5]
+    ]
+    try:
+        client = OpenAICompatibleLLMClient(cfg)
+        resp = client.complete_json(
+            system_prompt=(
+                "You are a senior cloud security architect reviewing a Shift-Left PR security gate report. "
+                "Return JSON strictly as {\"review_markdown\": \"<concise prioritized remediation guide in markdown>\"}."
+            ),
+            user_prompt=json.dumps(
+                {
+                    "architecture": spec.name,
+                    "findings": compact_findings,
+                    "attack_paths": compact_paths,
+                },
+                ensure_ascii=False,
+            ),
+        )
+        review = resp.get("review_markdown")
+        return str(review).strip() if isinstance(review, str) and review.strip() else None
+    except LLMError:
+        return None
+
+
+def run_architecture_audit(
+    spec: ArchitectureSpec,
+    *,
+    fail_on: FailOnLevel = "high",
+    use_llm: bool = False,
+    source_file: str = "architecture",
+) -> AuditReport:
+    """Run formal invariants, exposure/CVE/misconfig checks, SG rules, and graph attack-path analysis."""
+    del source_file  # reserved for report context / future rule scoping
+    verification = verify_topology(spec)
+    findings: list[AuditFinding] = []
+    risky_comp_ids: set[str] = set()
+
+    for issue in verification.errors:
+        findings.append(
+            AuditFinding(
+                rule_id=f"ARCHSIM-{issue.code}",
+                severity="high",
+                title=f"Topology invariant error ({issue.code})",
+                target=issue.target,
+                category="invariant",
+                description=issue.message,
+                remediation="Resolve the architectural invariant violation before deployment.",
+                mitre_techniques=[],
+            )
+        )
+    for issue in verification.warnings:
+        findings.append(
+            AuditFinding(
+                rule_id=f"ARCHSIM-{issue.code}",
+                severity="medium",
+                title=f"Topology invariant warning ({issue.code})",
+                target=issue.target,
+                category="invariant",
+                description=issue.message,
+                remediation="Review network zoning, exposure, and security controls.",
+                mitre_techniques=[],
+            )
+        )
+
+    comp_by_id = {c.id: c for c in spec.components}
+    for comp in spec.components:
+        _check_component_exposure_and_cves(comp, findings, risky_comp_ids)
+        _check_component_misconfigs(comp, findings, risky_comp_ids)
+
+    _check_network_edges(spec, comp_by_id, findings)
+    attack_paths = _check_attack_paths(spec, findings, risky_comp_ids)
+
+    findings.sort(key=lambda f: (-_SEVERITY_RANK[f.severity], f.rule_id, f.target))
+
+    counts = {sev: 0 for sev in ("critical", "high", "medium", "low", "info")}
+    for f in findings:
+        counts[f.severity] += 1
+    counts["total"] = len(findings)
+
+    risk_score = min(
+        100,
+        counts["critical"] * 30 + counts["high"] * 15 + counts["medium"] * 7 + counts["low"] * 2,
+    )
+    if fail_on == "none":
+        passed = True
+    else:
+        threshold = _SEVERITY_RANK[fail_on]
+        passed = not any(_SEVERITY_RANK[f.severity] >= threshold for f in findings)
+
+    llm_review = _generate_llm_review(spec, findings, attack_paths) if use_llm else None
+
+    return AuditReport(
+        architecture_name=spec.name,
+        source_format=spec.source_format,
+        component_count=len(spec.components),
+        edge_count=len(spec.edges),
+        risk_score=risk_score,
+        fail_on=fail_on,
+        passed=passed,
+        summary=counts,
+        findings=findings,
+        attack_paths=attack_paths,
+        verification=verification,
+        llm_review=llm_review,
+    )
+
+
+def format_audit_markdown(report: AuditReport) -> str:
+    """Render an AuditReport as GitHub PR comment-ready Markdown."""
+    status = "✅ PASSED" if report.passed else "❌ FAILED"
+    s = report.summary
+    lines = [
+        f"## ArchSim Security Gate: {status}",
+        "",
+        f"- **Architecture:** `{report.architecture_name}` ({report.component_count} components, {report.edge_count} edges)",
+        f"- **Risk Score:** `{report.risk_score}/100` | **Fail On:** `{report.fail_on}`",
+        "",
+        "| Critical | High | Medium | Low | Info | Total |",
+        "| :---: | :---: | :---: | :---: | :---: | :---: |",
+        f"| {s.get('critical', 0)} | {s.get('high', 0)} | {s.get('medium', 0)} | {s.get('low', 0)} | {s.get('info', 0)} | {s.get('total', 0)} |",
+        "",
+    ]
+
+    if report.attack_paths:
+        lines.extend(["### Top Attack Paths", ""])
+        for p in report.attack_paths:
+            badge = " [Crown Jewel]" if p.is_crown_jewel else ""
+            chain = " -> ".join(p.hops)
+            ports = ", ".join(str(port) for port in p.ports) if p.ports else "n/a"
+            lines.append(f"- `{chain}` (ports: `{ports}`, risk: `{p.risk_score}`){badge}")
+        lines.append("")
+
+    if report.findings:
+        lines.extend(
+            [
+                "### Findings",
+                "",
+                "| Severity | Rule | Target | Finding | Remediation |",
+                "| :--- | :--- | :--- | :--- | :--- |",
+            ]
+        )
+        for f in report.findings:
+            title = f.title.replace("|", "\\|")
+            rem = f.remediation.replace("|", "\\|")
+            target = f.target.replace("|", "\\|")
+            lines.append(f"| **{f.severity.upper()}** | `{f.rule_id}` | `{target}` | {title} | {rem} |")
+        lines.append("")
+    else:
+        lines.extend(["### Findings", "", "No security findings detected.", ""])
+
+    if report.llm_review:
+        lines.extend(["### AI Remediation Summary", "", report.llm_review, ""])
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def format_audit_sarif(report: AuditReport, *, artifact_uri: str = "architecture") -> dict[str, Any]:
+    """Render an AuditReport as a SARIF v2.1.0 dictionary for GitHub Code Scanning."""
+    rules_by_id: dict[str, dict[str, Any]] = {}
+    results: list[dict[str, Any]] = []
+
+    for f in report.findings:
+        level = _SARIF_LEVEL[f.severity]
+        if f.rule_id not in rules_by_id:
+            rules_by_id[f.rule_id] = {
+                "id": f.rule_id,
+                "name": f.category,
+                "shortDescription": {"text": f.title},
+                "fullDescription": {"text": f.description},
+                "help": {"text": f.remediation},
+                "defaultConfiguration": {"level": level},
+                "properties": {
+                    "tags": ["security", f.category, *f.mitre_techniques],
+                },
+            }
+        results.append(
+            {
+                "ruleId": f.rule_id,
+                "level": level,
+                "message": {"text": f"[{f.target}] {f.description}"},
+                "locations": [
+                    {
+                        "physicalLocation": {
+                            "artifactLocation": {"uri": artifact_uri},
+                        }
+                    }
+                ],
+                "properties": {
+                    "severity": f.severity,
+                    "target": f.target,
+                    "remediation": f.remediation,
+                    "mitre_techniques": list(f.mitre_techniques),
+                },
+            }
+        )
+
+    return {
+        "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "archsim",
+                        "version": __version__,
+                        "informationUri": "https://github.com/jaewooli/ARCHSIM",
+                        "rules": list(rules_by_id.values()),
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
