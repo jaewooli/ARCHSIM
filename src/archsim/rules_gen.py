@@ -321,12 +321,12 @@ def _render_wazuh_xml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary],
         else:
             src_re = f"^{re.escape(r.log_source)}$"
             lines.append(f"    <if_sid>{base_rule_id}</if_sid>")
-            lines.append(f'    <field name="log_source">{xml_escape(src_re)}</field>')
+            lines.append(f'    <field name="log_source" type="pcre2">{xml_escape(src_re)}</field>')
             if r.target_components:
                 comp_re = "^(" + "|".join(re.escape(c) for c in r.target_components) + ")$"
-                lines.append(f'    <field name="dst_component">{xml_escape(comp_re)}</field>')
+                lines.append(f'    <field name="dst_component" type="pcre2">{xml_escape(comp_re)}</field>')
         if match_expr:
-            lines.append(f"    <match>{xml_escape(match_expr)}</match>")
+            lines.append(f'    <match type="pcre2">{xml_escape(match_expr)}</match>')
         lines.append(f"    <description>{xml_escape(f'ArchSim [{r.scenario_id}]: {r.title}')}</description>")
         if r.mitre_techniques:
             lines.append("    <mitre>")

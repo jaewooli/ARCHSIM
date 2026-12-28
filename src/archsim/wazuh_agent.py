@@ -682,6 +682,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         strip_labels: bool = True,
         verify_tls: bool = False,
         timeout_seconds: float = 5.0,
+        enrollment_sync_delay: float = 3.5,
         keystore_dir: Path | None = None,
         on_active_response: Callable[[str, str, str], None] | None = None,
     ) -> None:
@@ -701,6 +702,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         self.strip_labels = strip_labels
         self.verify_tls = verify_tls
         self.timeout_seconds = timeout_seconds
+        self.enrollment_sync_delay = max(0.0, enrollment_sync_delay)
         self._on_active_response = on_active_response
 
         self._keystore = WazuhKeyStore(self.manager_host, self.auth_port, base_dir=keystore_dir)
@@ -725,8 +727,11 @@ class WazuhAgentFleetSink(TelemetrySink):
 
         provisioned: list[VirtualWazuhAgent] = []
         by_key: dict[str, VirtualWazuhAgent] = {}
+        prepared: list[tuple[dict[str, str], str, str, WazuhAgentCredentials]] = []
+        enrolled_new = False
 
         try:
+            # Phase 1: enroll any uncached hosts via authd (1515/tcp TLS)
             for host_meta in selected:
                 raw_name = host_meta.get("instance_id") or host_meta.get("fqdn") or host_meta.get("component_id") or "archsim-host"
                 clean_name = sanitize_wazuh_agent_name(raw_name)
@@ -745,10 +750,19 @@ class WazuhAgentFleetSink(TelemetrySink):
                         verify_tls=self.verify_tls,
                         timeout=self.timeout_seconds,
                     )
+                    enrolled_new = True
                 creds.os_profile = os_prof
                 creds.virtual_ip = vip
                 self._keystore.put(creds)
+                prepared.append((host_meta, raw_name, clean_name, creds))
 
+            # Give real wazuh-remoted time to reload client.keys once after enrolling new agents
+            if enrolled_new and self.enrollment_sync_delay > 0.0:
+                self._keystore.save()
+                time.sleep(self.enrollment_sync_delay)
+
+            # Phase 2: connect all agents to remoted (1514) and send startup + keepalive
+            for host_meta, raw_name, clean_name, creds in prepared:
                 agent = VirtualWazuhAgent(
                     creds,
                     self.manager_host,

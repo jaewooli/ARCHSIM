@@ -12,6 +12,8 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
   .venv/bin/archsim rules examples/enterprise_saas.yaml --format wazuh --out archsim_generated_rules.xml --no-llm
   ```
 - Manager의 `1515/tcp` (`wazuh-authd`) 및 `1514/tcp` (`wazuh-remoted`) 포트가 ArchSim에서 접근 가능해야 합니다.
+  - **Windows / WSL2 참고**: Hyper-V가 `1441–1640` 또는 `9173–9272` 포트를 예약해 바인딩이 거부될 경우(`netsh interface ipv4 show excludedportrange protocol=tcp`), Compose 호스트 포트를 `11514:1514`, `11515:1515`, `19200:9200`, `8443:5601`으로 매핑하고 ArchSim에 해당 포트를 입력하세요.
+  - `wazuh.indexer`는 OpenSearch Security Plugin Direct Buffer 요구량 때문에 `-Xms1g -Xmx1g` 이상을 권장합니다.
 - 기본 설정에서는 별도 비밀번호 없이 자동 등록되며, `authd.pass`가 설정된 경우에만 Enrollment Password를 입력하면 됩니다.
 - (선택) 그룹 정리를 위해 Manager에 `archsim` 그룹을 미리 만들어 두면 한 번에 필터링할 수 있습니다.
   ```bash
@@ -55,7 +57,9 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
 3. **키 캐시 & 재연결**: 발급된 키와 RIDS 카운터는 `~/.archsim/wazuh_agents/<host>_<auth_port>.json` (`0600`)에 자동 저장되어 재시작 시 중복 등록 없이 바로 재연결됩니다.
 
 ## 4. ArchSim 커스텀 탐지 룰 설치 (`archsim_rules.xml`)
-Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim_rules.xml) (`100500`–`100512`: IMDS SSRF, K8s Secrets, Ransomware, Exfiltration, Crown Jewel, Cross-Actor Pivot, Adaptive Evasion, Windows `4625`/`4688`, Impossible Travel)을 설치합니다.
+> **중요**: `archsim_rules.xml`(기본 부모 룰 `100500`)과 `archsim rules`로 생성한 `archsim_generated_rules.xml`(부모 룰 `100600`)은 모두 `<decoded_as>json</decoded_as><location>/var/log/archsim</location>`을 매칭하므로 **둘 중 하나만 설치**하세요 (둘 다 넣으면 `100600`이 `100500`을 가립니다).
+
+Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim_rules.xml) (`100500`–`100512`, `type="pcre2"` 검증 완료)을 설치합니다.
 ```bash
 cp labs/wazuh/archsim_rules.xml /var/ossec/etc/rules/archsim_rules.xml
 chown root:wazuh /var/ossec/etc/rules/archsim_rules.xml

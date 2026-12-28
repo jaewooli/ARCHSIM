@@ -15,7 +15,7 @@
   <!-- 100501: Benign / baseline activity -->
   <rule id="100501" level="3">
     <if_sid>100500</if_sid>
-    <field name="outcome">^allowed$|^success$|^info$</field>
+    <field name="outcome" type="pcre2">^(allowed|success|info)$</field>
     <description>ArchSim: baseline allowed event ($(event_type) on $(dst_component)).</description>
     <group>baseline,</group>
   </rule>
@@ -23,7 +23,7 @@
   <!-- 100502: Defense control intercepted/blocked activity -->
   <rule id="100502" level="7">
     <if_sid>100500</if_sid>
-    <field name="outcome">^blocked$|^denied$</field>
+    <field name="outcome" type="pcre2">^(blocked|denied)$</field>
     <description>ArchSim: security control blocked activity ($(defense_control) - $(defense_rule)).</description>
     <group>defense_blocked,</group>
   </rule>
@@ -31,7 +31,7 @@
   <!-- 100503: Cloud IMDS / SSRF credential theft -->
   <rule id="100503" level="10">
     <if_sid>100500</if_sid>
-    <match>imds|169\.254\.169\.254|T1552\.005|T1552</match>
+    <match type="pcre2">imds|169\.254\.169\.254|T1552\.005|T1552</match>
     <description>ArchSim: Cloud IMDS/SSRF credential theft attempt detected.</description>
     <mitre>
       <id>T1552.005</id>
@@ -42,7 +42,7 @@
   <!-- 100504: Kubernetes Secrets enumeration / pod exec -->
   <rule id="100504" level="10">
     <if_sid>100500</if_sid>
-    <match>k8s_secret|secrets|T1609|T1552\.007</match>
+    <match type="pcre2">k8s_secret|secrets|T1609|T1552\.007</match>
     <description>ArchSim: Kubernetes Secrets access or container exec detected.</description>
     <mitre>
       <id>T1552.007</id>
@@ -54,7 +54,7 @@
   <!-- 100505: Ransomware mass encryption / shadow copy deletion -->
   <rule id="100505" level="12">
     <if_sid>100500</if_sid>
-    <match>ransomware|T1486|vssadmin</match>
+    <match type="pcre2">ransomware|T1486|vssadmin</match>
     <description>ArchSim: Ransomware encryption or recovery inhibition detected.</description>
     <mitre>
       <id>T1486</id>
@@ -65,7 +65,7 @@
   <!-- 100506: High-volume data exfiltration -->
   <rule id="100506" level="11">
     <if_sid>100500</if_sid>
-    <match>exfil|T1041|T1530|T1567</match>
+    <match type="pcre2">exfil|T1041|T1530|T1567</match>
     <description>ArchSim: Suspicious data exfiltration / bulk dump detected.</description>
     <mitre>
       <id>T1041</id>
@@ -78,7 +78,7 @@
   <!-- 100507: Tier-0 Crown Jewel targeted or impacted -->
   <rule id="100507" level="12">
     <if_sid>100500</if_sid>
-    <match>tier0_crown_jewel|"crown_jewel":\s*true</match>
+    <match type="pcre2">tier0_crown_jewel|"crown_jewel":\s*true</match>
     <description>ArchSim: Tier-0 Crown Jewel asset targeted or impacted.</description>
     <group>crown_jewel,critical_asset,</group>
   </rule>
@@ -86,7 +86,7 @@
   <!-- 100508: Cross-Actor Stage-2 lateral pivot -->
   <rule id="100508" level="10">
     <if_sid>100500</if_sid>
-    <match>cross_actor_pivot|pivot</match>
+    <match type="pcre2">cross_actor_pivot|pivot</match>
     <description>ArchSim: Cross-Actor Stage-2 lateral pivot detected.</description>
     <mitre>
       <id>T1021</id>
@@ -97,7 +97,7 @@
   <!-- 100509: Adaptive attacker evasion / retry after block -->
   <rule id="100509" level="9">
     <if_sid>100500</if_sid>
-    <match>adaptive_evasion|evasion</match>
+    <match type="pcre2">adaptive_evasion|evasion</match>
     <description>ArchSim: Adaptive attacker evasion or defense bypass retry detected.</description>
     <mitre>
       <id>T1562</id>
@@ -108,7 +108,7 @@
   <!-- 100510: Windows Event 4625 failed logon burst -->
   <rule id="100510" level="8">
     <if_sid>100500</if_sid>
-    <field name="win.system.eventID">^4625$</field>
+    <field name="win.system.eventID" type="pcre2">^4625$</field>
     <description>ArchSim: Windows authentication failure (Event ID 4625).</description>
     <mitre>
       <id>T1110</id>
@@ -119,8 +119,8 @@
   <!-- 100511: Windows Event 4688 / Sysmon 1 suspicious process creation -->
   <rule id="100511" level="10">
     <if_sid>100500</if_sid>
-    <field name="win.system.eventID">^4688$|^1$</field>
-    <match>powershell|encodedcommand|certutil|whoami|mimikatz</match>
+    <field name="win.system.eventID" type="pcre2">^(4688|1)$</field>
+    <match type="pcre2">powershell|encodedcommand|certutil|whoami|mimikatz</match>
     <description>ArchSim: Suspicious Windows process execution detected.</description>
     <mitre>
       <id>T1059</id>
@@ -131,7 +131,7 @@
   <!-- 100512: Impossible travel / suspicious IdP MFA bypass -->
   <rule id="100512" level="10">
     <if_sid>100500</if_sid>
-    <match>impossible_travel|T1078</match>
+    <match type="pcre2">impossible_travel|T1078</match>
     <description>ArchSim: Impossible travel or compromised valid account activity detected.</description>
     <mitre>
       <id>T1078</id>
