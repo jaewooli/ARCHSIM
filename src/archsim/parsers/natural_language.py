@@ -330,11 +330,15 @@ def build_nl_architecture_system_prompt() -> str:
         "may route directly to `private_app`, and purely internal networks may have no `dmz` at all. Avoid "
         "redundant back-to-back DMZ hops (e.g., ALB -> API Gateway) unless explicitly requested.\n"
         "   - NEVER connect WAF/CDN/Email_Gateway directly to Database, Object_Storage, or Secrets_Manager.\n"
-        "5. Exposure & zone consistency: keep database, secrets_manager, and data_warehouse as 'restricted' "
+        "5. Internal employee / admin PCs: whenever the architecture includes internal employees, developers, "
+        "admins, VPN, SSO/IdP, Active Directory, email gateway, EDR, bastion, or SIEM, explicitly include "
+        "workstation component(s) in zone `corporate` (e.g., `corporate_workstations`, and optionally "
+        "`admin_workstations` for privileged ops/dev endpoints) so individual endpoint devices appear in the topology.\n"
+        "6. Exposure & zone consistency: keep database, secrets_manager, and data_warehouse as 'restricted' "
         "unless explicitly requested otherwise; keep `private_app`, `corporate`, and `management` assets as "
         "'internal' or 'restricted' (never 'public').\n"
-        "6. Connect every component with realistic edges so no node is orphaned.\n"
-        "7. Return ONLY valid JSON with no markdown or extra commentary."
+        "7. Connect every component with realistic edges so no node is orphaned.\n"
+        "8. Return ONLY valid JSON with no markdown or extra commentary."
     )
 
 
@@ -590,7 +594,7 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
         edges=edges,
         warnings=warnings,
     )
-    return enrich_architecture(spec)
+    return enrich_architecture(spec, infer_workstation=(AssetType.WORKSTATION not in excluded_types))
 
 
 def _resolve_llm_client(

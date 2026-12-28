@@ -2,10 +2,22 @@
 
 from __future__ import annotations
 
+from collections import Counter, defaultdict
 from typing import Any
 
 from archsim.catalog import ATTACK_SCENARIOS
-from archsim.models import ActorCategory, ArchitectureSpec, AssetType, PredictionResult, ScaleConfig, SecurityEvent
+from archsim.models import (
+    ActorCategory,
+    ArchitectureSpec,
+    AssetType,
+    InfraComponent,
+    MockActor,
+    NetworkZone,
+    PredictionResult,
+    ScaleConfig,
+    SecurityEvent,
+)
+from archsim.parsers.base import ZONE_SUBNET_PREFIX
 from archsim.simulator.context import _build_instance_pools, compute_component_fleet_counts
 
 ASSET_ROLE_BY_TYPE: dict[AssetType, str] = {
@@ -49,14 +61,115 @@ _ENDPOINT_COHORT_CATS = {
 }
 
 
+_OS_DISPLAY: dict[str, str] = {
+    "windows": "Windows",
+    "macos": "macOS",
+    "linux": "Linux",
+}
+
+_CAT_ROLE_LABEL: dict[ActorCategory, str] = {
+    ActorCategory.INTERNAL_EMPLOYEE: "Employee PC",
+    ActorCategory.INTERNAL_DEVELOPER: "Developer PC",
+    ActorCategory.PRIVILEGED_ADMIN: "Admin PC",
+    ActorCategory.COMPROMISED_ENDPOINT: "Compromised Endpoint",
+    ActorCategory.INSIDER_THREAT: "Insider Endpoint",
+}
+
+
+def _subnet_24(ip: str | None) -> str | None:
+    if not ip:
+        return None
+    parts = ip.strip().split(".")
+    if len(parts) == 4 and all(p.isdigit() for p in parts):
+        return f"{parts[0]}.{parts[1]}.{parts[2]}.0/24"
+    return None
+
+
+def _zone_cidr(zone: NetworkZone) -> str:
+    prefix = ZONE_SUBNET_PREFIX.get(zone, "10.30")
+    if prefix.count(".") == 2:
+        return f"{prefix}.0/24"
+    return f"{prefix}.0.0/16"
+
+
+def _non_ws_sub_role(comp_type: AssetType, idx: int, total: int) -> str:
+    if comp_type == AssetType.KUBERNETES:
+        if total <= 1:
+            return "Primary Node"
+        if idx == 0:
+            return "Ingress Worker"
+        if idx == total - 1 and total >= 3:
+            return "Batch / Jobs Worker"
+        return "App Worker Pool"
+    if comp_type in (AssetType.DATABASE, AssetType.DATA_WAREHOUSE, AssetType.CACHE):
+        return "Primary (RW)" if idx == 0 else "Read Replica"
+    if comp_type in (
+        AssetType.WAF,
+        AssetType.LOAD_BALANCER,
+        AssetType.API_GATEWAY,
+        AssetType.FIREWALL,
+        AssetType.VPN,
+        AssetType.DNS,
+        AssetType.BASTION,
+        AssetType.CICD,
+        AssetType.SECRETS_MANAGER,
+        AssetType.ACTIVE_DIRECTORY,
+    ):
+        if total <= 1:
+            return "Primary Instance"
+        return "Active Primary" if idx == 0 else ("HA Secondary" if idx == 1 else "Standby Node")
+    if comp_type in (AssetType.WEB_APP, AssetType.VM_SERVER, AssetType.MICROSERVICE):
+        if total <= 1:
+            return "Primary Workload"
+        return "AZ-A Pool" if idx % 2 == 0 else "AZ-B Pool"
+    return "Primary Service" if total <= 1 else f"Replica Pool {chr(65 + (idx % 2))}"
+
+
+def _format_os_mix(os_counter: Counter[str]) -> str:
+    return " · ".join(
+        f"{_OS_DISPLAY.get(k, k)} {v}"
+        for k, v in os_counter.most_common()
+    )
+
+
+def _assign_workstation_actors(
+    ws_comps: list[InfraComponent],
+    endpoint_actors: list[MockActor],
+) -> dict[str, list[MockActor]]:
+    assigned: dict[str, list[MockActor]] = {c.id: [] for c in ws_comps}
+    if not ws_comps or not endpoint_actors:
+        return assigned
+    if len(ws_comps) == 1:
+        assigned[ws_comps[0].id] = list(endpoint_actors)
+        return assigned
+
+    def _is_priv_ws(comp: InfraComponent) -> bool:
+        hay = f"{comp.id} {comp.name}".lower()
+        return any(k in hay for k in ("admin", "priv", "dev", "ops", "eng", "mgmt"))
+
+    priv_ws = [c for c in ws_comps if _is_priv_ws(c)]
+    gen_ws = [c for c in ws_comps if not _is_priv_ws(c)] or ws_comps
+    priv_target = priv_ws[0] if priv_ws else ws_comps[0]
+    for idx, actor in enumerate(endpoint_actors):
+        if actor.category in (ActorCategory.PRIVILEGED_ADMIN, ActorCategory.INTERNAL_DEVELOPER) and priv_ws:
+            assigned[priv_target.id].append(actor)
+        else:
+            assigned[gen_ws[idx % len(gen_ws)].id].append(actor)
+    return assigned
+
+
 def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -> dict[str, Any]:
-    """Compute realistic provisioned instance counts per logical component from scale & actors."""
+    """Compute realistic provisioned instance counts, internal networks, and group classifications per component."""
     total_actors = max(1, prediction.total_actors)
     preset = prediction.scale_config.preset.value
 
+    endpoint_actors = [a for a in prediction.actors if a.endpoint is not None]
     human_endpoints = sum(c.count for c in prediction.cohorts if c.category in _ENDPOINT_COHORT_CATS)
     counts = compute_component_fleet_counts(spec, total_actors, human_endpoints=human_endpoints)
     pools, _ = _build_instance_pools(spec, counts, corporate_domain=None)
+
+    ws_comps = [c for c in spec.components if c.type == AssetType.WORKSTATION]
+    ws_actor_map = _assign_workstation_actors(ws_comps, endpoint_actors)
 
     by_component: dict[str, dict[str, Any]] = {}
     by_role: dict[str, int] = {
@@ -69,24 +182,149 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
 
     for comp in spec.components:
         role = ASSET_ROLE_BY_TYPE.get(comp.type, "workload")
-        count = counts.get(comp.id, 1)
-        rarity = "singleton" if count == 1 else ("ha_pair" if count == 2 else "scaled_fleet")
-        comp_pool = pools.get(comp.id, [])
-        instances = [
-            {
-                "instance_id": ep.instance_id,
-                "ip_address": ep.ip_address,
-                "fqdn": ep.fqdn,
+        z_cidr = _zone_cidr(comp.zone)
+        matched_actors = ws_actor_map.get(comp.id, []) if comp.type == AssetType.WORKSTATION else []
+
+        if comp.type == AssetType.WORKSTATION and matched_actors:
+            count = len(matched_actors)
+            dept_groups: dict[str, list[MockActor]] = defaultdict(list)
+            os_total: Counter[str] = Counter()
+            role_total: Counter[ActorCategory] = Counter()
+            subnet_set: set[str] = set()
+            instances: list[dict[str, Any]] = []
+
+            for actor in matched_actors:
+                ep = actor.endpoint
+                if ep is None:
+                    continue
+                dept_label = actor.department or (
+                    "Administration"
+                    if actor.category == ActorCategory.PRIVILEGED_ADMIN
+                    else ("Engineering" if actor.category == ActorCategory.INTERNAL_DEVELOPER else "General")
+                )
+                dept_groups[dept_label].append(actor)
+                os_total[ep.os_type] += 1
+                role_total[actor.category] += 1
+                sn = _subnet_24(ep.local_ip)
+                if sn:
+                    subnet_set.add(sn)
+                if len(instances) < 40:
+                    instances.append(
+                        {
+                            "instance_id": ep.hostname,
+                            "ip_address": ep.local_ip,
+                            "fqdn": f"{ep.hostname.lower()}.corp.local",
+                            "os_type": ep.os_type,
+                            "department": dept_label,
+                            "category": actor.category.value,
+                            "username": actor.username,
+                            "subnet_cidr": sn,
+                        }
+                    )
+
+            classifications: list[dict[str, Any]] = []
+            for dept_name, members in sorted(dept_groups.items(), key=lambda kv: (-len(kv[1]), kv[0])):
+                d_os: Counter[str] = Counter()
+                d_subnets: Counter[str] = Counter()
+                for m in members:
+                    if m.endpoint is not None:
+                        d_os[m.endpoint.os_type] += 1
+                        dsn = _subnet_24(m.endpoint.local_ip)
+                        if dsn:
+                            d_subnets[dsn] += 1
+                sorted_sns = [sn for sn, _ in d_subnets.most_common()]
+                classifications.append(
+                    {
+                        "name": dept_name,
+                        "count": len(members),
+                        "kind": "department",
+                        "subnet": sorted_sns[0] if sorted_sns else None,
+                        "subnets": sorted_sns,
+                        "os_mix": _format_os_mix(d_os),
+                    }
+                )
+
+            role_breakdown = [
+                {
+                    "label": _CAT_ROLE_LABEL.get(cat, cat.value),
+                    "category": cat.value,
+                    "count": cnt,
+                }
+                for cat, cnt in role_total.most_common()
+            ]
+            sorted_all_subnets = sorted(subnet_set)
+            internal_network = {
+                "zone": comp.zone.value,
+                "zone_cidr": z_cidr,
+                "subnets": sorted_all_subnets[:16],
+                "subnet_count": len(sorted_all_subnets),
             }
-            for ep in comp_pool[:24]
-        ]
+            os_breakdown = dict(os_total)
+            primary_subnet = (comp.metadata or {}).get("subnet_cidr") or (
+                sorted_all_subnets[0] if sorted_all_subnets else None
+            )
+        else:
+            count = counts.get(comp.id, 1)
+            comp_pool = pools.get(comp.id, [])
+            group_counts: Counter[str] = Counter()
+            group_subnets: dict[str, set[str]] = defaultdict(set)
+            all_subnets: set[str] = set()
+            instances = []
+
+            for idx, pool_ep in enumerate(comp_pool):
+                sub_role = _non_ws_sub_role(comp.type, idx, len(comp_pool))
+                sn = _subnet_24(pool_ep.ip_address)
+                if sn:
+                    all_subnets.add(sn)
+                    group_subnets[sub_role].add(sn)
+                group_counts[sub_role] += 1
+                if len(instances) < 24:
+                    instances.append(
+                        {
+                            "instance_id": pool_ep.instance_id,
+                            "ip_address": pool_ep.ip_address,
+                            "fqdn": pool_ep.fqdn,
+                            "sub_role": sub_role,
+                            "subnet_cidr": sn,
+                        }
+                    )
+
+            classifications = [
+                {
+                    "name": gname,
+                    "count": gcnt,
+                    "kind": "tier_role",
+                    "subnet": sorted(group_subnets[gname])[0] if group_subnets[gname] else None,
+                    "subnets": sorted(group_subnets[gname]),
+                    "os_mix": None,
+                }
+                for gname, gcnt in group_counts.most_common()
+            ]
+            sorted_all_subnets = sorted(all_subnets)
+            internal_network = {
+                "zone": comp.zone.value,
+                "zone_cidr": z_cidr,
+                "subnets": sorted_all_subnets[:16],
+                "subnet_count": len(sorted_all_subnets),
+            }
+            role_breakdown = []
+            os_breakdown = {}
+            primary_subnet = (comp.metadata or {}).get("subnet_cidr") or (
+                sorted_all_subnets[0] if sorted_all_subnets else None
+            )
+
+        rarity = "singleton" if count == 1 else ("ha_pair" if count == 2 else "scaled_fleet")
         by_component[comp.id] = {
             "count": count,
             "role": role,
             "rarity": rarity,
             "type": comp.type.value,
             "zone": comp.zone.value,
-            "subnet_cidr": (comp.metadata or {}).get("subnet_cidr"),
+            "subnet_cidr": primary_subnet,
+            "internal_network": internal_network,
+            "classifications": classifications,
+            "role_breakdown": role_breakdown,
+            "os_breakdown": os_breakdown,
             "instances": instances,
             "instances_truncated": count > len(instances),
         }

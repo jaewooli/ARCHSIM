@@ -228,6 +228,9 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
         if ws.id not in connected_ids:
             for idp in _first_of((AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY)):
                 _add_edge(ws.id, idp.id, "https", "Auto-inferred corporate SSO login")
+        if ws.id not in connected_ids:
+            for vpn in by_type.get(AssetType.VPN, [])[:1]:
+                _add_edge(ws.id, vpn.id, "ipsec/443", "Auto-inferred corporate VPN access")
     for idp in by_type.get(AssetType.IDP_SSO, []) + by_type.get(AssetType.ACTIVE_DIRECTORY, []):
         if idp.id not in connected_ids:
             iam_targets = by_type.get(AssetType.IAM, []) or app_workloads[:1]
@@ -257,7 +260,17 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
     spec.edges = valid_edges
 
 
-def enrich_architecture(spec: ArchitectureSpec) -> ArchitectureSpec:
+_CORP_WORKSTATION_TRIGGERS: tuple[AssetType, ...] = (
+    AssetType.EDR,
+    AssetType.VPN,
+    AssetType.IDP_SSO,
+    AssetType.ACTIVE_DIRECTORY,
+    AssetType.EMAIL_GATEWAY,
+    AssetType.DLP,
+)
+
+
+def enrich_architecture(spec: ArchitectureSpec, *, infer_workstation: bool = True) -> ArchitectureSpec:
     """Normalize components, assign fixed IPs/FQDNs, infer implicit assets, and aggregate log sources."""
     if not spec.environments:
         spec.environments = ["production"]
@@ -275,31 +288,39 @@ def enrich_architecture(spec: ArchitectureSpec) -> ArchitectureSpec:
         seen_ids.add(cid)
         normalized.append(enrich_component(comp))
 
-    # If EDR exists without an explicit workstation asset, add a corporate workstation fleet
+    # If corporate/internal-access assets exist without an explicit workstation asset, add a corporate workstation fleet
     types_present = {c.type for c in normalized}
-    if AssetType.EDR in types_present and AssetType.WORKSTATION not in types_present:
-        edr_comp = next(c for c in normalized if c.type == AssetType.EDR)
-        ws_id = "corporate_workstations"
-        ws_idx = 2
-        while ws_id in seen_ids:
-            ws_id = f"corporate_workstations_{ws_idx}"
-            ws_idx += 1
-        seen_ids.add(ws_id)
-        ws = enrich_component(
-            InfraComponent(
-                id=ws_id,
-                name="Corporate Employee Workstations (EDR-Managed)",
-                type=AssetType.WORKSTATION,
-                zone=ASSET_CATALOG[AssetType.WORKSTATION].default_zone,
-                vendor=edr_comp.vendor,
-                exposure="internal",
-                metadata={"inferred_from": edr_comp.id},
+    if infer_workstation and AssetType.WORKSTATION not in types_present:
+        trigger_type = next((t for t in _CORP_WORKSTATION_TRIGGERS if t in types_present), None)
+        if trigger_type is not None:
+            trigger_comp = next(c for c in normalized if c.type == trigger_type)
+            ws_vendor = trigger_comp.vendor if trigger_type == AssetType.EDR else "os_native"
+            ws_name = (
+                "Corporate Employee Workstations (EDR-Managed)"
+                if trigger_type == AssetType.EDR
+                else "Corporate Employee Workstations"
             )
-        )
-        normalized.append(ws)
-        spec.warnings.append(
-            f"Inferred '{ws.id}' automatically because EDR component '{edr_comp.id}' was defined."
-        )
+            ws_id = "corporate_workstations"
+            ws_idx = 2
+            while ws_id in seen_ids:
+                ws_id = f"corporate_workstations_{ws_idx}"
+                ws_idx += 1
+            seen_ids.add(ws_id)
+            ws = enrich_component(
+                InfraComponent(
+                    id=ws_id,
+                    name=ws_name,
+                    type=AssetType.WORKSTATION,
+                    zone=ASSET_CATALOG[AssetType.WORKSTATION].default_zone,
+                    vendor=ws_vendor,
+                    exposure="internal",
+                    metadata={"inferred_from": trigger_comp.id},
+                )
+            )
+            normalized.append(ws)
+            spec.warnings.append(
+                f"Inferred '{ws.id}' automatically because {trigger_type.value} component '{trigger_comp.id}' was defined."
+            )
 
     used_ips: set[str] = {c.ip_address for c in normalized if c.ip_address}
     used_fqdns: set[str] = {c.fqdn for c in normalized if c.fqdn}

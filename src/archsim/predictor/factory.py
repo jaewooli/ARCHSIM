@@ -151,6 +151,50 @@ def _detect_edr_vendor(spec: ArchitectureSpec) -> str:
     return "crowdstrike_falcon"
 
 
+def _department_vlan_octet(dept: str, category: ActorCategory) -> int:
+    """Map an actor's role/department to a deterministic /24 VLAN third octet."""
+    if category == ActorCategory.PRIVILEGED_ADMIN:
+        return 10
+    if category == ActorCategory.INTERNAL_DEVELOPER:
+        return 20
+    low = (dept or "").strip().lower()
+    if any(k in low for k in ("fin", "재무", "회계", "account")):
+        return 30
+    if any(k in low for k in ("ope", "ops", "운영", "총무", "ops")):
+        return 40
+    if any(k in low for k in ("sal", "영업", "세일즈", "biz", "business")):
+        return 50
+    if any(k in low for k in ("mkt", "market", "마케팅")):
+        return 60
+    if any(k in low for k in ("hr", "human", "인사", "people")):
+        return 70
+    if any(k in low for k in ("it", "support", "help", "sec", "adm", "보안", "인프라")):
+        return 80
+    digest = hashlib.sha256((low or "general").encode("utf-8")).digest()
+    return 90 + (digest[0] % 100)
+
+
+def _unique_ip_in_vlan(
+    rng: random.Random,
+    prefix: str,
+    base_third: int,
+    used_ips: set[str] | None,
+) -> str:
+    """Allocate a collision-free IPv4 host inside ``{prefix}.{base_third}.0/24`` (overflowing cleanly)."""
+    third = max(1, min(250, base_third))
+    start_host = rng.randint(10, 245)
+    for third_off in range(16):
+        cur_third = ((third - 1 + third_off) % 250) + 1
+        for h_off in range(240):
+            host = ((start_host - 10 + h_off) % 240) + 10
+            cand = f"{prefix}.{cur_third}.{host}"
+            if used_ips is None or cand not in used_ips:
+                if used_ips is not None:
+                    used_ips.add(cand)
+                return cand
+    return _unique_ip(rng, prefix, used_ips) if used_ips is not None else _random_ip(rng, prefix)
+
+
 def _make_endpoint(
     rng: random.Random,
     prefix: str,
@@ -159,6 +203,7 @@ def _make_endpoint(
     os_choices: tuple[tuple[Literal["windows", "macos", "linux"], str], ...],
     ip_prefix: str = "10.20",
     *,
+    vlan_octet: int | None = None,
     used_hostnames: set[str] | None = None,
     used_ips: set[str] | None = None,
     used_macs: set[str] | None = None,
@@ -174,7 +219,10 @@ def _make_endpoint(
     if used_hostnames is not None:
         used_hostnames.add(hostname)
 
-    local_ip = _unique_ip(rng, ip_prefix, used_ips) if used_ips is not None else _random_ip(rng, ip_prefix)
+    if vlan_octet is not None:
+        local_ip = _unique_ip_in_vlan(rng, ip_prefix, vlan_octet, used_ips)
+    else:
+        local_ip = _unique_ip(rng, ip_prefix, used_ips) if used_ips is not None else _random_ip(rng, ip_prefix)
     fk = faker or Faker()
     mac = fk.mac_address()
     while used_macs is not None and mac in used_macs:
@@ -313,6 +361,7 @@ def materialize_actors(
                     edr_vendor,
                     (("windows", "Windows 11 23H2"), ("macos", "macOS 14.6")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    vlan_octet=_department_vlan_octet(dept, cat),
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
@@ -355,6 +404,7 @@ def materialize_actors(
                     edr_vendor,
                     (("macos", "macOS 14.6"), ("linux", "Ubuntu 24.04 LTS"), ("windows", "Windows 11 23H2")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    vlan_octet=_department_vlan_octet(dept, cat),
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
@@ -397,6 +447,7 @@ def materialize_actors(
                     edr_vendor,
                     (("macos", "macOS 14.6"), ("linux", "Ubuntu 24.04 LTS")),
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.MANAGEMENT],
+                    vlan_octet=_department_vlan_octet(dept, cat),
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
@@ -584,6 +635,7 @@ def materialize_actors(
                     edr_vendor,
                     ep_os_choices,
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    vlan_octet=_department_vlan_octet(dept, cat),
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,
@@ -649,6 +701,7 @@ def materialize_actors(
                     edr_vendor,
                     ins_os_choices,
                     ip_prefix=ZONE_SUBNET_PREFIX[NetworkZone.CORPORATE],
+                    vlan_octet=_department_vlan_octet(dept, cat),
                     used_hostnames=used_hostnames,
                     used_ips=used_ips,
                     used_macs=used_macs,

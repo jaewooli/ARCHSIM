@@ -500,3 +500,60 @@ def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
     assert client.delete(f"/api/v1/workspace/scenarios/{sc_id}").status_code == 200
     r2 = client.get("/api/v1/workspace")
     assert r2.json()["topologies"] == [] and r2.json()["scenarios"] == []
+
+
+def test_auto_workstation_inference_vlans_and_fleet_classifications():
+    from archsim.api.simulation_helpers import compute_fleet_sizing
+    from archsim.models import ActorCategory, ArchitectureSpec, AssetType, InfraComponent, NetworkZone, ScaleConfig
+    from archsim.parsers import parse_architecture_text
+    from archsim.parsers.base import enrich_architecture
+    from archsim.predictor import predict_actors
+
+    # 1. VPN/SSO topology without explicit EDR or workstation auto-infers corporate_workstations
+    vpn_spec = ArchitectureSpec(
+        name="VPN Only Office",
+        components=[
+            InfraComponent(id="office_vpn", name="Office VPN", type=AssetType.VPN, zone=NetworkZone.DMZ),
+            InfraComponent(id="app_srv", name="Internal App", type=AssetType.WEB_APP, zone=NetworkZone.PRIVATE_APP),
+        ],
+    )
+    enriched = enrich_architecture(vpn_spec)
+    assert any(c.type == AssetType.WORKSTATION for c in enriched.components)
+    assert any(e.source == "corporate_workstations" and e.target == "office_vpn" for e in enriched.edges)
+
+    # 2. infer_workstation=False skips auto-insertion when explicitly excluded
+    minimal_spec = ArchitectureSpec(
+        name="No PC Office",
+        components=[
+            InfraComponent(id="office_vpn", name="Office VPN", type=AssetType.VPN, zone=NetworkZone.DMZ),
+        ],
+    )
+    enriched_no_ws = enrich_architecture(minimal_spec, infer_workstation=False)
+    assert not any(c.type == AssetType.WORKSTATION for c in enriched_no_ws.components)
+
+    # 3. enterprise_saas.yaml at 320 actors produces dept-aligned VLANs & enriched fleet classifications
+    ent_path = Path(__file__).resolve().parent.parent / "examples" / "enterprise_saas.yaml"
+    ent_spec = parse_architecture_text(ent_path.read_text(encoding="utf-8"), fmt="topology")
+    pred = predict_actors(ent_spec, ScaleConfig(total_actors=320, seed=42), use_llm=False)
+
+    # Privileged admin & developer PCs sit on deterministic /24 VLANs (.10 and .20)
+    admin_eps = [a.endpoint for a in pred.actors if a.category == ActorCategory.PRIVILEGED_ADMIN and a.endpoint]
+    dev_eps = [a.endpoint for a in pred.actors if a.category == ActorCategory.INTERNAL_DEVELOPER and a.endpoint]
+    assert admin_eps and all(ep.local_ip.startswith("10.50.10.") for ep in admin_eps)
+    assert dev_eps and all(ep.local_ip.startswith("10.20.20.") for ep in dev_eps)
+
+    fleet = compute_fleet_sizing(ent_spec, pred)
+    ws = fleet["by_component"]["corporate_workstations"]
+    assert ws["count"] == sum(1 for a in pred.actors if a.endpoint is not None)
+    assert ws["internal_network"]["subnet_count"] >= 3
+    assert any(inst["instance_id"].startswith(("MBP-", "WKSTN-", "LNX-")) for inst in ws["instances"])
+    assert len(ws["classifications"]) >= 3
+    assert all(cls["subnet"] and cls["os_mix"] for cls in ws["classifications"])
+    assert len(ws["role_breakdown"]) >= 2
+    assert sum(ws["os_breakdown"].values()) == ws["count"]
+
+    eks = fleet["by_component"]["prod_eks"]
+    assert eks["count"] >= 4
+    assert eks["internal_network"]["zone_cidr"] == "10.30.0.0/16"
+    assert len(eks["classifications"]) >= 2
+    assert all(inst.get("sub_role") and inst.get("subnet_cidr") for inst in eks["instances"])

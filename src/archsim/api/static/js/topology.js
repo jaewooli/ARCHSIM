@@ -982,16 +982,80 @@
       ? (rarityKey === 'singleton' ? '단일 핵심 자산 (희소)' : (rarityKey === 'ha_pair' ? '이중화 (HA ×2)' : `확장 플릿 (×${fleetCount})`))
       : (rarityKey === 'singleton' ? 'Singleton Core' : (rarityKey === 'ha_pair' ? 'HA Pair (×2)' : `Scaled Fleet (×${fleetCount})`));
     const instances = (fleetEntry && Array.isArray(fleetEntry.instances)) ? fleetEntry.instances : [];
-    const instHtml = instances.length > 0
+    const internalNet = (fleetEntry && fleetEntry.internal_network) || null;
+    const netSubnets = (internalNet && Array.isArray(internalNet.subnets)) ? internalNet.subnets : [];
+    const internalNetHtml = internalNet
       ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">` +
-          `<div class="kv-key" style="margin-bottom:4px">${state.lang === 'ko' ? `프로비저닝된 내부 인스턴스 (${instances.length}/${fleetCount})` : `Provisioned Instances (${instances.length}/${fleetCount})`}</div>` +
-          `<div style="max-height:150px; overflow-y:auto; display:flex; flex-direction:column; gap:3px;">` +
-            instances.map((inst) => (
-              `<div class="mono" style="font-size:11px; display:flex; justify-content:space-between; gap:8px; padding:2px 6px; border-radius:4px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
-                `<span title="${escapeHtml(inst.fqdn || '')}">${escapeHtml(inst.instance_id)}</span>` +
-                `<span class="muted">${escapeHtml(inst.ip_address)}</span>` +
+          `<div class="kv-key" style="margin-bottom:4px">${escapeHtml(t('insp.internal_net'))}</div>` +
+          `<div class="kv-row" style="margin-bottom:4px;"><span class="kv-key">${escapeHtml(t('insp.zone_cidr'))}</span><span class="mono" style="font-weight:700;">${escapeHtml(internalNet.zone_cidr || '-')}</span></div>` +
+          (netSubnets.length > 0
+            ? `<div class="kv-key" style="margin-bottom:3px;font-size:10.5px;">${escapeHtml(t('insp.subnets'))} (${internalNet.subnet_count || netSubnets.length})</div>` +
+              `<div style="display:flex;flex-wrap:wrap;gap:4px;">` +
+                netSubnets.map((sn) => `<span class="pill mono" style="font-size:10px;padding:1px 6px;">${escapeHtml(sn)}</span>`).join('') +
+              `</div>`
+            : '') +
+        `</div>`
+      : '';
+
+    const classifications = (fleetEntry && Array.isArray(fleetEntry.classifications)) ? fleetEntry.classifications : [];
+    const roleBreakdown = (fleetEntry && Array.isArray(fleetEntry.role_breakdown)) ? fleetEntry.role_breakdown : [];
+    const osBreakdown = (fleetEntry && fleetEntry.os_breakdown && typeof fleetEntry.os_breakdown === 'object') ? fleetEntry.os_breakdown : {};
+    const osEntries = Object.entries(osBreakdown);
+    const hasGroupDetails = classifications.length > 0 && (fleetCount > 1 || comp.type === 'workstation' || roleBreakdown.length > 0);
+    const groupTitle = comp.type === 'workstation' ? t('insp.group_dept') : t('insp.group_breakdown');
+    const osBarHtml = osEntries.length > 0
+      ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">` +
+          `<span class="muted" style="font-size:10.5px;align-self:center;margin-right:2px;">${escapeHtml(t('insp.os_mix'))}:</span>` +
+          osEntries.map(([osName, osCnt]) => `<span class="badge mono" style="font-size:10px;">${escapeHtml(osName)} ×${escapeHtml(osCnt)}</span>`).join('') +
+        `</div>`
+      : '';
+    const roleBarHtml = roleBreakdown.length > 0
+      ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">` +
+          roleBreakdown.map((rb) => `<span class="pill mono" style="font-size:10px;padding:1px 6px;">${escapeHtml(rb.label)} ×${escapeHtml(rb.count)}</span>`).join('') +
+        `</div>`
+      : '';
+    const groupHtml = hasGroupDetails
+      ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">` +
+          `<div class="kv-key" style="margin-bottom:5px">${escapeHtml(groupTitle)} (${classifications.length})</div>` +
+          osBarHtml +
+          roleBarHtml +
+          `<div style="max-height:170px; overflow-y:auto; display:flex; flex-direction:column; gap:4px;">` +
+            classifications.map((cls) => (
+              `<div style="font-size:11px; padding:4px 6px; border-radius:5px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
+                `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                  `<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cls.name)}</strong>` +
+                  `<span class="mono" style="font-weight:700;color:var(--accent);">×${escapeHtml(cls.count)}</span>` +
+                `</div>` +
+                `<div class="muted mono" style="font-size:10px; display:flex; justify-content:space-between; gap:6px; margin-top:2px;">` +
+                  `<span>${escapeHtml(cls.subnet || '-')}</span>` +
+                  (cls.os_mix ? `<span>${escapeHtml(cls.os_mix)}</span>` : '') +
+                `</div>` +
               `</div>`
             )).join('') +
+          `</div>` +
+        `</div>`
+      : '';
+
+    const instHtml = instances.length > 0
+      ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">` +
+          `<div class="kv-key" style="margin-bottom:4px">${escapeHtml(t('insp.instances_title'))} (${instances.length}/${fleetCount})</div>` +
+          `<div style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:3px;">` +
+            instances.map((inst) => {
+              const tagParts = [];
+              if (inst.department) tagParts.push(inst.department);
+              else if (inst.sub_role) tagParts.push(inst.sub_role);
+              if (inst.os_type) tagParts.push(inst.os_type);
+              const tagTxt = tagParts.join(' · ');
+              return (
+                `<div class="mono" style="font-size:10.5px; display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 6px; border-radius:4px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
+                  `<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(inst.fqdn || '')}">` +
+                    `<span>${escapeHtml(inst.instance_id)}</span>` +
+                    (tagTxt ? ` <span class="muted" style="font-size:9.5px;">[${escapeHtml(tagTxt)}]</span>` : '') +
+                  `</div>` +
+                  `<span class="muted" style="flex-shrink:0;">${escapeHtml(inst.ip_address)}</span>` +
+                `</div>`
+              );
+            }).join('') +
             (fleetEntry && fleetEntry.instances_truncated
               ? `<div class="muted mono" style="font-size:10.5px; padding-left:4px;">+ ${fleetCount - instances.length} more…</div>`
               : '') +
@@ -1006,7 +1070,7 @@
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.wazuh_role'))}</span><strong style="color:${wazuhRoleColor};font-size:11.5px;">${escapeHtml(wazuhRoleLabel)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fleet'))}</span><strong class="mono">${escapeHtml(t('insp.fleet_val', { n: fleetCount, preset: presetName }))}</strong></div>
       <div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '배치 형태' : 'Topology Tier'}</span><span class="badge">${escapeHtml(rarityLabel)}</span></div>
-      ${fleetEntry && fleetEntry.subnet_cidr ? `<div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '서브넷' : 'Subnet CIDR'}</span><span class="mono">${escapeHtml(fleetEntry.subnet_cidr)}</span></div>` : ''}
+      ${fleetEntry && fleetEntry.subnet_cidr ? `<div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '대표 서브넷' : 'Primary Subnet'}</span><span class="mono">${escapeHtml(fleetEntry.subnet_cidr)}</span></div>` : ''}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(typeInfo.label)} <span class="muted mono">(${escapeHtml(comp.type)})</span></span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
@@ -1017,6 +1081,8 @@
       <div><span class="kv-key">${escapeHtml(t('insp.sources'))}</span><div class="muted mono">${escapeHtml((comp.log_sources || []).join(', ') || '-')}</div></div>
       <div><span class="kv-key">${escapeHtml(t('insp.inbound'))}</span><div class="muted">${escapeHtml(inbound.join(', ') || t('insp.none'))}</div></div>
       <div><span class="kv-key">${escapeHtml(t('insp.outbound'))}</span><div class="muted">${escapeHtml(outbound.join(', ') || t('insp.none'))}</div></div>
+      ${internalNetHtml}
+      ${groupHtml}
       ${instHtml}
     `;
   }
