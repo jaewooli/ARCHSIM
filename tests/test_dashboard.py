@@ -555,5 +555,39 @@ def test_auto_workstation_inference_vlans_and_fleet_classifications():
     eks = fleet["by_component"]["prod_eks"]
     assert eks["count"] >= 4
     assert eks["internal_network"]["zone_cidr"] == "10.30.0.0/16"
+    assert eks["wazuh_collection_role"] == "wazuh_agent"
+    assert sum(c["count"] for c in eks["classifications"]) == eks["count"]
     assert len(eks["classifications"]) >= 2
     assert all(inst.get("sub_role") and inst.get("subnet_cidr") for inst in eks["instances"])
+
+    # 4. Engineering/SRE insider/compromised PCs stay on dept VLANs (.20 / .10), no stray hashed octet
+    from archsim.predictor.factory import _department_vlan_octet
+    assert _department_vlan_octet("PlatformEng", ActorCategory.INSIDER_THREAT) == 20
+    assert _department_vlan_octet("BackendEng", ActorCategory.COMPROMISED_ENDPOINT) == 20
+    assert _department_vlan_octet("CloudSRE", ActorCategory.INSIDER_THREAT) == 10
+    assert _department_vlan_octet("Finance", ActorCategory.INTERNAL_EMPLOYEE) == 30
+
+    # 5. Enterprise scale: non-workstation classification sums stay exact even when count > IP pool cap (64)
+    ent_pred = predict_actors(ent_spec, ScaleConfig(total_actors=4000, seed=42), use_llm=False)
+    ent_fleet = compute_fleet_sizing(ent_spec, ent_pred)
+    ent_eks = ent_fleet["by_component"]["prod_eks"]
+    assert sum(c["count"] for c in ent_eks["classifications"]) == ent_eks["count"]
+    assert ent_fleet["by_component"]["edge_waf"]["wazuh_collection_role"] == "agentless_collector"
+    assert ent_fleet["by_component"]["secops_siem"]["wazuh_collection_role"] == "siem_manager"
+
+    # 6. LLM topology parser honors explicit workstation exclusion
+    from archsim.parsers.natural_language import parse_natural_language_with_llm
+
+    class _FakeLLM:
+        def complete_json(self, _sys: str, _usr: str) -> dict:
+            return {
+                "name": "No PC Lab",
+                "components": [
+                    {"id": "vpn_gw", "name": "VPN", "type": "vpn", "zone": "dmz", "exposure": "public"},
+                    {"id": "app_01", "name": "App", "type": "web_app", "zone": "private_app", "exposure": "internal"},
+                ],
+                "edges": [{"source": "vpn_gw", "target": "app_01", "protocol": "https"}],
+            }
+
+    no_pc_spec = parse_natural_language_with_llm("VPN and web app, no workstations", _FakeLLM())  # type: ignore[arg-type]
+    assert not any(c.type == AssetType.WORKSTATION for c in no_pc_spec.components)

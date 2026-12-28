@@ -133,6 +133,146 @@
       el.classList.add(ok ? 'ok' : 'err');
     }
 
+    function renderLiveHostChips(st) {
+      // Virtual host / enrolled Wazuh agent chips grouped by collection role
+      const hostWrap = $('live-hosts-chips');
+      if (!hostWrap) return;
+      const searchEl = $('live-hosts-search');
+      const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
+      const matchItem = (str) => !q || String(str || '').toLowerCase().includes(q);
+      const va = st && st.virtual_agents;
+      const siemServers = (va && Array.isArray(va.siem_managers) && va.siem_managers.length > 0)
+        ? va.siem_managers
+        : ((st && Array.isArray(st.siem_servers)) ? st.siem_servers : []);
+      const sections = [];
+
+      if (va && Array.isArray(va.agents) && va.agents.length > 0) {
+        const sumTxt = `SIEM #000: ${siemServers.length} · Active Agents: ${va.active_count || va.enrolled_count}/${va.enrolled_count} · Agentless: ${va.agentless_count || 0}`;
+        sections.push(
+          `<div class="muted mono" style="width:100%;font-size:11px;margin-bottom:6px;">${escapeHtml(sumTxt)}</div>`
+        );
+      }
+
+      if (siemServers.length > 0) {
+        const filteredSiem = siemServers.filter((s) => matchItem(`${s.instance_id} ${s.ip} ${s.fqdn} siem 000`));
+        if (filteredSiem.length > 0) {
+          const siemChips = filteredSiem
+            .map(
+              (s) =>
+                `<span class="pill mono" style="border-color:rgba(13,148,136,0.65);background:rgba(13,148,136,0.12);font-weight:700;" ` +
+                `title="Wazuh / SIEM Manager (Server #000) · ${escapeHtml(s.fqdn || s.instance_id)}">` +
+                `#000 ${escapeHtml(s.instance_id)} (${escapeHtml(s.ip)})</span>`
+            )
+            .join('');
+          sections.push(
+            `<div style="width:100%;margin-bottom:6px;">` +
+            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_siem'))}</div>` +
+            `<div style="display:flex;flex-wrap:wrap;gap:5px;">${siemChips}</div></div>`
+          );
+        }
+      }
+
+      if (va && Array.isArray(va.agents) && va.agents.length > 0) {
+        const totalEnrolled = va.enrolled_count || va.agents.length;
+        const matchingAgents = va.agents.filter((a) =>
+          matchItem(`${a.id} ${a.name} ${a.ip} ${a.os} ${a.department || ''} ${a.subnet || ''} ${a.role || ''} server`)
+        );
+        const visibleAgents = matchingAgents.slice(0, q ? 100 : 40);
+        const extraAgents = q
+          ? Math.max(0, matchingAgents.length - visibleAgents.length)
+          : Math.max(0, totalEnrolled - visibleAgents.length);
+        const agentChips = visibleAgents
+          .map((a) => {
+            const isCol = a.role === 'collector';
+            const bdr = isCol ? 'rgba(217,119,6,0.6)' : 'rgba(22,163,74,0.45)';
+            const tag = isCol ? ' [COLLECTOR]' : (a.department ? ` [${a.department}]` : ' [Server]');
+            const snTip = a.subnet ? ` · ${a.subnet}` : '';
+            return (
+              `<button type="button" class="pill mono" data-prefill-host="${escapeHtml(a.name)}" ` +
+              `style="border-color:${bdr};cursor:pointer;background:transparent;" ` +
+              `title="Click to select for isolate_host · #${escapeHtml(a.id)} · ${escapeHtml(a.os)} · ${escapeHtml(a.ip)}${escapeHtml(snTip)} · ${escapeHtml(a.department || a.role || 'server')}">` +
+              `#${escapeHtml(a.id)} ${escapeHtml(a.name)} (${escapeHtml(a.ip)})${escapeHtml(tag)}</button>`
+            );
+          })
+          .join('') + (extraAgents > 0 ? `<span class="pill mono muted">+${extraAgents} more agents</span>` : '');
+        sections.push(
+          `<div style="width:100%;margin-bottom:6px;">` +
+          `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agents'))} (${q ? `${matchingAgents.length}/${totalEnrolled}` : `${va.active_count || totalEnrolled}/${totalEnrolled}`})</div>` +
+          `<div style="display:flex;flex-wrap:wrap;gap:5px;">${agentChips || `<span class="muted" style="font-size:11px;">-</span>`}</div></div>`
+        );
+
+        const agentless = Array.isArray(va.agentless_sources) ? va.agentless_sources : [];
+        if (agentless.length > 0) {
+          const alTotal = va.agentless_count || agentless.length;
+          const matchingAl = agentless.filter((h) => matchItem(`${h.instance_id} ${h.type} ${h.ip || ''} ${h.fqdn || ''}`));
+          const visAl = matchingAl.slice(0, q ? 80 : 30);
+          const extraAl = q
+            ? Math.max(0, matchingAl.length - visAl.length)
+            : Math.max(0, alTotal - visAl.length);
+          const colId = (va.collector_agent && va.collector_agent.id) ? `#${va.collector_agent.id} ` : '';
+          if (matchingAl.length > 0 || !q) {
+            const alChips = visAl
+              .map(
+                (h) =>
+                  `<span class="pill mono" style="border-color:rgba(217,119,6,0.35);opacity:0.9;" title="Agentless via ${escapeHtml(colId)}archsim-log-collector · ${escapeHtml(h.type)}">` +
+                  `${escapeHtml(h.instance_id)} (${escapeHtml(h.type)})</span>`
+              )
+              .join('') + (extraAl > 0 ? `<span class="pill mono muted">+${extraAl} more</span>` : '');
+            sections.push(
+              `<div style="width:100%;">` +
+              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agentless'))} (${q ? `${matchingAl.length}/${alTotal}` : alTotal})</div>` +
+              `<div style="display:flex;flex-wrap:wrap;gap:5px;">${alChips}</div></div>`
+            );
+          }
+        }
+      } else {
+        const hosts = (st && st.virtual_hosts) || [];
+        const osPreview = hosts.filter((h) => h.collection_role === 'wazuh_agent' && matchItem(`${h.instance_id} ${h.ip} ${h.type} ${h.department || ''}`));
+        const alPreview = hosts.filter((h) => h.collection_role === 'agentless_collector' && matchItem(`${h.instance_id} ${h.ip} ${h.type}`));
+        if (osPreview.length > 0) {
+          const osCount = (st && st.os_host_count) || osPreview.length;
+          const extraOs = Math.max(0, osCount - Math.min(40, osPreview.length));
+          sections.push(
+            `<div style="width:100%;margin-bottom:6px;">` +
+            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agents'))} (${osCount})</div>` +
+            `<div style="display:flex;flex-wrap:wrap;gap:5px;">` +
+            osPreview.slice(0, 40).map((h) => `<span class="pill mono" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.ip)})</span>`).join('') +
+            (!q && extraOs > 0 ? `<span class="pill mono muted">+${extraOs} more</span>` : '') +
+            `</div></div>`
+          );
+        }
+        if (alPreview.length > 0) {
+          const alCount = (st && st.agentless_source_count) || alPreview.length;
+          const extraAl = Math.max(0, alCount - Math.min(24, alPreview.length));
+          sections.push(
+            `<div style="width:100%;">` +
+            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agentless'))} (${alCount})</div>` +
+            `<div style="display:flex;flex-wrap:wrap;gap:5px;">` +
+            alPreview.slice(0, 24).map((h) => `<span class="pill mono" style="border-color:rgba(217,119,6,0.35);" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.type)})</span>`).join('') +
+            (!q && extraAl > 0 ? `<span class="pill mono muted">+${extraAl} more</span>` : '') +
+            `</div></div>`
+          );
+        }
+      }
+
+      hostWrap.innerHTML = sections.length > 0
+        ? sections.join('')
+        : `<span class="muted">${escapeHtml(q ? t('insp.instances_empty') : t('live.no_hosts'))}</span>`;
+      hostWrap.querySelectorAll('button[data-prefill-host]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const hostName = btn.getAttribute('data-prefill-host') || '';
+          const typeEl = $('live-ar-type');
+          const targetEl = $('live-ar-target');
+          if (typeEl) typeEl.value = 'isolate_host';
+          if (targetEl) {
+            targetEl.value = hostName;
+            targetEl.focus();
+          }
+          showLiveMsg(true, `Selected ${hostName} for isolate_host.`);
+        });
+      });
+    }
+
     function renderLiveStatus(st) {
       lastStatus = st;
       const running = Boolean(st && st.running);
@@ -148,7 +288,17 @@
         stateKpi.style.color = running ? '#16a34a' : 'var(--text-muted)';
       }
       const hostsKpi = $('live-kpi-hosts');
-      if (hostsKpi) hostsKpi.textContent = String((st && st.virtual_host_count) || 0);
+      if (hostsKpi) {
+        const vaKpi = st && st.virtual_agents;
+        const totHosts = (st && st.virtual_host_count) || 0;
+        if (vaKpi && vaKpi.enrolled_count > 0) {
+          hostsKpi.textContent = `${vaKpi.active_count || vaKpi.enrolled_count}/${totHosts}`;
+          hostsKpi.title = `${vaKpi.enrolled_count} enrolled Wazuh agents / ${totHosts} total virtual hosts`;
+        } else {
+          hostsKpi.textContent = String(totHosts);
+          hostsKpi.title = '';
+        }
+      }
       const sentKpi = $('live-kpi-sent');
       if (sentKpi) sentKpi.textContent = String((st && st.events_sent) || 0);
       const epsKpi = $('live-kpi-eps');
@@ -196,105 +346,7 @@
         }
       }
 
-      // Virtual host / enrolled Wazuh agent chips grouped by collection role
-      const hostWrap = $('live-hosts-chips');
-      if (hostWrap) {
-        const va = st && st.virtual_agents;
-        const siemServers = (va && Array.isArray(va.siem_managers) && va.siem_managers.length > 0)
-          ? va.siem_managers
-          : ((st && Array.isArray(st.siem_servers)) ? st.siem_servers : []);
-        const sections = [];
-
-        if (siemServers.length > 0) {
-          const siemChips = siemServers
-            .map(
-              (s) =>
-                `<span class="pill mono" style="border-color:rgba(13,148,136,0.65);background:rgba(13,148,136,0.12);font-weight:700;" ` +
-                `title="Wazuh / SIEM Manager (Server #000) · ${escapeHtml(s.fqdn || s.instance_id)}">` +
-                `#000 ${escapeHtml(s.instance_id)} (${escapeHtml(s.ip)})</span>`
-            )
-            .join('');
-          sections.push(
-            `<div style="width:100%;margin-bottom:6px;">` +
-            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_siem'))}</div>` +
-            `<div style="display:flex;flex-wrap:wrap;gap:5px;">${siemChips}</div></div>`
-          );
-        }
-
-        if (va && Array.isArray(va.agents) && va.agents.length > 0) {
-          const totalEnrolled = va.enrolled_count || va.agents.length;
-          const visibleAgents = va.agents.slice(0, 40);
-          const extraAgents = Math.max(0, totalEnrolled - visibleAgents.length);
-          const agentChips = visibleAgents
-            .map((a) => {
-              const isCol = a.role === 'collector';
-              const bdr = isCol ? 'rgba(217,119,6,0.6)' : 'rgba(22,163,74,0.45)';
-              const tag = isCol ? ' [COLLECTOR]' : '';
-              return (
-                `<span class="pill mono" style="border-color:${bdr};" title="Wazuh Agent #${escapeHtml(a.id)} · ${escapeHtml(a.os)} · ${escapeHtml(a.ip)} · ${escapeHtml(a.role || 'wazuh_agent')}">` +
-                `#${escapeHtml(a.id)} ${escapeHtml(a.name)} (${escapeHtml(a.ip)})${tag}</span>`
-              );
-            })
-            .join('') + (extraAgents > 0 ? `<span class="pill mono muted">+${extraAgents} more agents</span>` : '');
-          sections.push(
-            `<div style="width:100%;margin-bottom:6px;">` +
-            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agents'))} (${va.active_count || totalEnrolled}/${totalEnrolled})</div>` +
-            `<div style="display:flex;flex-wrap:wrap;gap:5px;">${agentChips}</div></div>`
-          );
-
-          const agentless = Array.isArray(va.agentless_sources) ? va.agentless_sources : [];
-          if (agentless.length > 0) {
-            const alTotal = va.agentless_count || agentless.length;
-            const visAl = agentless.slice(0, 30);
-            const extraAl = Math.max(0, alTotal - visAl.length);
-            const colId = (va.collector_agent && va.collector_agent.id) ? `#${va.collector_agent.id} ` : '';
-            const alChips = visAl
-              .map(
-                (h) =>
-                  `<span class="pill mono" style="border-color:rgba(217,119,6,0.35);opacity:0.9;" title="Agentless via ${escapeHtml(colId)}archsim-log-collector · ${escapeHtml(h.type)}">` +
-                  `${escapeHtml(h.instance_id)} (${escapeHtml(h.type)})</span>`
-              )
-              .join('') + (extraAl > 0 ? `<span class="pill mono muted">+${extraAl} more</span>` : '');
-            sections.push(
-              `<div style="width:100%;">` +
-              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agentless'))} (${alTotal})</div>` +
-              `<div style="display:flex;flex-wrap:wrap;gap:5px;">${alChips}</div></div>`
-            );
-          }
-        } else {
-          const hosts = (st && st.virtual_hosts) || [];
-          const osPreview = hosts.filter((h) => h.collection_role === 'wazuh_agent');
-          const alPreview = hosts.filter((h) => h.collection_role === 'agentless_collector');
-          if (osPreview.length > 0) {
-            const osCount = (st && st.os_host_count) || osPreview.length;
-            const extraOs = Math.max(0, osCount - Math.min(40, osPreview.length));
-            sections.push(
-              `<div style="width:100%;margin-bottom:6px;">` +
-              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agents'))} (${osCount})</div>` +
-              `<div style="display:flex;flex-wrap:wrap;gap:5px;">` +
-              osPreview.slice(0, 40).map((h) => `<span class="pill mono" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.ip)})</span>`).join('') +
-              (extraOs > 0 ? `<span class="pill mono muted">+${extraOs} more</span>` : '') +
-              `</div></div>`
-            );
-          }
-          if (alPreview.length > 0) {
-            const alCount = (st && st.agentless_source_count) || alPreview.length;
-            const extraAl = Math.max(0, alCount - Math.min(24, alPreview.length));
-            sections.push(
-              `<div style="width:100%;">` +
-              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agentless'))} (${alCount})</div>` +
-              `<div style="display:flex;flex-wrap:wrap;gap:5px;">` +
-              alPreview.slice(0, 24).map((h) => `<span class="pill mono" style="border-color:rgba(217,119,6,0.35);" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.type)})</span>`).join('') +
-              (extraAl > 0 ? `<span class="pill mono muted">+${extraAl} more</span>` : '') +
-              `</div></div>`
-            );
-          }
-        }
-
-        hostWrap.innerHTML = sections.length > 0
-          ? sections.join('')
-          : `<span class="muted">${escapeHtml(t('live.no_hosts'))}</span>`;
-      }
+      renderLiveHostChips(st);
 
       // Wazuh snippet
       const snippetEl = $('live-wazuh-snippet');
@@ -790,6 +842,9 @@
       ].forEach((id) => {
         const el = $(id);
         if (el) el.addEventListener('change', saveLivePrefs);
+      });
+      $('live-hosts-search').addEventListener('input', () => {
+        if (lastStatus) renderLiveHostChips(lastStatus);
       });
       $('btn-live-start').addEventListener('click', startLiveSession);
       $('btn-live-stop').addEventListener('click', stopLiveSession);

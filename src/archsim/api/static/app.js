@@ -1450,6 +1450,7 @@
       $('arch-input').value = resp.yaml || content;
       if (resp.architecture) {
         state.architecture = resp.architecture;
+        state.fleet = null;
         renderZoneFilters();
         renderTopology({ resetLayout: true, fit: false });
       }
@@ -1636,6 +1637,7 @@
       $('arch-input').value = resp.yaml || '';
       if (resp.architecture) {
         state.architecture = resp.architecture;
+        state.fleet = null;
         renderZoneFilters();
         renderTopology({ resetLayout: true, fit: false });
       }

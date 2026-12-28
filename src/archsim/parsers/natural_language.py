@@ -413,7 +413,12 @@ def parse_natural_language_with_llm(
         if not isinstance(comp_item.get("metadata"), dict):
             comp_item["metadata"] = {}
 
-    spec = parse_topology_dict(sanitized, source_format="natural_language_llm")
+    excluded_types = extract_excluded_asset_types(text)
+    spec = parse_topology_dict(
+        sanitized,
+        source_format="natural_language_llm",
+        infer_workstation=(AssetType.WORKSTATION not in excluded_types),
+    )
     spec.warnings.extend(sanitize_warnings)
     if name and not raw.get("name"):
         spec.name = name

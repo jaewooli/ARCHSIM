@@ -19,6 +19,7 @@ from archsim.models import (
 )
 from archsim.parsers.base import ZONE_SUBNET_PREFIX
 from archsim.simulator.context import _build_instance_pools, compute_component_fleet_counts
+from archsim.wazuh_agent import classify_wazuh_collection_role
 
 ASSET_ROLE_BY_TYPE: dict[AssetType, str] = {
     AssetType.WAF: "network",
@@ -208,7 +209,7 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
                 sn = _subnet_24(ep.local_ip)
                 if sn:
                     subnet_set.add(sn)
-                if len(instances) < 40:
+                if len(instances) < 150:
                     instances.append(
                         {
                             "instance_id": ep.hostname,
@@ -300,6 +301,10 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
                 }
                 for gname, gcnt in group_counts.most_common()
             ]
+            # Keep sum(classifications[].count) exact even when enterprise fleet count exceeds IP pool cap (64)
+            overflow = count - sum(int(c["count"]) for c in classifications)
+            if overflow > 0 and classifications:
+                classifications[0]["count"] = int(classifications[0]["count"]) + overflow
             sorted_all_subnets = sorted(all_subnets)
             internal_network = {
                 "zone": comp.zone.value,
@@ -317,6 +322,7 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
         by_component[comp.id] = {
             "count": count,
             "role": role,
+            "wazuh_collection_role": classify_wazuh_collection_role(comp.type.value),
             "rarity": rarity,
             "type": comp.type.value,
             "zone": comp.zone.value,

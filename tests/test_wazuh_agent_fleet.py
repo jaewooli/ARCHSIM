@@ -726,7 +726,7 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         assert summary["os_host_count"] == 27
         assert any(f"OSSEC A:'{COLLECTOR_AGENT_NAME}'" in r and "G:'archsim'" in r for r in mgr.auth_requests)
 
-        # Verify WAF & S3 logs are routed through archsim-log-collector
+        # Verify WAF & S3 logs are routed through archsim-log-collector with device-specific location
         ts = dt.datetime(2026, 12, 28, 12, 0, 0, tzinfo=dt.timezone.utc)
         waf_ev = SecurityEvent(
             event_id="ev-waf", timestamp=ts, log_source=LogSourceType.WAF, vendor="cloudflare",
@@ -742,11 +742,11 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         matched = False
         while time.monotonic() < deadline:
             with mgr._lock:
-                if any(aid == col_id and b"1:/var/log/nginx/access.log:" in body for aid, _, _, body in mgr.received):
+                if any(aid == col_id and b"1:/var/log/collector/edge_waf-01/nginx-access.log:" in body for aid, _, _, body in mgr.received):
                     matched = True
                     break
             time.sleep(0.05)
-        assert matched, f"Expected WAF event routed via collector {col_id}"
+        assert matched, f"Expected WAF event routed via collector {col_id} with device-preserving location"
         sink_os.close()
 
         # 2. all_assets mode enrolls WAF & S3 individually too (still skips siem manager)
@@ -765,5 +765,43 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         assert "secops_siem-01" not in all_names
         assert COLLECTOR_AGENT_NAME not in all_names
         sink_all.close()
+
+        # 3. Stratified PC sampling when max_agents caps total hosts + OS-aware fallback routing
+        strat_hosts = [
+            {"component_id": "edge_waf", "instance_id": "edge_waf-01", "ip": "203.0.113.1", "type": "waf"},
+            {"component_id": "web_01", "instance_id": "web_01-01", "ip": "10.10.1.10", "type": "web_app"},
+            {"component_id": "endpoint", "instance_id": "WKSTN-FIN-01", "ip": "10.20.30.11", "type": "endpoint:windows", "department": "Finance"},
+            {"component_id": "endpoint", "instance_id": "WKSTN-FIN-02", "ip": "10.20.30.12", "type": "endpoint:windows", "department": "Finance"},
+            {"component_id": "endpoint", "instance_id": "WKSTN-FIN-03", "ip": "10.20.30.13", "type": "endpoint:windows", "department": "Finance"},
+            {"component_id": "endpoint", "instance_id": "MBP-DEV-01", "ip": "10.20.20.11", "type": "endpoint:macos", "department": "BackendEng"},
+            {"component_id": "endpoint", "instance_id": "MBP-DEV-02", "ip": "10.20.20.12", "type": "endpoint:macos", "department": "BackendEng"},
+            {"component_id": "endpoint", "instance_id": "LNX-OPS-01", "ip": "10.20.40.11", "type": "endpoint:linux", "department": "Operations"},
+        ]
+        sink_strat = WazuhAgentFleetSink(
+            "127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            max_agents=5,  # 1 server + 3 stratified PCs (1 per dept!) + 1 collector
+            agent_scope="os_hosts",
+            enrollment_sync_delay=0.0,
+            keystore_dir=tmp_path / "ks_strat",
+        )
+        assert sink_strat.provision_hosts(strat_hosts) == 5
+        st_sum = sink_strat.agent_summary()
+        st_depts = {a["department"] for a in st_sum["agents"] if a["department"]}
+        assert st_depts == {"Finance", "BackendEng", "Operations"}
+        assert all(a["subnet"] for a in st_sum["agents"] if a["department"])
+
+        # OS-aware fallback routes unknown macOS endpoint event to MBP-DEV-01 (not Linux web_01-01)
+        unseen_mac_ev = SecurityEvent(
+            event_id="ev-mac-fb", timestamp=ts, log_source=LogSourceType.EDR_PROCESS, vendor="crowdstrike",
+            event_type="proc_create", action="exec", outcome="success", severity=Severity.INFO,
+            actor_id="dev_x", actor_category=ActorCategory.INTERNAL_DEVELOPER,
+            username="dev.x", src_ip="10.20.20.99", dst_ip="10.20.20.99",
+            dst_component="endpoint", hostname="MBP-UNSEEN-999", details={"os_type": "macos"},
+        )
+        routed = sink_strat._route_event(unseen_mac_ev)
+        assert routed is not None and routed.creds.os_profile == "macos"
+        sink_strat.close()
     finally:
         mgr.stop()

@@ -949,12 +949,48 @@
     scheduleNextPlaybackStep();
   }
 
+  let inspSelectedNodeId = null;
+  let inspFilterQuery = '';
+  let inspFilterSubnet = '';
+  let inspFilterGroup = '';
+  let inspFilterCategory = '';
+
+  const FALLBACK_ZONE_PREFIX = {
+    dmz: '10.10',
+    corporate: '10.20',
+    private_app: '10.30',
+    data: '10.40',
+    management: '10.50',
+    cloud_control_plane: '10.60',
+    internet: '198.51.100',
+  };
+
+  function ipToSubnet24(ip) {
+    if (!ip) return '';
+    const parts = String(ip).trim().split('.');
+    return parts.length === 4 && parts.every((p) => /^\d+$/.test(p))
+      ? `${parts[0]}.${parts[1]}.${parts[2]}.0/24`
+      : '';
+  }
+
   function renderNodeInspector() {
     const pane = $('node-inspector');
     const arch = state.architecture;
     if (!arch || !state.selectedNodeId) {
+      inspSelectedNodeId = null;
+      inspFilterQuery = '';
+      inspFilterSubnet = '';
+      inspFilterGroup = '';
+      inspFilterCategory = '';
       pane.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
       return;
+    }
+    if (inspSelectedNodeId !== state.selectedNodeId) {
+      inspSelectedNodeId = state.selectedNodeId;
+      inspFilterQuery = '';
+      inspFilterSubnet = '';
+      inspFilterGroup = '';
+      inspFilterCategory = '';
     }
     const comp = (arch.components || []).find((c) => c.id === state.selectedNodeId);
     if (!comp) return;
@@ -982,16 +1018,35 @@
       ? (rarityKey === 'singleton' ? '단일 핵심 자산 (희소)' : (rarityKey === 'ha_pair' ? '이중화 (HA ×2)' : `확장 플릿 (×${fleetCount})`))
       : (rarityKey === 'singleton' ? 'Singleton Core' : (rarityKey === 'ha_pair' ? 'HA Pair (×2)' : `Scaled Fleet (×${fleetCount})`));
     const instances = (fleetEntry && Array.isArray(fleetEntry.instances)) ? fleetEntry.instances : [];
-    const internalNet = (fleetEntry && fleetEntry.internal_network) || null;
+    const fallbackSn = ipToSubnet24(comp.ip_address);
+    const fallbackPrefix = FALLBACK_ZONE_PREFIX[comp.zone] || '10.30';
+    const fallbackZoneCidr = fallbackPrefix.split('.').length === 3 ? `${fallbackPrefix}.0/24` : `${fallbackPrefix}.0.0/16`;
+    const internalNet = (fleetEntry && fleetEntry.internal_network) || {
+      zone: comp.zone,
+      zone_cidr: fallbackZoneCidr,
+      subnets: fallbackSn ? [fallbackSn] : [],
+      subnet_count: fallbackSn ? 1 : 0,
+    };
     const netSubnets = (internalNet && Array.isArray(internalNet.subnets)) ? internalNet.subnets : [];
     const internalNetHtml = internalNet
       ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">` +
-          `<div class="kv-key" style="margin-bottom:4px">${escapeHtml(t('insp.internal_net'))}</div>` +
+          `<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">` +
+            `<div class="kv-key">${escapeHtml(t('insp.internal_net'))}</div>` +
+            ((inspFilterSubnet || inspFilterGroup || inspFilterCategory || inspFilterQuery)
+              ? `<button type="button" class="btn-link" data-insp-reset="1" style="font-size:10.5px;">${escapeHtml(t('insp.filter_reset'))}</button>`
+              : '') +
+          `</div>` +
           `<div class="kv-row" style="margin-bottom:4px;"><span class="kv-key">${escapeHtml(t('insp.zone_cidr'))}</span><span class="mono" style="font-weight:700;">${escapeHtml(internalNet.zone_cidr || '-')}</span></div>` +
           (netSubnets.length > 0
             ? `<div class="kv-key" style="margin-bottom:3px;font-size:10.5px;">${escapeHtml(t('insp.subnets'))} (${internalNet.subnet_count || netSubnets.length})</div>` +
               `<div style="display:flex;flex-wrap:wrap;gap:4px;">` +
-                netSubnets.map((sn) => `<span class="pill mono" style="font-size:10px;padding:1px 6px;">${escapeHtml(sn)}</span>`).join('') +
+                netSubnets.map((sn) => {
+                  const isActiveSn = inspFilterSubnet === sn;
+                  const snStyle = isActiveSn
+                    ? 'font-size:10px;padding:1px 6px;cursor:pointer;border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:700;'
+                    : 'font-size:10px;padding:1px 6px;cursor:pointer;';
+                  return `<button type="button" class="pill mono" data-insp-subnet="${escapeHtml(sn)}" style="${snStyle}" title="${escapeHtml(t('insp.click_filter_hint'))}">${escapeHtml(sn)}</button>`;
+                }).join('') +
               `</div>`
             : '') +
         `</div>`
@@ -1011,7 +1066,13 @@
       : '';
     const roleBarHtml = roleBreakdown.length > 0
       ? `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-bottom:6px;">` +
-          roleBreakdown.map((rb) => `<span class="pill mono" style="font-size:10px;padding:1px 6px;">${escapeHtml(rb.label)} ×${escapeHtml(rb.count)}</span>`).join('') +
+          roleBreakdown.map((rb) => {
+            const isActCat = inspFilterCategory === rb.category;
+            const catStyle = isActCat
+              ? 'font-size:10px;padding:1px 6px;cursor:pointer;border-color:var(--accent);background:var(--accent-soft);color:var(--accent);font-weight:700;'
+              : 'font-size:10px;padding:1px 6px;cursor:pointer;';
+            return `<button type="button" class="pill mono" data-insp-category="${escapeHtml(rb.category)}" style="${catStyle}" title="${escapeHtml(t('insp.click_filter_hint'))}">${escapeHtml(rb.label)} ×${escapeHtml(rb.count)}</button>`;
+          }).join('') +
         `</div>`
       : '';
     const groupHtml = hasGroupDetails
@@ -1020,45 +1081,76 @@
           osBarHtml +
           roleBarHtml +
           `<div style="max-height:170px; overflow-y:auto; display:flex; flex-direction:column; gap:4px;">` +
-            classifications.map((cls) => (
-              `<div style="font-size:11px; padding:4px 6px; border-radius:5px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
-                `<div style="display:flex; justify-content:space-between; gap:8px;">` +
-                  `<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cls.name)}</strong>` +
-                  `<span class="mono" style="font-weight:700;color:var(--accent);">×${escapeHtml(cls.count)}</span>` +
-                `</div>` +
-                `<div class="muted mono" style="font-size:10px; display:flex; justify-content:space-between; gap:6px; margin-top:2px;">` +
-                  `<span>${escapeHtml(cls.subnet || '-')}</span>` +
-                  (cls.os_mix ? `<span>${escapeHtml(cls.os_mix)}</span>` : '') +
-                `</div>` +
-              `</div>`
-            )).join('') +
+            classifications.map((cls) => {
+              const isAct = inspFilterGroup === cls.name;
+              const bg = isAct ? 'var(--accent-soft)' : 'var(--surface-2, rgba(148,163,184,0.1))';
+              const bd = isAct ? '1px solid var(--accent)' : '1px solid transparent';
+              return (
+                `<button type="button" data-insp-group="${escapeHtml(cls.name)}" title="${escapeHtml(t('insp.click_filter_hint'))}" ` +
+                `style="text-align:left;width:100%;font-size:11px;padding:4px 6px;border-radius:5px;background:${bg};border:${bd};cursor:pointer;color:inherit;">` +
+                  `<div style="display:flex; justify-content:space-between; gap:8px;">` +
+                    `<strong style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(cls.name)}</strong>` +
+                    `<span class="mono" style="font-weight:700;color:var(--accent);">×${escapeHtml(cls.count)}</span>` +
+                  `</div>` +
+                  `<div class="muted mono" style="font-size:10px; display:flex; justify-content:space-between; gap:6px; margin-top:2px;">` +
+                    `<span>${escapeHtml(cls.subnet || '-')}</span>` +
+                    (cls.os_mix ? `<span>${escapeHtml(cls.os_mix)}</span>` : '') +
+                  `</div>` +
+                `</button>`
+              );
+            }).join('') +
           `</div>` +
         `</div>`
       : '';
 
+    const getFilteredInstances = () => {
+      const q = inspFilterQuery.trim().toLowerCase();
+      return instances.filter((inst) => {
+        if (inspFilterSubnet && (inst.subnet_cidr || ipToSubnet24(inst.ip_address)) !== inspFilterSubnet) return false;
+        if (inspFilterGroup && inst.department !== inspFilterGroup && inst.sub_role !== inspFilterGroup) return false;
+        if (inspFilterCategory && inst.category !== inspFilterCategory) return false;
+        if (q) {
+          const hay = `${inst.instance_id || ''} ${inst.ip_address || ''} ${inst.department || ''} ${inst.sub_role || ''} ${inst.os_type || ''} ${inst.username || ''} ${inst.category || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      });
+    };
+
+    const buildFilteredInstancesHtml = (filtered) => {
+      const q = inspFilterQuery.trim().toLowerCase();
+      if (filtered.length === 0) {
+        return `<div class="muted" style="font-size:10.5px;padding:4px;">${escapeHtml(t('insp.instances_empty'))}</div>`;
+      }
+      return filtered.map((inst) => {
+        const tagParts = [];
+        if (inst.department) tagParts.push(inst.department);
+        else if (inst.sub_role) tagParts.push(inst.sub_role);
+        if (inst.os_type) tagParts.push(inst.os_type);
+        const tagTxt = tagParts.join(' · ');
+        return (
+          `<div class="mono" style="font-size:10.5px; display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 6px; border-radius:4px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
+            `<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(inst.fqdn || '')}">` +
+              `<span>${escapeHtml(inst.instance_id)}</span>` +
+              (tagTxt ? ` <span class="muted" style="font-size:9.5px;">[${escapeHtml(tagTxt)}]</span>` : '') +
+            `</div>` +
+            `<span class="muted" style="flex-shrink:0;">${escapeHtml(inst.ip_address)}</span>` +
+          `</div>`
+        );
+      }).join('') + (fleetEntry && fleetEntry.instances_truncated && !q && !inspFilterSubnet && !inspFilterGroup && !inspFilterCategory
+        ? `<div class="muted mono" style="font-size:10.5px; padding-left:4px;">+ ${fleetCount - instances.length} more…</div>`
+        : '');
+    };
+
+    const initialFiltered = getFilteredInstances();
     const instHtml = instances.length > 0
       ? `<div style="margin-top:8px; padding-top:8px; border-top:1px solid var(--border)">` +
-          `<div class="kv-key" style="margin-bottom:4px">${escapeHtml(t('insp.instances_title'))} (${instances.length}/${fleetCount})</div>` +
-          `<div style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:3px;">` +
-            instances.map((inst) => {
-              const tagParts = [];
-              if (inst.department) tagParts.push(inst.department);
-              else if (inst.sub_role) tagParts.push(inst.sub_role);
-              if (inst.os_type) tagParts.push(inst.os_type);
-              const tagTxt = tagParts.join(' · ');
-              return (
-                `<div class="mono" style="font-size:10.5px; display:flex; justify-content:space-between; align-items:center; gap:6px; padding:3px 6px; border-radius:4px; background:var(--surface-2, rgba(148,163,184,0.1));">` +
-                  `<div style="min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${escapeHtml(inst.fqdn || '')}">` +
-                    `<span>${escapeHtml(inst.instance_id)}</span>` +
-                    (tagTxt ? ` <span class="muted" style="font-size:9.5px;">[${escapeHtml(tagTxt)}]</span>` : '') +
-                  `</div>` +
-                  `<span class="muted" style="flex-shrink:0;">${escapeHtml(inst.ip_address)}</span>` +
-                `</div>`
-              );
-            }).join('') +
-            (fleetEntry && fleetEntry.instances_truncated
-              ? `<div class="muted mono" style="font-size:10.5px; padding-left:4px;">+ ${fleetCount - instances.length} more…</div>`
-              : '') +
+          `<div class="kv-key insp-inst-count" style="margin-bottom:4px">${escapeHtml(t('insp.instances_title'))} (${initialFiltered.length}/${fleetCount})</div>` +
+          (instances.length > 6
+            ? `<input type="search" class="input input-sm insp-inst-search" value="${escapeHtml(inspFilterQuery)}" placeholder="${escapeHtml(t('insp.inst_search_ph'))}" style="width:100%;margin-bottom:5px;font-size:11px;padding:4px 8px;">`
+            : '') +
+          `<div class="insp-inst-list" style="max-height:180px; overflow-y:auto; display:flex; flex-direction:column; gap:3px;">` +
+            buildFilteredInstancesHtml(initialFiltered) +
           `</div>` +
         `</div>`
       : '';
@@ -1085,6 +1177,49 @@
       ${groupHtml}
       ${instHtml}
     `;
+
+    pane.querySelectorAll('[data-insp-subnet]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const sn = btn.getAttribute('data-insp-subnet') || '';
+        inspFilterSubnet = inspFilterSubnet === sn ? '' : sn;
+        renderNodeInspector();
+      });
+    });
+    pane.querySelectorAll('[data-insp-group]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const gp = btn.getAttribute('data-insp-group') || '';
+        inspFilterGroup = inspFilterGroup === gp ? '' : gp;
+        renderNodeInspector();
+      });
+    });
+    pane.querySelectorAll('[data-insp-category]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cat = btn.getAttribute('data-insp-category') || '';
+        inspFilterCategory = inspFilterCategory === cat ? '' : cat;
+        renderNodeInspector();
+      });
+    });
+    const resetBtn = pane.querySelector('[data-insp-reset]');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        inspFilterQuery = '';
+        inspFilterSubnet = '';
+        inspFilterGroup = '';
+        inspFilterCategory = '';
+        renderNodeInspector();
+      });
+    }
+    const searchEl = pane.querySelector('.insp-inst-search');
+    if (searchEl) {
+      searchEl.addEventListener('input', () => {
+        inspFilterQuery = searchEl.value || '';
+        const filtered = getFilteredInstances();
+        const listEl = pane.querySelector('.insp-inst-list');
+        if (listEl) listEl.innerHTML = buildFilteredInstancesHtml(filtered);
+        const cntEl = pane.querySelector('.insp-inst-count');
+        if (cntEl) cntEl.textContent = `${t('insp.instances_title')} (${filtered.length}/${fleetCount})`;
+      });
+    }
   }
 
 

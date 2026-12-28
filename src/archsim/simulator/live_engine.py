@@ -449,6 +449,10 @@ class LiveSessionManager:
         has_actor_endpoints = any(a.endpoint is not None for a in pred.actors)
         virtual_hosts: list[dict[str, str]] = []
         seen_host_ids: set[str] = set()
+        def _ip_subnet24(ip_addr: str) -> str:
+            parts = ip_addr.strip().split(".")
+            return f"{parts[0]}.{parts[1]}.{parts[2]}.0/24" if len(parts) == 4 and all(p.isdigit() for p in parts) else ""
+
         for comp in spec.components:
             # Avoid adding the dummy corporate_workstations-01 placeholder when real actor PCs exist
             if comp.type == AssetType.WORKSTATION and has_actor_endpoints:
@@ -466,6 +470,7 @@ class LiveSessionManager:
                             "fqdn": ep.fqdn or ep.instance_id,
                             "type": comp.type.value,
                             "collection_role": role,
+                            "subnet_cidr": _ip_subnet24(ep.ip_address),
                         }
                     )
         for actor in pred.actors:
@@ -479,6 +484,10 @@ class LiveSessionManager:
                         "ip": actor.endpoint.local_ip,
                         "fqdn": actor.endpoint.hostname,
                         "type": ep_type,
+                        "os_type": actor.endpoint.os_type,
+                        "department": actor.department or "General",
+                        "actor_category": actor.category.value,
+                        "subnet_cidr": _ip_subnet24(actor.endpoint.local_ip),
                         "collection_role": classify_wazuh_collection_role(ep_type),
                     }
                 )

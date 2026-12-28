@@ -68,7 +68,12 @@ def _coerce_asset_type(raw: str) -> AssetType:
     return AssetType(resolved)
 
 
-def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yaml") -> ArchitectureSpec:
+def parse_topology_dict(
+    data: dict[str, Any],
+    source_format: str = "topology_yaml",
+    *,
+    infer_workstation: bool = True,
+) -> ArchitectureSpec:
     name = str(data.get("name") or "Untitled Architecture")
     description = str(data.get("description") or "")
     raw_envs = data.get("environments")
@@ -185,7 +190,7 @@ def parse_topology_dict(data: dict[str, Any], source_format: str = "topology_yam
         environments=environments,
         warnings=warnings,
     )
-    return enrich_architecture(spec)
+    return enrich_architecture(spec, infer_workstation=infer_workstation)
 
 
 def parse_topology_text(text: str, source_format: str = "topology_yaml") -> ArchitectureSpec:

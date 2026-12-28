@@ -231,6 +231,9 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
         if ws.id not in connected_ids:
             for vpn in by_type.get(AssetType.VPN, [])[:1]:
                 _add_edge(ws.id, vpn.id, "ipsec/443", "Auto-inferred corporate VPN access")
+        if ws.id not in connected_ids:
+            for siem in by_type.get(AssetType.SIEM, [])[:1]:
+                _add_edge(ws.id, siem.id, "wazuh/1514", "Auto-inferred endpoint telemetry to SIEM")
     for idp in by_type.get(AssetType.IDP_SSO, []) + by_type.get(AssetType.ACTIVE_DIRECTORY, []):
         if idp.id not in connected_ids:
             iam_targets = by_type.get(AssetType.IAM, []) or app_workloads[:1]

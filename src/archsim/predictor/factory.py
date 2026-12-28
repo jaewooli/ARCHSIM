@@ -155,12 +155,16 @@ def _department_vlan_octet(dept: str, category: ActorCategory) -> int:
     """Map an actor's role/department to a deterministic /24 VLAN third octet."""
     if category == ActorCategory.PRIVILEGED_ADMIN:
         return 10
-    if category == ActorCategory.INTERNAL_DEVELOPER:
-        return 20
     low = (dept or "").strip().lower()
+    if any(k in low for k in ("sre", "cloud", "secops", "보안")):
+        return 10
+    if category == ActorCategory.INTERNAL_DEVELOPER or any(
+        k in low for k in ("eng", "dev", "platform", "backend", "frontend", "data", "개발")
+    ):
+        return 20
     if any(k in low for k in ("fin", "재무", "회계", "account")):
         return 30
-    if any(k in low for k in ("ope", "ops", "운영", "총무", "ops")):
+    if any(k in low for k in ("ope", "ops", "운영", "총무")):
         return 40
     if any(k in low for k in ("sal", "영업", "세일즈", "biz", "business")):
         return 50
@@ -168,7 +172,7 @@ def _department_vlan_octet(dept: str, category: ActorCategory) -> int:
         return 60
     if any(k in low for k in ("hr", "human", "인사", "people")):
         return 70
-    if any(k in low for k in ("it", "support", "help", "sec", "adm", "보안", "인프라")):
+    if any(k in low for k in ("it", "infra", "support", "help", "sec", "adm", "인프라", "관리")):
         return 80
     digest = hashlib.sha256((low or "general").encode("utf-8")).digest()
     return 90 + (digest[0] % 100)

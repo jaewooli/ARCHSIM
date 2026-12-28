@@ -475,7 +475,17 @@ def _infer_os_profile(host_meta: dict[str, str]) -> str:
     return "linux"
 
 
-def format_event_for_wazuh_agent(event: SecurityEvent, strip_labels: bool = True) -> bytes:
+def _sanitize_collector_device(raw: str) -> str:
+    cleaned = _VALID_NAME_RE.sub("-", (raw or "device").strip()).strip("._-")
+    return (cleaned or "device")[:48]
+
+
+def format_event_for_wazuh_agent(
+    event: SecurityEvent,
+    strip_labels: bool = True,
+    *,
+    collector_device: str | None = None,
+) -> bytes:
     """Format a SecurityEvent into a Wazuh agent queue message (``1:<location>:<log>``)."""
     _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
     safe_actor_id, _ = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
@@ -483,10 +493,25 @@ def format_event_for_wazuh_agent(event: SecurityEvent, strip_labels: bool = True
     safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
     safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
 
+    if collector_device:
+        dev = _sanitize_collector_device(collector_device)
+        loc_prefix = f"/var/log/collector/{dev}"
+        nginx_loc = f"{loc_prefix}/nginx-access.log"
+        fw_loc = f"{loc_prefix}/paloalto.log"
+        auth_loc = f"{loc_prefix}/auth.log"
+        win_loc = f"{loc_prefix}/archsim-win.json"
+        json_loc = f"{loc_prefix}/archsim.json"
+    else:
+        nginx_loc = "/var/log/nginx/access.log"
+        fw_loc = "/var/log/paloalto.log"
+        auth_loc = "/var/log/auth.log"
+        win_loc = "/var/log/archsim-win.json"
+        json_loc = "/var/log/archsim.json"
+
     if event.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
-        return f"1:/var/log/nginx/access.log:{to_nginx_line(event, strip_labels=strip_labels)}".encode()
+        return f"1:{nginx_loc}:{to_nginx_line(event, strip_labels=strip_labels)}".encode()
     if event.log_source == LogSourceType.FIREWALL:
-        return f"1:/var/log/paloalto.log:{to_firewall_line(event, strip_labels=strip_labels)}".encode()
+        return f"1:{fw_loc}:{to_firewall_line(event, strip_labels=strip_labels)}".encode()
     if event.log_source == LogSourceType.SSH_AUTH:
         dt = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=timezone.utc)
         dt = dt.astimezone(timezone.utc)
@@ -497,12 +522,12 @@ def format_event_for_wazuh_agent(event: SecurityEvent, strip_labels: bool = True
         method = str(safe_details.get("auth_method") or "publickey")
         verb = "Failed" if event.outcome in ("failure", "blocked") else "Accepted"
         return (
-            f"1:/var/log/auth.log:{bsd_ts} {host} sshd[{pid}]: "
+            f"1:{auth_loc}:{bsd_ts} {host} sshd[{pid}]: "
             f"{verb} {method} for {safe_user} from {event.src_ip} port {port} ssh2"
         ).encode()
     if str(safe_details.get("os_type") or "").lower() == "windows" or event.vendor == "microsoft_ad":
         win_json = json.dumps(to_windows_event_record(event, strip_labels=strip_labels), ensure_ascii=False)
-        return f"1:/var/log/archsim-win.json:{win_json}".encode()
+        return f"1:{win_loc}:{win_json}".encode()
 
     payload: dict[str, Any] = {
         "srcip": event.src_ip,
@@ -524,7 +549,7 @@ def format_event_for_wazuh_agent(event: SecurityEvent, strip_labels: bool = True
         payload["correlation_id"] = safe_corr
     if not strip_labels and event.labels:
         payload["archsim_ground_truth"] = dict(event.labels)
-    return f"1:/var/log/archsim.json:{json.dumps(payload, ensure_ascii=False)}".encode()
+    return f"1:{json_loc}:{json.dumps(payload, ensure_ascii=False)}".encode()
 
 
 class VirtualWazuhAgent:
@@ -773,6 +798,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         self._agents: list[VirtualWazuhAgent] = []
         self._by_key: dict[str, VirtualWazuhAgent] = {}
         self._agent_roles: dict[str, str] = {}
+        self._agent_meta: dict[str, dict[str, str]] = {}
         self._siem_managers: list[dict[str, str]] = []
         self._agentless_sources: list[dict[str, str]] = []
         self._collector_agent_name: str | None = None
@@ -813,7 +839,32 @@ class WazuhAgentFleetSink(TelemetrySink):
         else:
             needs_collector = bool(agentless_hosts)
             os_budget = max(0, cap - 1) if (needs_collector and cap > 1) else cap
-            selected = list(os_hosts[:os_budget])
+            if len(os_hosts) > os_budget:
+                # Keep all OS infrastructure servers first, then stratified-sample PCs round-robin by dept
+                servers = [h for h in os_hosts if not (h.get("type") or "").lower().startswith("endpoint:")]
+                endpoints = [h for h in os_hosts if (h.get("type") or "").lower().startswith("endpoint:")]
+                selected = list(servers[:os_budget])
+                rem = max(0, os_budget - len(selected))
+                if rem > 0 and endpoints:
+                    buckets: dict[str, list[dict[str, str]]] = {}
+                    for ep_m in endpoints:
+                        bkey = ep_m.get("department") or ep_m.get("actor_category") or "General"
+                        buckets.setdefault(bkey, []).append(ep_m)
+                    ordered_keys = sorted(buckets.keys())
+                    round_idx = 0
+                    while len(selected) < os_budget:
+                        added_any = False
+                        for bkey in ordered_keys:
+                            if round_idx < len(buckets[bkey]):
+                                selected.append(buckets[bkey][round_idx])
+                                added_any = True
+                                if len(selected) >= os_budget:
+                                    break
+                        if not added_any:
+                            break
+                        round_idx += 1
+            else:
+                selected = list(os_hosts[:os_budget])
             if needs_collector and (len(selected) < cap or not selected):
                 collector_meta = {
                     "component_id": "archsim_collector",
@@ -843,6 +894,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         provisioned: list[VirtualWazuhAgent] = []
         by_key: dict[str, VirtualWazuhAgent] = {}
         agent_roles: dict[str, str] = {}
+        agent_meta_map: dict[str, dict[str, str]] = {}
         prepared: list[tuple[dict[str, str], str, str, WazuhAgentCredentials, str]] = []
         to_enroll: list[tuple[int, str, str | None]] = []
         seen_names: set[str] = set()
@@ -977,6 +1029,18 @@ class WazuhAgentFleetSink(TelemetrySink):
                 host_meta, raw_name, clean_name, item_role, agent = conn_item
                 ordered_agents.append(agent)
                 agent_roles[clean_name] = item_role
+                ip_parts = (agent.creds.virtual_ip or "").split(".")
+                sn_default = (
+                    f"{ip_parts[0]}.{ip_parts[1]}.{ip_parts[2]}.0/24"
+                    if len(ip_parts) == 4 and all(p.isdigit() for p in ip_parts)
+                    else ""
+                )
+                agent_meta_map[clean_name] = {
+                    "department": host_meta.get("department") or "",
+                    "subnet": host_meta.get("subnet_cidr") or sn_default,
+                    "component_id": host_meta.get("component_id") or "",
+                    "type": host_meta.get("type") or "",
+                }
                 if item_role == "collector":
                     collector_agent = agent
                 elif item_role == "wazuh_agent":
@@ -1017,6 +1081,7 @@ class WazuhAgentFleetSink(TelemetrySink):
             self._agents = provisioned
             self._by_key = by_key
             self._agent_roles = agent_roles
+            self._agent_meta = agent_meta_map
             self._siem_managers = list(siem_managers)
             self._agentless_sources = list(enrolled_agentless)
             self._collector_agent_name = collector_meta["instance_id"] if collector_meta is not None else None
@@ -1057,8 +1122,29 @@ class WazuhAgentFleetSink(TelemetrySink):
             ):
                 if cand and cand in self._by_key:
                     return self._by_key[cand]
-            idx = int(hashlib.sha256((ev.hostname or ev.dst_component or ev.event_id).encode("utf-8")).hexdigest()[:6], 16) % len(self._agents)
-            return self._agents[idx]
+            # OS- & endpoint-aware fallback when max_agents caps total enrolled hosts
+            is_endpoint_ev = (
+                ev.log_source in (LogSourceType.EDR_PROCESS, LogSourceType.EDR_FILE, LogSourceType.EDR_DNS, LogSourceType.EDR_NETWORK)
+                or ev.dst_component in ("endpoint", "corporate_workstations")
+                or bool(ev.details.get("os_type"))
+            )
+            seed_idx = int(hashlib.sha256((ev.hostname or ev.dst_component or ev.event_id).encode("utf-8")).hexdigest()[:6], 16)
+            if is_endpoint_ev:
+                desired_os = str(ev.details.get("os_type") or "").strip().lower()
+                ep_agents = [
+                    a for a in self._agents
+                    if (self._agent_meta.get(a.creds.name, {}).get("type") or "").lower().startswith("endpoint:")
+                ]
+                if desired_os:
+                    os_matches = [
+                        a for a in (ep_agents or self._agents)
+                        if desired_os in a.creds.os_profile.lower()
+                    ]
+                    if os_matches:
+                        return os_matches[seed_idx % len(os_matches)]
+                if ep_agents:
+                    return ep_agents[seed_idx % len(ep_agents)]
+            return self._agents[seed_idx % len(self._agents)]
 
     def send_batch(self, events: list[SecurityEvent]) -> tuple[int, int, list[str]]:
         if not events:
@@ -1074,7 +1160,14 @@ class WazuhAgentFleetSink(TelemetrySink):
                     errors.append("No Wazuh virtual agents provisioned.")
                 continue
             try:
-                msg = format_event_for_wazuh_agent(ev, strip_labels=self.strip_labels)
+                with self._lock:
+                    is_col = self._agent_roles.get(agent.creds.name) == "collector"
+                col_dev = (ev.hostname or ev.dst_component) if is_col else None
+                msg = format_event_for_wazuh_agent(
+                    ev,
+                    strip_labels=self.strip_labels,
+                    collector_device=col_dev,
+                )
                 total_bytes += agent.send_log_message(msg)
             except SinkError as exc:
                 failed += 1
@@ -1090,6 +1183,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         with self._lock:
             agents = list(self._agents)
             agent_roles = dict(self._agent_roles)
+            agent_meta_map = dict(self._agent_meta)
             siem_managers = list(self._siem_managers)
             agentless_sources = list(self._agentless_sources)
             collector_name = self._collector_agent_name
@@ -1128,6 +1222,8 @@ class WazuhAgentFleetSink(TelemetrySink):
                     "os": a.creds.os_profile,
                     "active": a.active,
                     "role": agent_roles.get(a.creds.name, "wazuh_agent"),
+                    "department": agent_meta_map.get(a.creds.name, {}).get("department", ""),
+                    "subnet": agent_meta_map.get(a.creds.name, {}).get("subnet", ""),
                 }
                 for a in agents[:200]
             ],
@@ -1142,6 +1238,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             stop_ev.set()
         if ka_thread is not None and ka_thread.is_alive() and ka_thread is not threading.current_thread():
             ka_thread.join(timeout=2.0)
-        for agent in agents:
-            agent.shutdown()
+        if len(agents) > 1:
+            with ThreadPoolExecutor(max_workers=min(16, len(agents))) as pool:
+                list(pool.map(lambda ag: ag.shutdown(), agents))
+        elif agents:
+            agents[0].shutdown()
         self._keystore.save()
