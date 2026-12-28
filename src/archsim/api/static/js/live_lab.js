@@ -8,6 +8,8 @@
     const LIVE_PREFS_KEY = 'archsim_live_prefs_v1';
     let pollTimer = null;
     let lastStatus = null;
+    let lastRulesPack = null;
+    let activeRulesTab = 'wazuh';
 
     function saveLivePrefs() {
       try {
@@ -621,6 +623,65 @@
       }
     }
 
+    function renderRulesPreview() {
+      const pre = $('live-rules-preview');
+      if (!pre || !lastRulesPack) return;
+      pre.classList.remove('hidden');
+      pre.textContent = activeRulesTab === 'sigma' ? (lastRulesPack.sigma_yaml || '') : (lastRulesPack.wazuh_xml || '');
+      const tw = $('btn-live-rules-tab-wazuh');
+      const ts = $('btn-live-rules-tab-sigma');
+      if (tw) tw.classList.toggle('active', activeRulesTab === 'wazuh');
+      if (ts) ts.classList.toggle('active', activeRulesTab === 'sigma');
+    }
+
+    async function generateLiveRules() {
+      const content = $('arch-input').value.trim();
+      if (!content) {
+        showLiveMsg(false, t('err.no_arch'));
+        return;
+      }
+      const btn = $('btn-live-rules-gen');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiJson('/api/v1/rules/generate', {
+          method: 'POST',
+          body: JSON.stringify({
+            content,
+            format: $('input-format').value,
+            custom_scenarios_yaml: state.customScenarioYaml || null,
+            rule_format: 'both',
+          }),
+        });
+        lastRulesPack = res;
+        const meta = $('live-rules-meta');
+        if (meta) {
+          meta.textContent = `${res.rule_count} rules · ${(res.scenarios_covered || []).length} scenarios`;
+        }
+        const dlW = $('btn-live-rules-dl-wazuh');
+        const dlS = $('btn-live-rules-dl-sigma');
+        if (dlW) dlW.disabled = !res.wazuh_xml;
+        if (dlS) dlS.disabled = !res.sigma_yaml;
+        renderRulesPreview();
+        showLiveMsg(true, `Generated ${res.rule_count} tailored Wazuh XML + Sigma YAML detection rules.`);
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    function downloadTextFile(filename, text, mime) {
+      const blob = new Blob([text], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
     function wireLiveLab() {
       restoreLivePrefs();
       syncSinkFields();
@@ -659,6 +720,25 @@
       $('btn-live-ar-apply').addEventListener('click', applyActiveResponse);
       $('btn-live-answer-key').addEventListener('click', loadAnswerKey);
       $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);
+      $('btn-live-rules-gen').addEventListener('click', generateLiveRules);
+      $('btn-live-rules-dl-wazuh').addEventListener('click', () => {
+        if (lastRulesPack && lastRulesPack.wazuh_xml) {
+          downloadTextFile('archsim_generated_rules.xml', lastRulesPack.wazuh_xml, 'application/xml');
+        }
+      });
+      $('btn-live-rules-dl-sigma').addEventListener('click', () => {
+        if (lastRulesPack && lastRulesPack.sigma_yaml) {
+          downloadTextFile('archsim_sigma_rules.yml', lastRulesPack.sigma_yaml, 'application/x-yaml');
+        }
+      });
+      $('btn-live-rules-tab-wazuh').addEventListener('click', () => {
+        activeRulesTab = 'wazuh';
+        renderRulesPreview();
+      });
+      $('btn-live-rules-tab-sigma').addEventListener('click', () => {
+        activeRulesTab = 'sigma';
+        renderRulesPreview();
+      });
     }
 
     function onViewActivated() {

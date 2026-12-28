@@ -1,0 +1,474 @@
+"""Topology- and scenario-aware detection rule generator (Wazuh Custom Rules XML + Sigma YAML)."""
+
+from __future__ import annotations
+
+import re
+import uuid
+from collections.abc import Mapping
+from dataclasses import dataclass
+from typing import Any, Literal
+from xml.sax.saxutils import escape as xml_escape
+
+import yaml
+from pydantic import BaseModel, Field
+
+from archsim.catalog import ATTACK_SCENARIOS
+from archsim.models import ArchitectureSpec, AssetType, LogSourceType, Severity
+from archsim.simulator.dsl import CustomAttackScenario
+
+RuleFormat = Literal["wazuh", "sigma", "both"]
+RuleSeverity = Literal["critical", "high", "medium", "low"]
+
+_WAZUH_LEVEL_BY_SEV: dict[RuleSeverity, int] = {
+    "critical": 12,
+    "high": 10,
+    "medium": 7,
+    "low": 5,
+}
+
+_SIGMA_LOGSOURCE_MAP: dict[LogSourceType, dict[str, str]] = {
+    LogSourceType.K8S_AUDIT: {"product": "kubernetes", "service": "audit"},
+    LogSourceType.HTTP_ACCESS: {"category": "webserver"},
+    LogSourceType.WAF: {"category": "firewall"},
+    LogSourceType.FIREWALL: {"category": "firewall"},
+    LogSourceType.EDR_PROCESS: {"category": "process_creation"},
+    LogSourceType.EDR_NETWORK: {"category": "network_connection"},
+    LogSourceType.EDR_FILE: {"category": "file_event"},
+    LogSourceType.EDR_DNS: {"category": "dns"},
+    LogSourceType.DNS_QUERY: {"category": "dns"},
+    LogSourceType.IDP_AUTH: {"service": "okta"},
+    LogSourceType.IAM_AUDIT: {"product": "aws", "service": "cloudtrail"},
+    LogSourceType.CLOUD_AUDIT: {"product": "aws", "service": "cloudtrail"},
+    LogSourceType.DB_AUDIT: {"category": "database"},
+    LogSourceType.STORAGE_ACCESS: {"product": "aws", "service": "s3"},
+    LogSourceType.SSH_AUTH: {"product": "linux", "service": "sshd"},
+    LogSourceType.VPN_AUTH: {"category": "firewall"},
+    LogSourceType.CICD_AUDIT: {"product": "github", "service": "audit"},
+    LogSourceType.EMAIL_SECURITY: {"category": "antivirus"},
+}
+
+
+@dataclass(frozen=True)
+class _BuiltinSigProfile:
+    log_source: LogSourceType
+    severity: RuleSeverity
+    title: str
+    patterns: tuple[str, ...]
+    target_assets: tuple[AssetType, ...]
+
+
+_BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
+    "phishing_edr_c2": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.EDR_PROCESS,
+            severity="high",
+            title="Phishing Payload Execution & Suspicious Shell",
+            patterns=("powershell", "encodedcommand", "mshta", "wscript", "curl"),
+            target_assets=(AssetType.EDR, AssetType.WORKSTATION),
+        ),
+        _BuiltinSigProfile(
+            log_source=LogSourceType.EDR_NETWORK,
+            severity="high",
+            title="Post-Phishing C2 Beaconing Detected",
+            patterns=("c2_beacon", "beacon", "reverse_shell", "T1071"),
+            target_assets=(AssetType.EDR, AssetType.WORKSTATION, AssetType.FIREWALL),
+        ),
+    ),
+    "web_exploit_and_bruteforce": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.WAF,
+            severity="high",
+            title="Web Application Exploitation Attempt (SQLi/RCE/Traversal)",
+            patterns=("sql_injection", "union select", "or 1=1", "path_traversal", "log4j"),
+            target_assets=(AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.WEB_APP, AssetType.API_GATEWAY),
+        ),
+        _BuiltinSigProfile(
+            log_source=LogSourceType.HTTP_ACCESS,
+            severity="medium",
+            title="Authentication Brute-Force Burst on Web Endpoint",
+            patterns=("bruteforce", "credential_stuffing", "login_failed", "T1110"),
+            target_assets=(AssetType.WEB_APP, AssetType.API_GATEWAY, AssetType.LOAD_BALANCER),
+        ),
+    ),
+    "k8s_secrets_and_imds": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.K8S_AUDIT,
+            severity="high",
+            title="Kubernetes Secrets Enumeration or Pod Exec",
+            patterns=("secrets", "k8s_secret", "pod_exec", "T1552.007", "T1609"),
+            target_assets=(AssetType.KUBERNETES,),
+        ),
+        _BuiltinSigProfile(
+            log_source=LogSourceType.CLOUD_AUDIT,
+            severity="critical",
+            title="Cloud IMDS Credential Access via Workload",
+            patterns=("169.254.169.254", "imds", "GetCallerIdentity", "T1552.005"),
+            target_assets=(AssetType.IAM, AssetType.KUBERNETES, AssetType.SECRETS_MANAGER),
+        ),
+    ),
+    "insider_data_exfiltration": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.DB_AUDIT,
+            severity="high",
+            title="Abnormal Bulk Database Query / Dump",
+            patterns=("bulk_select", "pg_dump", "mysqldump", "exfil", "T1005"),
+            target_assets=(AssetType.DATABASE, AssetType.DATA_WAREHOUSE),
+        ),
+        _BuiltinSigProfile(
+            log_source=LogSourceType.STORAGE_ACCESS,
+            severity="critical",
+            title="Sensitive Object Storage Bulk Exfiltration",
+            patterns=("bulk_download", "GetObject", "exfil", "T1530", "T1567"),
+            target_assets=(AssetType.OBJECT_STORAGE, AssetType.DLP),
+        ),
+    ),
+    "ransomware_propagation": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.EDR_PROCESS,
+            severity="critical",
+            title="Ransomware Shadow Copy Deletion / Recovery Inhibition",
+            patterns=("vssadmin", "wbadmin", "bcdedit", "ransomware", "T1490"),
+            target_assets=(AssetType.EDR, AssetType.WORKSTATION, AssetType.VM_SERVER),
+        ),
+        _BuiltinSigProfile(
+            log_source=LogSourceType.EDR_FILE,
+            severity="critical",
+            title="Mass File Encryption Activity (Ransomware)",
+            patterns=("mass_encrypt", "ransomware", ".locked", "T1486"),
+            target_assets=(AssetType.EDR, AssetType.WORKSTATION, AssetType.VM_SERVER),
+        ),
+    ),
+    "cicd_supply_chain": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.CICD_AUDIT,
+            severity="high",
+            title="CI/CD Pipeline Tampering or Secret Injection",
+            patterns=("workflow_modified", "secret_access", "malicious_build", "T1195"),
+            target_assets=(AssetType.CICD, AssetType.GIT_REPO, AssetType.CONTAINER_REGISTRY),
+        ),
+    ),
+    "cloud_imds_ssrf": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.HTTP_ACCESS,
+            severity="critical",
+            title="SSRF Targeting Cloud Instance Metadata Service (IMDS)",
+            patterns=("169.254.169.254", "latest/meta-data", "ssrf", "T1552.005"),
+            target_assets=(AssetType.API_GATEWAY, AssetType.WEB_APP, AssetType.LOAD_BALANCER, AssetType.WAF),
+        ),
+    ),
+    "dns_tunneling_exfiltration": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.DNS_QUERY,
+            severity="high",
+            title="High-Entropy DNS Tunneling / TXT Exfiltration",
+            patterns=("dns_tunnel", "txt_exfil", "T1071.004", "T1048.003"),
+            target_assets=(AssetType.DNS, AssetType.EDR, AssetType.WORKSTATION),
+        ),
+    ),
+    "impossible_travel_account_takeover": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.IDP_AUTH,
+            severity="high",
+            title="Impossible Travel SSO Login / Anomalous MFA Registration",
+            patterns=("impossible_travel", "mfa_register", "account_takeover", "T1078"),
+            target_assets=(AssetType.IDP_SSO, AssetType.VPN),
+        ),
+    ),
+    "container_escape_host_takeover": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.K8S_AUDIT,
+            severity="critical",
+            title="Privileged Pod hostPath Mount / Container Escape Attempt",
+            patterns=("hostPath", "privileged", "nsenter", "T1611", "T1610"),
+            target_assets=(AssetType.KUBERNETES, AssetType.VM_SERVER),
+        ),
+    ),
+    "dynamic_graph_intrusion": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.FIREWALL,
+            severity="high",
+            title="Multi-Hop Lateral Port Scan & Graph Intrusion",
+            patterns=("port_scan", "lateral_movement", "dynamic_graph", "T1046", "T1021"),
+            target_assets=(AssetType.FIREWALL, AssetType.LOAD_BALANCER, AssetType.WAF, AssetType.WEB_APP),
+        ),
+    ),
+}
+
+
+class GeneratedRuleSummary(BaseModel):
+    """Structured metadata for one generated Wazuh + Sigma detection rule."""
+
+    rule_id: str
+    sigma_id: str
+    scenario_id: str
+    title: str
+    severity: RuleSeverity
+    wazuh_level: int
+    log_source: str
+    target_components: list[str] = Field(default_factory=list)
+    mitre_techniques: list[str] = Field(default_factory=list)
+    mitre_tactics: list[str] = Field(default_factory=list)
+    match_patterns: list[str] = Field(default_factory=list)
+
+
+class RulesGenerationResult(BaseModel):
+    """Complete generated detection rules pack (Wazuh XML + Sigma YAML)."""
+
+    architecture_name: str
+    rule_count: int
+    scenarios_covered: list[str] = Field(default_factory=list)
+    base_rule_id: int
+    rules: list[GeneratedRuleSummary] = Field(default_factory=list)
+    wazuh_xml: str
+    sigma_yaml: str
+
+
+def _map_severity(sev: Severity) -> RuleSeverity:
+    if sev == Severity.CRITICAL:
+        return "critical"
+    if sev == Severity.HIGH:
+        return "high"
+    if sev == Severity.MEDIUM:
+        return "medium"
+    return "low"
+
+
+def _regex_escape_pattern(pat: str) -> str:
+    return re.escape(pat)
+
+
+def _deterministic_sigma_id(arch_name: str, scenario_id: str, rule_id: str) -> str:
+    return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"archsim:{arch_name}:{scenario_id}:{rule_id}"))
+
+
+def _resolve_target_components(
+    spec: ArchitectureSpec,
+    preferred_types: tuple[AssetType, ...] | list[AssetType],
+    log_source: LogSourceType,
+    explicit_target: str | None = None,
+) -> list[str]:
+    comp_ids = {c.id for c in spec.components}
+    if explicit_target and explicit_target in comp_ids:
+        return [explicit_target]
+    pref_set = set(preferred_types)
+    matched = [c.id for c in spec.components if c.type in pref_set]
+    if not matched:
+        matched = [c.id for c in spec.components if log_source in c.log_sources]
+    return sorted(dict.fromkeys(matched))[:6]
+
+
+def _extract_custom_step_patterns(event_type: str, action: str, tech: str, details: dict[str, Any]) -> list[str]:
+    pats: list[str] = [event_type]
+    if action and len(action) >= 4 and action.lower() != event_type.lower():
+        pats.append(action)
+    if tech:
+        pats.append(tech)
+    for key in ("uri", "command_line", "query", "process_name", "path", "domain"):
+        raw = details.get(key)
+        if isinstance(raw, str):
+            token = raw.strip()
+            if 4 <= len(token) <= 64 and "\n" not in token and "\r" not in token:
+                pats.append(token)
+    return list(dict.fromkeys(pats))[:6]
+
+
+def _select_compatible_builtins(spec: ArchitectureSpec) -> list[str]:
+    present_types = {c.type for c in spec.components}
+    present_sources = set(spec.detected_log_sources)
+    for c in spec.components:
+        present_sources.update(c.log_sources)
+
+    selected: list[str] = []
+    for sid, sc_spec in ATTACK_SCENARIOS.items():
+        if any(a in present_types for a in sc_spec.required_any_assets) or any(
+            ls in present_sources for ls in sc_spec.required_log_sources
+        ):
+            selected.append(sid)
+    if not selected:
+        selected = ["dynamic_graph_intrusion", "web_exploit_and_bruteforce"]
+    return selected
+
+
+def _render_wazuh_xml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary], base_rule_id: int) -> str:
+    safe_arch = xml_escape(spec.name).replace("--", "-")
+    lines = [
+        "<!--",
+        f"  ArchSim Generated Wazuh Custom Rules for: {safe_arch}",
+        "  Install to: /var/ossec/etc/rules/archsim_generated_rules.xml",
+        "  Then restart wazuh-manager: systemctl restart wazuh-manager",
+        "-->",
+        '<group name="archsim,custom_detection,">',
+        "",
+        f'  <rule id="{base_rule_id}" level="0">',
+        "    <decoded_as>json</decoded_as>",
+        "    <location>/var/log/archsim</location>",
+        f"    <description>ArchSim ({safe_arch}): base synthetic telemetry parent rule.</description>",
+        "  </rule>",
+        "",
+    ]
+
+    for r in rules:
+        src_re = f"^{re.escape(r.log_source)}$"
+        match_expr = "|".join(_regex_escape_pattern(p) for p in r.match_patterns)
+        lines.append(f'  <rule id="{xml_escape(r.rule_id)}" level="{r.wazuh_level}">')
+        lines.append(f"    <if_sid>{base_rule_id}</if_sid>")
+        lines.append(f'    <field name="log_source">{xml_escape(src_re)}</field>')
+        if r.target_components:
+            comp_re = "^(" + "|".join(re.escape(c) for c in r.target_components) + ")$"
+            lines.append(f'    <field name="dst_component">{xml_escape(comp_re)}</field>')
+        if match_expr:
+            lines.append(f"    <match>{xml_escape(match_expr)}</match>")
+        lines.append(f"    <description>{xml_escape(f'ArchSim [{r.scenario_id}]: {r.title}')}</description>")
+        if r.mitre_techniques:
+            lines.append("    <mitre>")
+            for tech in r.mitre_techniques:
+                lines.append(f"      <id>{xml_escape(tech)}</id>")
+            lines.append("    </mitre>")
+        grp_slug = re.sub(r"[^a-z0-9_]+", "_", r.scenario_id.lower()).strip("_") or "scenario"
+        lines.append(f"    <group>{xml_escape(grp_slug)},</group>")
+        lines.append("  </rule>")
+        lines.append("")
+
+    lines.append("</group>")
+    return "\n".join(lines) + "\n"
+
+
+def _render_sigma_yaml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary]) -> str:
+    docs: list[str] = []
+    for r in rules:
+        try:
+            ls_enum = LogSourceType(r.log_source)
+            logsource = dict(_SIGMA_LOGSOURCE_MAP.get(ls_enum, {"service": r.log_source}))
+        except ValueError:
+            logsource = {"service": r.log_source}
+
+        tags: list[str] = []
+        for tac in r.mitre_tactics:
+            tac_slug = re.sub(r"[^a-z0-9]+", "_", tac.lower()).strip("_")
+            if tac_slug:
+                tags.append(f"attack.{tac_slug}")
+        for tech in r.mitre_techniques:
+            tags.append(f"attack.{tech.lower()}")
+
+        selection: dict[str, Any] = {
+            "log_source": r.log_source,
+        }
+        if r.match_patterns:
+            selection["keywords|contains"] = list(r.match_patterns)
+        if r.target_components:
+            selection["dst_component"] = list(r.target_components)
+
+        doc: dict[str, Any] = {
+            "title": f"ArchSim - {r.title} ({spec.name})",
+            "id": r.sigma_id,
+            "status": "experimental",
+            "description": f"Auto-generated detection rule for scenario '{r.scenario_id}' on architecture '{spec.name}'.",
+            "references": ["https://github.com/jaewooli/ARCHSIM"],
+            "author": "archsim",
+            "tags": list(dict.fromkeys(tags)),
+            "logsource": logsource,
+            "detection": {
+                "selection": selection,
+                "condition": "selection",
+            },
+            "falsepositives": ["Authorized red-team/purple-team exercises", "Scheduled security scanners"],
+            "level": r.severity,
+        }
+        docs.append(yaml.safe_dump(doc, sort_keys=False, allow_unicode=True).rstrip())
+    return "\n---\n".join(docs) + "\n"
+
+
+def generate_detection_rules(
+    spec: ArchitectureSpec,
+    *,
+    scenario_ids: list[str] | None = None,
+    custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
+    base_rule_id: int = 100600,
+) -> RulesGenerationResult:
+    """Generate topology- & scenario-tailored Wazuh Custom Rules XML and Sigma YAML."""
+    custom_map = dict(custom_scenarios or {})
+    if scenario_ids:
+        chosen_ids = list(dict.fromkeys(s.strip() for s in scenario_ids if s and s.strip()))
+    else:
+        chosen_ids = _select_compatible_builtins(spec)
+        for cid in custom_map:
+            if cid not in chosen_ids:
+                chosen_ids.append(cid)
+
+    rules: list[GeneratedRuleSummary] = []
+    scenarios_covered: list[str] = []
+    next_id = base_rule_id + 1
+
+    for sid in chosen_ids:
+        if sid in custom_map:
+            sc_custom = custom_map[sid]
+            scenarios_covered.append(sid)
+            for idx, step in enumerate(sc_custom.steps, start=1):
+                rid = str(next_id)
+                next_id += 1
+                sev = _map_severity(step.severity)
+                targets = _resolve_target_components(
+                    spec,
+                    step.preferred_asset_types,
+                    step.log_source,
+                    explicit_target=step.target_component,
+                )
+                patterns = _extract_custom_step_patterns(
+                    step.event_type,
+                    step.action,
+                    step.mitre_technique,
+                    step.details,
+                )
+                rules.append(
+                    GeneratedRuleSummary(
+                        rule_id=rid,
+                        sigma_id=_deterministic_sigma_id(spec.name, sid, rid),
+                        scenario_id=sid,
+                        title=f"{sc_custom.name} — Step {idx} ({step.event_type})",
+                        severity=sev,
+                        wazuh_level=_WAZUH_LEVEL_BY_SEV[sev],
+                        log_source=step.log_source.value,
+                        target_components=targets,
+                        mitre_techniques=[step.mitre_technique],
+                        mitre_tactics=[step.mitre_tactic],
+                        match_patterns=patterns,
+                    )
+                )
+            continue
+
+        sc_builtin = ATTACK_SCENARIOS.get(sid)
+        profiles = _BUILTIN_SIGNATURES.get(sid)
+        if sc_builtin is None or not profiles:
+            continue
+        scenarios_covered.append(sid)
+        for prof in profiles:
+            rid = str(next_id)
+            next_id += 1
+            targets = _resolve_target_components(spec, prof.target_assets, prof.log_source)
+            rules.append(
+                GeneratedRuleSummary(
+                    rule_id=rid,
+                    sigma_id=_deterministic_sigma_id(spec.name, sid, rid),
+                    scenario_id=sid,
+                    title=prof.title,
+                    severity=prof.severity,
+                    wazuh_level=_WAZUH_LEVEL_BY_SEV[prof.severity],
+                    log_source=prof.log_source.value,
+                    target_components=targets,
+                    mitre_techniques=list(sc_builtin.mitre_techniques),
+                    mitre_tactics=list(sc_builtin.mitre_tactics),
+                    match_patterns=list(prof.patterns),
+                )
+            )
+
+    wazuh_xml = _render_wazuh_xml(spec, rules, base_rule_id)
+    sigma_yaml = _render_sigma_yaml(spec, rules)
+    return RulesGenerationResult(
+        architecture_name=spec.name,
+        rule_count=len(rules),
+        scenarios_covered=scenarios_covered,
+        base_rule_id=base_rule_id,
+        rules=rules,
+        wazuh_xml=wazuh_xml,
+        sigma_yaml=sigma_yaml,
+    )

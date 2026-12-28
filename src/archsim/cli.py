@@ -29,6 +29,7 @@ from archsim.llm import LLMError
 from archsim.models import ActorCategory, ArchitectureSpec, ScaleConfig, ScalePreset, VolumeProfile
 from archsim.parsers import InputFormat, parse_architecture_path, parse_architecture_text
 from archsim.predictor import predict_actors
+from archsim.rules_gen import RuleFormat, generate_detection_rules
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
@@ -816,6 +817,94 @@ def cmd_audit(
 
     if not report.passed:
         raise typer.Exit(code=2)
+
+
+@app.command("rules")
+def cmd_rules(
+    source: str = typer.Argument(
+        ...,
+        help="Path to architecture file (YAML, Terraform, K8s, Compose, NL) or '-' for stdin.",
+    ),
+    input_format: InputFormat = typer.Option("auto", "--input-format", "-i", help="Input format."),
+    scenario: list[str] = typer.Option(
+        [],
+        "--scenario",
+        help="Built-in or custom scenario ID(s) to cover (repeatable).",
+    ),
+    custom_scenario: list[Path] = typer.Option(
+        [],
+        "--custom-scenario",
+        help="Path(s) to custom attack scenario YAML file(s).",
+    ),
+    rule_format: RuleFormat = typer.Option(
+        "both",
+        "--format",
+        "-f",
+        help="Output format: wazuh, sigma, or both.",
+    ),
+    base_rule_id: int = typer.Option(
+        100600,
+        "--base-rule-id",
+        min=100000,
+        max=120000,
+        help="Starting Wazuh custom rule ID.",
+    ),
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Output file (for wazuh/sigma) or directory (for both).",
+    ),
+    use_llm: bool = typer.Option(
+        False,
+        "--llm/--no-llm",
+        help="Enable LLM for natural language topology parsing.",
+    ),
+) -> None:
+    """Generate topology- & scenario-tailored Wazuh XML and Sigma YAML detection rules."""
+    if source == "-":
+        raw = sys.stdin.read()
+        spec = _load_spec(None, raw, fmt=input_format, use_llm=use_llm, allow_fallback=True)
+    else:
+        spec = _load_spec(source, None, fmt=input_format, use_llm=use_llm, allow_fallback=True)
+
+    custom_map: dict[str, CustomAttackScenario] = {}
+    for p in custom_scenario:
+        custom_map.update(load_custom_scenarios_path(p))
+
+    result = generate_detection_rules(
+        spec,
+        scenario_ids=scenario or None,
+        custom_scenarios=custom_map or None,
+        base_rule_id=base_rule_id,
+    )
+
+    if out is not None:
+        if rule_format == "both":
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "archsim_generated_rules.xml").write_text(result.wazuh_xml, encoding="utf-8")
+            (out / "archsim_sigma_rules.yml").write_text(result.sigma_yaml, encoding="utf-8")
+            console.print(
+                f"[bold green]Generated {result.rule_count} rules[/bold green] "
+                f"-> {out / 'archsim_generated_rules.xml'}, {out / 'archsim_sigma_rules.yml'}"
+            )
+        elif rule_format == "wazuh":
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(result.wazuh_xml, encoding="utf-8")
+        else:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(result.sigma_yaml, encoding="utf-8")
+        return
+
+    if rule_format == "wazuh":
+        typer.echo(result.wazuh_xml.rstrip("\n"))
+    elif rule_format == "sigma":
+        typer.echo(result.sigma_yaml.rstrip("\n"))
+    else:
+        typer.echo("<!-- ===== WAZUH CUSTOM RULES ===== -->")
+        typer.echo(result.wazuh_xml.rstrip("\n"))
+        typer.echo("\n# ===== SIGMA YAML RULES =====")
+        typer.echo(result.sigma_yaml.rstrip("\n"))
 
 
 @app.command("serve")

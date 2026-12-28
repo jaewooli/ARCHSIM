@@ -43,6 +43,7 @@ from archsim.models import (
 )
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
+from archsim.rules_gen import RuleFormat, generate_detection_rules
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
@@ -1283,6 +1284,51 @@ def api_audit(req: AuditRequest) -> dict[str, Any]:
         payload["markdown"] = format_audit_markdown(report)
     if req.output_format == "sarif" or req.include_sarif:
         payload["sarif"] = format_audit_sarif(report, artifact_uri=req.artifact_uri)
+    return payload
+
+
+class RulesGenerateRequest(BaseModel):
+    content: str | None = None
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    scenario_ids: list[str] = Field(default_factory=list)
+    custom_scenarios_yaml: str | None = None
+    custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
+    rule_format: RuleFormat = "both"
+    base_rule_id: int = Field(default=100600, ge=100000, le=120000)
+
+
+@router.post("/rules/generate")
+def api_rules_generate(req: RulesGenerateRequest) -> dict[str, Any]:
+    """Generate topology- & scenario-tailored Wazuh Custom Rules XML and Sigma YAML."""
+    if req.architecture is None and not (req.content and req.content.strip()):
+        raise HTTPException(status_code=422, detail="Provide either 'content' or 'architecture'.")
+    spec = _resolve_target_spec(req.architecture, req.content, req.format, require_explicit=True)
+    custom_map: dict[str, CustomAttackScenario] = {}
+    yaml_sources = [y for y in (req.custom_scenarios_yaml, *req.custom_scenarios_yaml_list) if y and y.strip()]
+    for ytext in yaml_sources:
+        try:
+            custom_map.update(load_custom_scenarios_yaml(ytext))
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+    res = generate_detection_rules(
+        spec,
+        scenario_ids=req.scenario_ids or None,
+        custom_scenarios=custom_map or None,
+        base_rule_id=req.base_rule_id,
+    )
+    payload: dict[str, Any] = {
+        "architecture_name": res.architecture_name,
+        "rule_count": res.rule_count,
+        "scenarios_covered": res.scenarios_covered,
+        "base_rule_id": res.base_rule_id,
+        "rules": [r.model_dump() for r in res.rules],
+    }
+    if req.rule_format in ("wazuh", "both"):
+        payload["wazuh_xml"] = res.wazuh_xml
+    if req.rule_format in ("sigma", "both"):
+        payload["sigma_yaml"] = res.sigma_yaml
     return payload
 
 

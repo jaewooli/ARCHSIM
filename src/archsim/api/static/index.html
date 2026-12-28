@@ -511,6 +511,23 @@
           </section>
 
           <section class="card" style="margin-top:14px;">
+            <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+              <h2 data-i18n="live.rules_title">Topology &amp; Scenario Detection Rules Pack (Wazuh XML / Sigma YAML)</h2>
+              <span id="live-rules-meta" class="pill mono">-</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <button id="btn-live-rules-gen" class="btn btn-primary btn-mini" type="button" data-i18n="live.rules_gen">Generate Rules Pack</button>
+              <button id="btn-live-rules-dl-wazuh" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.rules_dl_wazuh">Download Wazuh XML</button>
+              <button id="btn-live-rules-dl-sigma" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.rules_dl_sigma">Download Sigma YAML</button>
+              <div id="live-rules-tabs" style="margin-left:auto;display:flex;gap:4px;">
+                <button id="btn-live-rules-tab-wazuh" class="btn btn-secondary btn-mini active" type="button">Wazuh XML</button>
+                <button id="btn-live-rules-tab-sigma" class="btn btn-secondary btn-mini" type="button">Sigma YAML</button>
+              </div>
+            </div>
+            <pre id="live-rules-preview" class="code-box mono hidden" style="margin-top:10px;max-height:260px;overflow:auto;font-size:11px;white-space:pre;"></pre>
+          </section>
+
+          <section class="card" style="margin-top:14px;">
             <div class="card-header">
               <h2 data-i18n="live.feed_title">Live Emulated Hosts &amp; Telemetry Feed</h2>
               <button id="btn-live-answer-key" class="btn btn-secondary btn-mini" type="button" data-i18n="live.answer_key">Reveal Answer Key (IoCs)</button>
