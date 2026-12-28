@@ -194,19 +194,27 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     """Start (or restart) a continuous `now`-anchored live telemetry stream."""
     spec = _resolve_live_spec(req)
     custom_map = _load_custom_map(req.custom_scenarios_yaml, req.custom_scenarios_yaml_list)
+    sink: TelemetrySink | None = None
     try:
         sink = _build_live_sink(req)
-        status = LIVE_MANAGER.start(
-            spec,
-            req.scale,
-            sink,
-            speed=req.speed,
-            tick_seconds=req.tick_seconds,
-            strip_labels=req.strip_labels,
-            use_llm=req.use_llm,
-            allow_fallback=not req.strict_llm,
-            custom_scenarios=custom_map,
-        )
+        try:
+            status = LIVE_MANAGER.start(
+                spec,
+                req.scale,
+                sink,
+                speed=req.speed,
+                tick_seconds=req.tick_seconds,
+                strip_labels=req.strip_labels,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+                custom_scenarios=custom_map,
+            )
+        except Exception:
+            try:
+                sink.close()
+            except Exception:
+                pass
+            raise
     except SinkError as exc:
         raise HTTPException(
             status_code=422,

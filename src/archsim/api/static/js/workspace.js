@@ -460,6 +460,9 @@
         badge.textContent = t('ws.loaded_ok', { name: found.name });
         badge.classList.remove('hidden');
       }
+      if (typeof ctx.onTopologyOrScenarioChanged === 'function') {
+        ctx.onTopologyOrScenarioChanged();
+      }
       return true;
     }
 
@@ -472,6 +475,9 @@
       renderCustomScenarioBar();
       renderWorkspaceSelectors();
       saveDraft();
+      if (typeof ctx.onTopologyOrScenarioChanged === 'function') {
+        ctx.onTopologyOrScenarioChanged();
+      }
       return true;
     }
 

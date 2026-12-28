@@ -145,6 +145,9 @@ _STRIP_DETAIL_KEYS: frozenset[str] = frozenset(
 )
 
 
+_SANITIZED_ACTOR_ID_RE = re.compile(r"^actor_[0-9a-f]{8,10}$")
+
+
 def sanitize_event_details(
     details: Mapping[str, Any],
     strip_labels: bool = True,
@@ -161,6 +164,9 @@ def sanitize_event_details(
             cleaned[k] = fallback_username
             continue
         if k.endswith("_actor_id") and isinstance(v, str):
+            if _SANITIZED_ACTOR_ID_RE.fullmatch(v):
+                cleaned[k] = v
+                continue
             import hashlib
 
             cleaned[k] = f"actor_{hashlib.sha256(v.encode()).hexdigest()[:10]}"

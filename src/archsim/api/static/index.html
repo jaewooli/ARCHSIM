@@ -766,6 +766,11 @@
                 <span class="help-tip" tabindex="0" data-i18n-tip="tip.arch_input" data-tip="Paste your own infrastructure spec or describe it in Korean/English sentences.">?</span>
               </label>
               <textarea id="arch-input" class="code-textarea" rows="18" spellcheck="false" data-i18n-placeholder="scope.editor_ph" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
+              <div style="display:flex; gap:6px; margin-top:8px; align-items:center;">
+                <input id="topo-refine-input" class="input" type="text" style="flex:1;" data-i18n-placeholder="refine.topo_ph" placeholder="e.g. Add Redis cache and restrict DB port to 5432">
+                <button id="btn-refine-topo" class="btn btn-mini btn-ai" type="button" data-i18n="refine.btn">&#10024; Refine</button>
+              </div>
+              <div id="topo-refine-status" class="verify-strip hidden" style="margin-top:6px;"></div>
             </section>
 
             <div class="scope-right">
@@ -876,6 +881,10 @@
                     <span class="help-tip" tabindex="0" data-i18n-tip="tip.use_llm" data-tip="Uses configured LLM for richer natural-language parsing & domain terms; falls back to offline rules automatically.">?</span>
                   </label>
                 </div>
+                <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
+                  <button id="btn-preview-export" class="btn btn-mini btn-secondary" type="button" data-i18n="preview.export_btn">&#128065; Preview Format (3 Samples)</button>
+                </div>
+                <pre id="export-preview-box" class="code-preview hidden" style="margin-top:8px; max-height:220px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
               </section>
 
               <section id="scope-scenarios-card" class="card">
@@ -933,6 +942,17 @@
                 <div id="custom-sc-active-bar" class="custom-sc-bar hidden">
                   <span id="custom-sc-active-label" class="mono"></span>
                   <button id="btn-clear-custom-sc" class="btn-link" type="button" data-i18n="scope.clear_select">Clear</button>
+                </div>
+                <div id="sc-compat-banner" class="verify-strip is-warn hidden" style="margin-bottom:8px;">
+                  <div id="sc-compat-msg"></div>
+                  <button id="btn-sc-auto-adapt" class="btn btn-mini btn-primary hidden" type="button" style="margin-top:6px;" data-i18n="compat.auto_adapt">Auto-Adapt to Topology</button>
+                </div>
+                <div id="sc-refine-bar" class="hidden" style="margin-bottom:8px;">
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <input id="sc-refine-input" class="input" type="text" style="flex:1;" data-i18n-placeholder="refine.sc_ph" placeholder="e.g. Add EDR defense evasion step and change final target to S3">
+                    <button id="btn-refine-sc" class="btn btn-mini btn-ai" type="button" data-i18n="refine.btn">&#10024; Refine</button>
+                  </div>
+                  <div id="sc-refine-status" class="verify-strip hidden" style="margin-top:6px;"></div>
                 </div>
                 <div class="btn-group" style="margin-bottom:8px; flex-wrap:wrap;">
                   <select id="saved-sc-select" class="input input-sm" style="flex:1; min-width:160px;" aria-label="Saved scenarios"></select>
@@ -1180,9 +1200,11 @@
           <span data-i18n="replay.strip_labels">Strip Ground-Truth Labels</span>
         </label>
 
+        <pre id="replay-preview-box" class="code-preview hidden" style="margin-top:8px; max-height:180px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
         <div id="replay-result" class="llm-modal-msg hidden"></div>
       </div>
       <div class="llm-modal-foot">
+        <button id="btn-replay-preview" class="btn btn-secondary btn-mini" type="button" style="margin-right:auto;" data-i18n="preview.replay_btn">&#128065; Sample Preview</button>
         <button id="btn-replay-cancel" class="btn btn-secondary btn-mini" type="button" data-i18n="llm.cancel">Cancel</button>
         <button id="btn-replay-send" class="btn btn-primary btn-mini" type="button" data-i18n="replay.send">Send to SIEM</button>
       </div>

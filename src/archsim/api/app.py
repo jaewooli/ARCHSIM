@@ -18,6 +18,7 @@ from archsim import __version__
 from archsim.api.live_routes import router as live_router
 from archsim.api.llm_routes import load_persisted_llm_config, redact_url_for_health
 from archsim.api.llm_routes import router as llm_router
+from archsim.api.refine_routes import router as refine_router
 from archsim.api.replay_routes import router as replay_router
 from archsim.api.simulation_helpers import (
     build_candidate_strategies,
@@ -72,6 +73,7 @@ app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 app.include_router(llm_router)
 app.include_router(replay_router)
 app.include_router(live_router)
+app.include_router(refine_router)
 app.include_router(workspace_router)
 load_persisted_llm_config()
 

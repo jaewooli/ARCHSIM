@@ -18,7 +18,7 @@
       if (syslogRow) syslogRow.classList.toggle('hidden', !isSyslog);
       if (httpRow) httpRow.classList.toggle('hidden', !isHttp);
       const urlEl = $('live-url');
-      if (urlEl && !urlEl.placeholder) {
+      if (urlEl) {
         urlEl.placeholder = sink === 'splunk-hec'
           ? ['https:', '//splunk.local:8088/services/collector/event'].join('')
           : ['https:', '//opensearch.local:9200'].join('');
@@ -92,6 +92,11 @@
 
       if (st && st.last_error) {
         showLiveMsg(false, st.last_error);
+      } else if (running) {
+        const msgEl = $('live-status-msg');
+        if (msgEl && msgEl.classList.contains('err')) {
+          showLiveMsg(true, '');
+        }
       }
 
       // Virtual host chips
@@ -277,8 +282,15 @@
         body.url = url;
         body.index = $('live-index').value.trim() || 'archsim-live';
         const tok = $('live-token').value.trim();
-        if (sinkType === 'splunk-hec') body.token = tok;
-        else if (tok) body.api_key = tok;
+        if (sinkType === 'splunk-hec') {
+          if (!tok) {
+            showLiveMsg(false, t('replay.err_splunk'));
+            return;
+          }
+          body.token = tok;
+        } else if (tok) {
+          body.api_key = tok;
+        }
       }
 
       try {

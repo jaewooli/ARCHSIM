@@ -17,6 +17,8 @@
       $('replay-pane-opensearch').classList.toggle('hidden', activeSinkTab !== 'opensearch');
       const resEl = $('replay-result');
       if (resEl) resEl.classList.add('hidden');
+      const prevEl = $('replay-preview-box');
+      if (prevEl) prevEl.classList.add('hidden');
     }
 
     function openReplayModal() {
@@ -25,6 +27,11 @@
       if (resEl) {
         resEl.classList.add('hidden');
         resEl.textContent = '';
+      }
+      const prevEl = $('replay-preview-box');
+      if (prevEl) {
+        prevEl.classList.add('hidden');
+        prevEl.textContent = '';
       }
       // Populate safe example placeholders dynamically (keeps index.html free of literal http(s)://)
       const splunkUrlEl = $('replay-splunk-url');
@@ -158,11 +165,56 @@
       }
     }
 
+    async function previewReplayFormat() {
+      const prevEl = $('replay-preview-box');
+      if (!prevEl) return;
+      const content = $('arch-input').value.trim();
+      if (!content) {
+        prevEl.classList.remove('hidden');
+        prevEl.textContent = t('err.no_arch');
+        return;
+      }
+      let fmt = 'wazuh_raw';
+      if (activeSinkTab === 'syslog') {
+        fmt = $('replay-syslog-format').value || 'wazuh_raw';
+      } else if (activeSinkTab === 'splunk') {
+        fmt = $('replay-splunk-format').value || 'ocsf';
+      } else {
+        fmt = $('replay-os-format').value || 'ocsf';
+      }
+      const btn = $('btn-replay-preview');
+      if (btn) btn.disabled = true;
+      prevEl.classList.remove('hidden');
+      prevEl.textContent = t('preview.loading');
+      try {
+        const resp = await apiJson('/api/v1/export/preview', {
+          method: 'POST',
+          body: JSON.stringify({
+            content,
+            format: $('input-format').value,
+            scale: buildScalePayload(),
+            custom_scenarios_yaml: state.customScenarioYaml || null,
+            export_format: fmt,
+            strip_labels: $('replay-strip-labels').checked,
+            sample_count: 3,
+            use_llm: false,
+          }),
+        });
+        const header = `# ${resp.format} (${resp.extension}) · ${resp.sample_count} samples · strip_labels=${resp.strip_labels}\n`;
+        prevEl.textContent = header + (resp.preview_text || '');
+      } catch (err) {
+        prevEl.textContent = err.message || String(err);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     return {
       selectReplayTab,
       openReplayModal,
       closeReplayModal,
       executeSiemReplay,
+      previewReplayFormat,
     };
   };
 })(window);

@@ -148,6 +148,8 @@
     customScenarioYaml: null,
     customScenarioId: null,
     customScenarioSteps: 0,
+    pendingAutoRemappedYaml: null,
+    compatSeq: 0,
     lastSimVerify: null,
     lastSimScore: null,
     lastSimRanking: [],
@@ -1333,13 +1335,228 @@
   function renderCustomScenarioBar() {
     const bar = $('custom-sc-active-bar');
     const lbl = $('custom-sc-active-label');
+    const refineBar = $('sc-refine-bar');
+    const compatBanner = $('sc-compat-banner');
+    const refineStatus = $('sc-refine-status');
+    const hasCustom = Boolean(state.customScenarioYaml && state.customScenarioId);
     if (!bar || !lbl) return;
-    if (state.customScenarioYaml && state.customScenarioId) {
+    if (hasCustom) {
       lbl.textContent = t('scope.sc_active', { id: state.customScenarioId, steps: state.customScenarioSteps });
       bar.classList.remove('hidden');
+      if (refineBar) refineBar.classList.remove('hidden');
     } else {
       bar.classList.add('hidden');
       lbl.textContent = '';
+      if (refineBar) refineBar.classList.add('hidden');
+      if (compatBanner) compatBanner.classList.add('hidden');
+      if (refineStatus) refineStatus.classList.add('hidden');
+      state.pendingAutoRemappedYaml = null;
+    }
+  }
+
+  async function checkScenarioCompatibility() {
+    const banner = $('sc-compat-banner');
+    const msgEl = $('sc-compat-msg');
+    const adaptBtn = $('btn-sc-auto-adapt');
+    if (!banner || !msgEl || !adaptBtn) return;
+    const seq = ++state.compatSeq;
+    const archContent = ($('arch-input') && $('arch-input').value.trim()) || '';
+    if (!state.customScenarioYaml || !archContent) {
+      banner.classList.add('hidden');
+      state.pendingAutoRemappedYaml = null;
+      return;
+    }
+    try {
+      const resp = await apiJson('/api/v1/scenarios/compatibility', {
+        method: 'POST',
+        body: JSON.stringify({
+          yaml_content: state.customScenarioYaml,
+          content: archContent,
+          format: $('input-format').value,
+          lang: state.lang,
+        }),
+      });
+      if (seq !== state.compatSeq) return;
+      if (resp.compatible) {
+        banner.classList.add('hidden');
+        state.pendingAutoRemappedYaml = null;
+        return;
+      }
+      state.pendingAutoRemappedYaml = resp.auto_remapped_yaml || null;
+      const issues = Array.isArray(resp.issues) ? resp.issues : [];
+      const itemsHtml = issues.slice(0, 6).map((it) => `<li>${escapeHtml(it.message)}</li>`).join('');
+      msgEl.innerHTML =
+        `<strong>${escapeHtml(t('compat.warn_title', { score: resp.score }))}</strong>` +
+        (itemsHtml ? `<ul style="margin-top:4px">${itemsHtml}</ul>` : '');
+      adaptBtn.classList.toggle('hidden', !state.pendingAutoRemappedYaml);
+      banner.classList.remove('hidden', 'is-err');
+      banner.classList.add('is-warn');
+    } catch (_) {
+      if (seq === state.compatSeq) banner.classList.add('hidden');
+    }
+  }
+
+  async function applyAutoAdaptedScenario() {
+    if (!state.pendingAutoRemappedYaml) return;
+    state.customScenarioYaml = state.pendingAutoRemappedYaml;
+    state.pendingAutoRemappedYaml = null;
+    saveDraft();
+    const statusEl = $('sc-refine-status');
+    if (statusEl) {
+      statusEl.classList.remove('hidden', 'is-warn', 'is-err');
+      statusEl.textContent = state.lang === 'ko'
+        ? '✓ 현재 토폴로지에 맞춰 시나리오 컴포넌트·로그 소스를 자동 변환했습니다.'
+        : '✓ Scenario automatically adapted to the active topology.';
+    }
+    await checkScenarioCompatibility();
+  }
+
+  async function refineTopology() {
+    clearError();
+    const content = $('arch-input').value.trim();
+    const instruction = ($('topo-refine-input') && $('topo-refine-input').value.trim()) || '';
+    const statusEl = $('topo-refine-status');
+    if (!content) {
+      showError(t('err.no_arch'));
+      return;
+    }
+    if (!instruction) return;
+    const btn = $('btn-refine-topo');
+    btn.disabled = true;
+    btn.textContent = t('refine.running');
+    try {
+      const useLlm = $('use-llm').checked;
+      const isLlmActive = Boolean(useLlm && state.health && state.health.llm_enabled);
+      const resp = await apiJson('/api/v1/topology/refine', {
+        method: 'POST',
+        body: JSON.stringify({
+          content,
+          format: $('input-format').value,
+          instruction,
+          use_llm: useLlm,
+          strict_llm: isLlmActive,
+          lang: state.lang,
+        }),
+      });
+      $('input-format').value = 'topology';
+      $('arch-input').value = resp.yaml || content;
+      if (resp.architecture) {
+        state.architecture = resp.architecture;
+        renderZoneFilters();
+        renderTopology({ resetLayout: true, fit: false });
+      }
+      state.lastTopoVerify = resp.verification || null;
+      renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
+      if (statusEl) {
+        statusEl.classList.remove('hidden', 'is-warn', 'is-err');
+        const tag = resp.used_llm ? 'LLM' : 'Rule';
+        statusEl.textContent = `[${tag}] ${resp.diff_summary || ''}`;
+      }
+      $('topo-refine-input').value = '';
+      saveDraft();
+      renderWorkspaceSelectors();
+      await checkScenarioCompatibility();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.classList.remove('hidden');
+        statusEl.classList.add('is-err');
+        statusEl.textContent = err.message || String(err);
+      } else {
+        showError(`Topology refine failed: ${err.message}`);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t('refine.btn');
+    }
+  }
+
+  async function refineCustomScenario() {
+    clearError();
+    if (!state.customScenarioYaml) return;
+    const instruction = ($('sc-refine-input') && $('sc-refine-input').value.trim()) || '';
+    const statusEl = $('sc-refine-status');
+    if (!instruction) return;
+    const btn = $('btn-refine-sc');
+    btn.disabled = true;
+    btn.textContent = t('refine.running');
+    try {
+      const archContent = $('arch-input').value.trim();
+      const useLlm = $('use-llm').checked;
+      const isLlmActive = Boolean(useLlm && state.health && state.health.llm_enabled);
+      const resp = await apiJson('/api/v1/scenarios/refine', {
+        method: 'POST',
+        body: JSON.stringify({
+          yaml_content: state.customScenarioYaml,
+          instruction,
+          content: archContent || null,
+          format: $('input-format').value,
+          architecture: archContent ? null : state.architecture,
+          use_llm: useLlm,
+          strict_llm: isLlmActive,
+          lang: state.lang,
+        }),
+      });
+      const firstSc = (resp.scenarios && resp.scenarios[0]) || null;
+      state.customScenarioYaml = resp.yaml || state.customScenarioYaml;
+      state.customScenarioId = firstSc ? firstSc.id : state.customScenarioId;
+      state.customScenarioSteps = firstSc && Array.isArray(firstSc.steps) ? firstSc.steps.length : state.customScenarioSteps;
+      renderCustomScenarioBar();
+      if (statusEl) {
+        statusEl.classList.remove('hidden', 'is-warn', 'is-err');
+        const tag = resp.used_llm ? 'LLM' : 'Rule';
+        statusEl.textContent = `[${tag}] ${resp.diff_summary || ''}`;
+      }
+      $('sc-refine-input').value = '';
+      saveDraft();
+      renderWorkspaceSelectors();
+      await checkScenarioCompatibility();
+    } catch (err) {
+      if (statusEl) {
+        statusEl.classList.remove('hidden');
+        statusEl.classList.add('is-err');
+        statusEl.textContent = err.message || String(err);
+      } else {
+        showError(`Scenario refine failed: ${err.message}`);
+      }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = t('refine.btn');
+    }
+  }
+
+  async function previewExportFormat() {
+    const box = $('export-preview-box');
+    const content = $('arch-input').value.trim();
+    if (!box) return;
+    if (!content) {
+      box.classList.remove('hidden');
+      box.textContent = t('err.no_arch');
+      return;
+    }
+    const btn = $('btn-preview-export');
+    if (btn) btn.disabled = true;
+    box.classList.remove('hidden');
+    box.textContent = t('preview.loading');
+    try {
+      const resp = await apiJson('/api/v1/export/preview', {
+        method: 'POST',
+        body: JSON.stringify({
+          content,
+          format: $('input-format').value,
+          scale: buildScalePayload(),
+          custom_scenarios_yaml: state.customScenarioYaml || null,
+          export_format: $('export-format').value,
+          strip_labels: $('strip-labels').checked,
+          sample_count: 3,
+          use_llm: false,
+        }),
+      });
+      const header = `# ${resp.format} (${resp.extension}) · ${resp.sample_count} samples · strip_labels=${resp.strip_labels}\n`;
+      box.textContent = header + (resp.preview_text || '');
+    } catch (err) {
+      box.textContent = err.message || String(err);
+    } finally {
+      if (btn) btn.disabled = false;
     }
   }
 
@@ -1363,6 +1580,7 @@
     state, $, t, escapeHtml, apiJson, renderCustomScenarioBar, showError,
     syncThreatRatioUI: (...a) => syncThreatRatioUI(...a),
     syncScenarioChipsUI: (...a) => syncScenarioChipsUI(...a),
+    onTopologyOrScenarioChanged: () => checkScenarioCompatibility(),
   });
 
   async function generateNewTopology() {
@@ -1436,6 +1654,7 @@
       if (nextBar) nextBar.classList.remove('hidden');
       const autoName = customTopoName || (resp.architecture && resp.architecture.name) || prompt.slice(0, 40);
       await saveTopologyToWorkspace(autoName);
+      await checkScenarioCompatibility();
     } catch (err) {
       statusEl.textContent = '';
       if (nextBar) nextBar.classList.add('hidden');
@@ -1668,6 +1887,7 @@
       openReplayModal,
       closeReplayModal,
       executeSiemReplay,
+      previewReplayFormat,
     } = window.createArchSimReplayModal({ state, $, t, escapeHtml, apiJson, buildScalePayload });
     liveLab = window.createArchSimLiveLab({ state, $, t, escapeHtml, apiJson, buildScalePayload });
     liveLab.wireLiveLab();
@@ -1675,6 +1895,7 @@
     $('btn-replay-close').addEventListener('click', closeReplayModal);
     $('btn-replay-cancel').addEventListener('click', closeReplayModal);
     $('btn-replay-send').addEventListener('click', executeSiemReplay);
+    $('btn-replay-preview').addEventListener('click', previewReplayFormat);
     wireBackdropClose($('replay-modal'), closeReplayModal);
     document.querySelectorAll('.llm-mode-tab[data-replay-tab]').forEach((btn) => {
       btn.addEventListener('click', () => selectReplayTab(btn.getAttribute('data-replay-tab')));
@@ -1929,6 +2150,29 @@
       $('sc-gen-panel').classList.add('hidden');
     });
     $('btn-gen-scenario').addEventListener('click', generateCustomScenario);
+    $('btn-refine-topo').addEventListener('click', refineTopology);
+    $('topo-refine-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        refineTopology();
+      }
+    });
+    $('btn-refine-sc').addEventListener('click', refineCustomScenario);
+    $('sc-refine-input').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        refineCustomScenario();
+      }
+    });
+    $('btn-sc-auto-adapt').addEventListener('click', applyAutoAdaptedScenario);
+    $('btn-preview-export').addEventListener('click', previewExportFormat);
+    ['replay-syslog-format', 'replay-splunk-format', 'replay-os-format', 'replay-strip-labels'].forEach((id) => {
+      const el = $(id);
+      if (el) el.addEventListener('change', () => {
+        const prev = $('replay-preview-box');
+        if (prev) prev.classList.add('hidden');
+      });
+    });
     $('btn-clear-custom-sc').addEventListener('click', () => {
       state.customScenarioYaml = null;
       state.customScenarioId = null;
@@ -1965,6 +2209,7 @@
         $('arch-input').value = chosen.content;
         saveDraft();
         renderWorkspaceSelectors();
+        checkScenarioCompatibility();
       }
     });
 
@@ -1983,7 +2228,13 @@
       renderWorkspaceSelectors();
     });
     ['total-actors', 'duration-min', 'events-per-actor', 'seed-input', 'export-format', 'max-events', 'strip-labels', 'use-llm'].forEach((id) => {
-      $(id).addEventListener('change', () => saveDraft());
+      $(id).addEventListener('change', () => {
+        saveDraft();
+        if (id === 'export-format' || id === 'strip-labels') {
+          const prevBox = $('export-preview-box');
+          if (prevBox) prevBox.classList.add('hidden');
+        }
+      });
     });
 
     $('btn-auto-scenarios').addEventListener('click', async () => {
@@ -2319,6 +2570,9 @@
         $('arch-input').value = state.examples[0].content;
       }
       renderWorkspaceSelectors();
+      if (state.customScenarioYaml) {
+        checkScenarioCompatibility();
+      }
       if (restoredDraft && restoredDraft.activeView && VIEW_BREADCRUMBS[restoredDraft.activeView]) {
         switchView(restoredDraft.activeView);
       }

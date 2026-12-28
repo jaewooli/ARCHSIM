@@ -264,3 +264,62 @@ def test_live_api_lifecycle_and_cli_preview() -> None:
     assert res.exit_code == 0, res.output
     assert "Live session stopped!" in res.output
     assert "Injected attack:" in res.output
+
+
+def test_audit_regressions_guardrail_idempotency_stripped_lock_and_error_clear() -> None:
+    from datetime import datetime, timezone
+
+    from archsim.guardrails import sanitize_actor_identity, sanitize_event_details
+    from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
+
+    # 1. sanitize_event_details must be idempotent for *_actor_id
+    once = sanitize_event_details({"pivot_from_actor_id": "external_attacker_0001"}, True)
+    twice = sanitize_event_details(once, True)
+    assert once["pivot_from_actor_id"].startswith("actor_")
+    assert twice["pivot_from_actor_id"] == once["pivot_from_actor_id"]
+
+    # 2. ActiveResponseState.lock_user matches stripped username (`user_xxxxxx`) when strip_labels=True
+    raw_actor_id = "insider_threat_0001"
+    raw_username = "insider_threat_01"
+    _, stripped_user = sanitize_actor_identity(raw_actor_id, raw_username, True)
+    assert stripped_user.startswith("user_")
+    ev = SecurityEvent(
+        event_id="ev-lock-test",
+        timestamp=datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc),
+        log_source=LogSourceType.IDP_AUTH,
+        vendor="okta",
+        event_type="sso_login",
+        action="login",
+        outcome="success",
+        severity=Severity.MEDIUM,
+        actor_id=raw_actor_id,
+        actor_category=ActorCategory.INSIDER_THREAT,
+        username=raw_username,
+        src_ip="10.20.1.5",
+        dst_component="okta_sso",
+    )
+    ar = ActiveResponseState()
+    ar.apply_action("lock_user", stripped_user, "SOAR stripped-user lock")
+    mitigated, updated = ar.evaluate_event(ev)
+    assert mitigated is True
+    assert updated.outcome == "failure"
+    assert updated.details["active_response_action"] == "lock_user"
+
+    # 3. LiveSessionManager clears stale last_error on a subsequent healthy tick
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    mgr = LiveSessionManager()
+    sink = MemoryRingSink(maxlen=50)
+    try:
+        mgr.start(
+            spec,
+            ScaleConfig(preset=ScalePreset.TINY, volume_profile="compact", seed=11),
+            sink,
+            speed=1.0,
+            tick_seconds=5.0,
+            strip_labels=True,
+        )
+        mgr._last_error = "transient network error"
+        mgr._tick_once()
+        assert mgr.status()["last_error"] is None
+    finally:
+        mgr.stop()

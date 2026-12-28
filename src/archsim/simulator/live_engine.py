@@ -163,7 +163,12 @@ class ActiveResponseState:
                 inst = ev.details.get("dst_instance")
                 if isinstance(inst, str):
                     host_rule = self.isolated_hosts.get(inst)
-            user_rule = self.locked_users.get(ev.username) if ev.username and ev.username != "anonymous" else None
+            user_rule = None
+            if ev.username and ev.username != "anonymous":
+                user_rule = self.locked_users.get(ev.username)
+                if user_rule is None:
+                    _, stripped_user = sanitize_actor_identity(ev.actor_id, ev.username, True)
+                    user_rule = self.locked_users.get(stripped_user)
 
         if ip_rule is None and host_rule is None and user_rule is None:
             return False, ev
@@ -684,7 +689,12 @@ class LiveSessionManager:
                 safe_id, safe_user = sanitize_actor_identity(ev.actor_id, ev.username, True)
                 clean.actor_id = safe_id
                 clean.username = safe_user
-                clean.actor_category = ActorCategory(sanitize_actor_category(ev.actor_category.value, True)) if ev.actor_category.value in {c.value for c in ActorCategory} else ev.actor_category
+                sanitized_cat = sanitize_actor_category(ev.actor_category.value, True)
+                clean.actor_category = (
+                    ActorCategory(sanitized_cat)
+                    if sanitized_cat in {c.value for c in ActorCategory}
+                    else ev.actor_category
+                )
                 if clean.correlation_id:
                     clean.correlation_id = sanitize_correlation_id(clean.correlation_id, True)
                 clean.details = sanitize_event_details(clean.details, True, safe_user)
@@ -713,6 +723,8 @@ class LiveSessionManager:
             self._bytes_sent += sent_bytes
             if err_msg:
                 self._last_error = err_msg
+            elif failed_cnt == 0:
+                self._last_error = None
             for ev in batch:
                 self._recent_events.append(_preview_entry(ev, self._strip_labels))
 
@@ -768,7 +780,9 @@ class LiveSessionManager:
             )
             run_idx = self._scenario_run_counts.get(scenario_id, 0)
             self._scenario_run_counts[scenario_id] = run_idx + 1
-            chain_events = _apply_defense_outcome(chain_events, spec, sc_rng, run_idx)
+            chain_events = _apply_defense_outcome(
+                chain_events, spec, sc_rng, run_idx, actor=threat_actor, ctx=ctx
+            )
             chain_events = expand_threat_ingress_hops(
                 chain_events,
                 rng=sc_rng,

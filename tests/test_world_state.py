@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 from archsim.exporters import export_events
@@ -92,6 +93,7 @@ def test_world_state_causal_ripples_for_ransomware_lockout_and_workload() -> Non
         duration_minutes=30,
         threat_ratio=0.15,
         attack_scenarios=["container_escape_host_takeover"],
+        start_time=datetime(2026, 1, 15, 12, 0, 0, tzinfo=timezone.utc),
         seed=42,
     )
     sim_ce = simulate_telemetry(spec, cfg_ce, use_llm=False)
