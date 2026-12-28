@@ -100,6 +100,21 @@
     security_identity: { tag: 'SEC', glyph: 'K', color: '#14b8a6', bg: 'rgba(20, 184, 166, 0.14)', label: { ko: '보안 · 인증 · 운영', en: 'Security / Identity / Ops', ja: 'セキュリティ・認証・運用' } },
   };
 
+  const SIEM_MANAGER_TYPES = new Set(['siem']);
+  const WAZUH_AGENT_OS_TYPES = new Set([
+    'workstation', 'vm_server', 'web_app', 'microservice', 'kubernetes',
+    'bastion', 'active_directory', 'database', 'data_warehouse', 'cache', 'cicd',
+  ]);
+
+  function getWazuhCollectionRole(comp) {
+    if (!comp) return 'agentless_collector';
+    const tp = String(comp.type || '').toLowerCase();
+    if (tp.startsWith('endpoint:')) return 'wazuh_agent';
+    if (SIEM_MANAGER_TYPES.has(tp)) return 'siem_manager';
+    if (WAZUH_AGENT_OS_TYPES.has(tp)) return 'wazuh_agent';
+    return 'agentless_collector';
+  }
+
   function getDeviceRole(comp) {
     const fleetEntry = state.fleet && state.fleet.by_component && state.fleet.by_component[comp.id];
     if (fleetEntry && fleetEntry.role) return fleetEntry.role;
@@ -528,18 +543,23 @@
       const isSelected = state.selectedNodeId === comp.id;
       const isPublic = comp.exposure === 'public';
       const role = getDeviceRole(comp);
+      const wazuhRole = getWazuhCollectionRole(comp);
+      const isSiemMgr = wazuhRole === 'siem_manager';
       const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
       const isAppliance = role === 'network';
       const fleetCount = getComponentFleetCount(comp.id);
       const tier = classifySecurityTier(comp, null);
-      const tagText = isAppliance
-        ? (tier === 'external' ? 'NET · EDGE' : 'NET · DMZ')
-        : `${roleSt.tag} · ${(ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app).tag}`;
+      const tagText = isSiemMgr
+        ? 'SIEM · WAZUH MGR'
+        : isAppliance
+          ? (tier === 'external' ? 'NET · EDGE' : 'NET · DMZ')
+          : `${roleSt.tag} · ${(ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app).tag}`;
       const zoneCls = comp.zone ? `zone-${escapeHtml(comp.zone)}` : '';
       const cls = [
         'topo-node',
         zoneCls,
         isAppliance ? 'topo-node-appliance' : '',
+        isSiemMgr ? 'topo-node-siem' : '',
         isPublic ? 'exposed' : '',
         hits > 0 ? 'threatened' : '',
         isSelected ? 'selected' : '',
@@ -564,12 +584,19 @@
       nodeParts.push(`<text x="21" y="24.5" fill="${roleSt.color}" font-size="11" font-weight="800" text-anchor="middle">${escapeHtml(roleSt.glyph)}</text>`);
       nodeParts.push(`<text class="node-zone-tag" x="38" y="24.5" fill="${roleSt.color}">${escapeHtml(tagText)}</text>`);
 
-      const fleetStr = `×${fleetCount}`;
-      const fleetW = Math.max(28, fleetStr.length * 6.5 + 10);
-      const fleetX = TOPO_NODE_W - fleetW - 10;
-      const scaledCls = fleetCount > 1 ? ' is-scaled' : '';
-      nodeParts.push(`<rect class="topo-fleet-pill${scaledCls}" x="${fleetX.toFixed(1)}" y="12" width="${fleetW.toFixed(1)}" height="17" rx="5"/>`);
-      nodeParts.push(`<text class="topo-fleet-text${scaledCls}" x="${(fleetX + fleetW / 2).toFixed(1)}" y="23.5" text-anchor="middle">${escapeHtml(fleetStr)}</text>`);
+      if (isSiemMgr) {
+        const mgrW = 72;
+        const mgrX = TOPO_NODE_W - mgrW - 10;
+        nodeParts.push(`<rect class="topo-siem-pill" x="${mgrX.toFixed(1)}" y="12" width="${mgrW}" height="17" rx="5"/>`);
+        nodeParts.push(`<text class="topo-siem-text" x="${(mgrX + mgrW / 2).toFixed(1)}" y="23.5" text-anchor="middle">SERVER #000</text>`);
+      } else {
+        const fleetStr = `×${fleetCount}`;
+        const fleetW = Math.max(28, fleetStr.length * 6.5 + 10);
+        const fleetX = TOPO_NODE_W - fleetW - 10;
+        const scaledCls = fleetCount > 1 ? ' is-scaled' : '';
+        nodeParts.push(`<rect class="topo-fleet-pill${scaledCls}" x="${fleetX.toFixed(1)}" y="12" width="${fleetW.toFixed(1)}" height="17" rx="5"/>`);
+        nodeParts.push(`<text class="topo-fleet-text${scaledCls}" x="${(fleetX + fleetW / 2).toFixed(1)}" y="23.5" text-anchor="middle">${escapeHtml(fleetStr)}</text>`);
+      }
 
       if (hits > 0) {
         const atkW = 46;
@@ -937,6 +964,13 @@
     const malHits = getMalHitsByComponent();
     const malCount = malHits[comp.id] || 0;
     const role = getDeviceRole(comp);
+    const wazuhRole = getWazuhCollectionRole(comp);
+    const wazuhRoleLabel = wazuhRole === 'siem_manager'
+      ? t('insp.wazuh_siem_manager')
+      : (wazuhRole === 'wazuh_agent' ? t('insp.wazuh_agent') : t('insp.wazuh_agentless'));
+    const wazuhRoleColor = wazuhRole === 'siem_manager'
+      ? '#0d9488'
+      : (wazuhRole === 'wazuh_agent' ? '#16a34a' : '#d97706');
     const roleSt = DEVICE_ROLE_STYLE[role] || DEVICE_ROLE_STYLE.workload;
     const roleLabel = (roleSt.label && (roleSt.label[state.lang] || roleSt.label.en)) || roleSt.tag;
     const fleetEntry = (state.fleet && state.fleet.by_component && state.fleet.by_component[comp.id]) || null;
@@ -969,6 +1003,7 @@
       ${typeInfo.desc ? `<div class="sim-narrative" style="margin-bottom:10px"><strong>${escapeHtml(typeInfo.label)}</strong><div style="margin-top:3px">${escapeHtml(typeInfo.desc)}</div></div>` : ''}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.wazuh_role'))}</span><strong style="color:${wazuhRoleColor};font-size:11.5px;">${escapeHtml(wazuhRoleLabel)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fleet'))}</span><strong class="mono">${escapeHtml(t('insp.fleet_val', { n: fleetCount, preset: presetName }))}</strong></div>
       <div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '배치 형태' : 'Topology Tier'}</span><span class="badge">${escapeHtml(rarityLabel)}</span></div>
       ${fleetEntry && fleetEntry.subnet_cidr ? `<div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '서브넷' : 'Subnet CIDR'}</span><span class="mono">${escapeHtml(fleetEntry.subnet_cidr)}</span></div>` : ''}
@@ -990,6 +1025,7 @@
     return {
       DEVICE_ROLE_STYLE,
       getDeviceRole,
+      getWazuhCollectionRole,
       getComponentFleetCount,
       renderZoneFilters,
       renderTopology,

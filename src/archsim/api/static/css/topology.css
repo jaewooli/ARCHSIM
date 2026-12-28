@@ -605,6 +605,31 @@
 .chip-end { background: #10b981; }
 .chip-data { background: #8b5cf6; }
 .chip-sec { background: #14b8a6; }
+.chip-siem { background: #0f766e; border: 1.5px solid #2dd4bf; box-shadow: 0 0 0 1px rgba(45, 212, 191, 0.35); }
+
+.topo-node-siem .topo-node-bg {
+  stroke: #0d9488;
+  stroke-width: 2.2;
+  filter: drop-shadow(0 0 8px rgba(13, 148, 136, 0.28));
+}
+
+.topo-siem-pill {
+  fill: rgba(13, 148, 136, 0.16);
+  stroke: #0d9488;
+  stroke-width: 1;
+}
+
+.topo-siem-text {
+  font-size: 9px;
+  font-weight: 800;
+  fill: #0f766e;
+  font-family: var(--mono);
+  letter-spacing: 0.02em;
+}
+
+[data-theme="dark"] .topo-siem-text {
+  fill: #5eead4;
+}
 
 .topo-node-stack {
   fill: var(--bg-subtle);

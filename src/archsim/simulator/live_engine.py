@@ -35,6 +35,7 @@ from archsim.models import (
     ActorCategory,
     ActorNature,
     ArchitectureSpec,
+    AssetType,
     BehaviorProfile,
     EndpointProfile,
     LogSourceType,
@@ -382,6 +383,7 @@ class LiveSessionManager:
         self._actors: list[MockActor] = []
         self._benign_actors: list[MockActor] = []
         self._virtual_hosts: list[dict[str, str]] = []
+        self._siem_servers: list[dict[str, str]] = []
         self._custom_scenarios: dict[str, CustomAttackScenario] = {}
 
         self._active_responses = ActiveResponseState()
@@ -441,11 +443,18 @@ class LiveSessionManager:
             custom_scenarios=custom_scenarios,
         )
 
-        # Build virtual host inventory from component instance pools + actor endpoints
+        from archsim.wazuh_agent import classify_wazuh_collection_role
+
+        # Build virtual host inventory from component instance pools + individual actor endpoints
+        has_actor_endpoints = any(a.endpoint is not None for a in pred.actors)
         virtual_hosts: list[dict[str, str]] = []
         seen_host_ids: set[str] = set()
         for comp in spec.components:
+            # Avoid adding the dummy corporate_workstations-01 placeholder when real actor PCs exist
+            if comp.type == AssetType.WORKSTATION and has_actor_endpoints:
+                continue
             pool = ctx.instance_pools.get(comp.id, [])
+            role = classify_wazuh_collection_role(comp.type.value)
             for ep in pool:
                 if ep.instance_id not in seen_host_ids:
                     seen_host_ids.add(ep.instance_id)
@@ -456,20 +465,24 @@ class LiveSessionManager:
                             "ip": ep.ip_address,
                             "fqdn": ep.fqdn or ep.instance_id,
                             "type": comp.type.value,
+                            "collection_role": role,
                         }
                     )
         for actor in pred.actors:
             if actor.endpoint is not None and actor.endpoint.hostname not in seen_host_ids:
                 seen_host_ids.add(actor.endpoint.hostname)
+                ep_type = f"endpoint:{actor.endpoint.os_type}"
                 virtual_hosts.append(
                     {
                         "component_id": "endpoint",
                         "instance_id": actor.endpoint.hostname,
                         "ip": actor.endpoint.local_ip,
                         "fqdn": actor.endpoint.hostname,
-                        "type": f"endpoint:{actor.endpoint.os_type}",
+                        "type": ep_type,
+                        "collection_role": classify_wazuh_collection_role(ep_type),
                     }
                 )
+        siem_servers = [h for h in virtual_hosts if h.get("collection_role") == "siem_manager"]
 
         benign = [a for a in pred.actors if not a.is_threat]
         if not benign:
@@ -505,6 +518,7 @@ class LiveSessionManager:
             self._actors = list(pred.actors)
             self._benign_actors = benign
             self._virtual_hosts = virtual_hosts
+            self._siem_servers = siem_servers
             self._custom_scenarios = dict(custom_scenarios) if custom_scenarios else {}
 
             self._active_responses = ActiveResponseState()
@@ -1082,7 +1096,10 @@ class LiveSessionManager:
                 "events_per_second": eps,
                 "queued_attack_steps": len(self._attack_queue),
                 "virtual_host_count": len(self._virtual_hosts),
-                "virtual_hosts": list(self._virtual_hosts[:40]),
+                "os_host_count": sum(1 for h in self._virtual_hosts if h.get("collection_role") == "wazuh_agent"),
+                "agentless_source_count": sum(1 for h in self._virtual_hosts if h.get("collection_role") == "agentless_collector"),
+                "siem_servers": list(self._siem_servers),
+                "virtual_hosts": list(self._virtual_hosts[:60]),
                 "virtual_agents": virtual_agents,
                 "last_error": self._last_error,
                 "active_responses": self._active_responses.snapshot(),

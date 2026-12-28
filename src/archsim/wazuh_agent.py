@@ -28,6 +28,7 @@ import threading
 import time
 import zlib
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from datetime import timezone
 from pathlib import Path
@@ -55,6 +56,40 @@ _CONTROL_HEADER = b"#!-"
 _MONTH_ABBR = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
 _VALID_NAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 _ENROLL_RESP_RE = re.compile(r"OSSEC K:'([^']+)'")
+
+WazuhCollectionRole = Literal["siem_manager", "wazuh_agent", "agentless_collector"]
+WazuhAgentScope = Literal["os_hosts", "all_assets"]
+
+SIEM_MANAGER_TYPES: frozenset[str] = frozenset({"siem"})
+WAZUH_AGENT_OS_TYPES: frozenset[str] = frozenset(
+    {
+        "workstation",
+        "vm_server",
+        "web_app",
+        "microservice",
+        "kubernetes",
+        "bastion",
+        "active_directory",
+        "database",
+        "data_warehouse",
+        "cache",
+        "cicd",
+    }
+)
+COLLECTOR_AGENT_NAME = "archsim-log-collector"
+MAX_WAZUH_VIRTUAL_AGENTS = 500
+
+
+def classify_wazuh_collection_role(asset_type: str) -> WazuhCollectionRole:
+    """Classify how a real-world Wazuh deployment collects telemetry from an asset type."""
+    low = (asset_type or "").strip().lower()
+    if low.startswith("endpoint:"):
+        return "wazuh_agent"
+    if low in SIEM_MANAGER_TYPES:
+        return "siem_manager"
+    if low in WAZUH_AGENT_OS_TYPES:
+        return "wazuh_agent"
+    return "agentless_collector"
 
 
 def derive_wazuh_aes_key(raw_key: str) -> bytes:
@@ -516,6 +551,7 @@ class VirtualWazuhAgent:
         self._lock = threading.RLock()
         self._sock: socket.socket | None = None
         self._recv_buf = bytearray()
+        self._needs_startup: bool = True
         self.active = False
 
     def _next_counters(self) -> tuple[int, int]:
@@ -538,19 +574,29 @@ class VirtualWazuhAgent:
         self._sock = sock
         return sock
 
-    def _send_raw(self, msg: bytes, *, is_control: bool = False) -> int:
+    def _send_raw(self, msg: bytes, *, is_control: bool = False, is_startup: bool = False) -> int:
         with self._lock:
             for attempt in range(2):
                 try:
                     sock = self._ensure_socket()
-                    if attempt == 1 and self.protocol == "tcp" and not is_control:
-                        for ctrl_msg in (
-                            build_agent_startup_msg(self.agent_version),
-                            build_agent_keepalive_msg(self.creds, self.agent_version),
-                        ):
-                            cg, cl = self._next_counters()
-                            c_wire = frame_secure_tcp(create_sec_msg(self.creds, ctrl_msg, cg, cl))
-                            sock.sendall(c_wire)
+                    if self.protocol == "tcp" and not is_startup and self._needs_startup:
+                        sg, sl = self._next_counters()
+                        s_wire = frame_secure_tcp(
+                            create_sec_msg(self.creds, build_agent_startup_msg(self.agent_version), sg, sl)
+                        )
+                        sock.sendall(s_wire)
+                        self._needs_startup = False
+                        if attempt == 1 and not is_control:
+                            kg, kl = self._next_counters()
+                            k_wire = frame_secure_tcp(
+                                create_sec_msg(
+                                    self.creds,
+                                    build_agent_keepalive_msg(self.creds, self.agent_version),
+                                    kg,
+                                    kl,
+                                )
+                            )
+                            sock.sendall(k_wire)
                     g_cnt, l_cnt = self._next_counters()
                     enc = create_sec_msg(self.creds, msg, g_cnt, l_cnt)
                     wire = frame_secure_tcp(enc) if self.protocol == "tcp" else enc
@@ -558,6 +604,8 @@ class VirtualWazuhAgent:
                         sock.sendto(wire, (self.manager_host, self.port))
                     else:
                         sock.sendall(wire)
+                    if is_startup:
+                        self._needs_startup = False
                     self.active = True
                     return len(wire)
                 except OSError as exc:
@@ -589,6 +637,9 @@ class VirtualWazuhAgent:
             except OSError:
                 return
             if not chunk:
+                # Peer closed TCP connection (e.g. remoted dropped unknown key before keyupdate reload)
+                self._close_socket_unlocked()
+                self.active = False
                 return
             self._recv_buf.extend(chunk)
             while len(self._recv_buf) >= 4:
@@ -621,7 +672,7 @@ class VirtualWazuhAgent:
             deadline = time.monotonic()
 
     def connect_and_startup(self) -> int:
-        sent = self._send_raw(build_agent_startup_msg(self.agent_version), is_control=True)
+        sent = self._send_raw(build_agent_startup_msg(self.agent_version), is_control=True, is_startup=True)
         with self._lock:
             self._drain_incoming(wait_seconds=0.15, raise_on_err=True)
         return sent
@@ -667,6 +718,7 @@ class VirtualWazuhAgent:
                 pass
             self._sock = None
         self._recv_buf.clear()
+        self._needs_startup = True
 
 
 class WazuhAgentFleetSink(TelemetrySink):
@@ -682,7 +734,8 @@ class WazuhAgentFleetSink(TelemetrySink):
         enrollment_password: str | None = None,
         agent_groups: str | None = "archsim",
         agent_version: str = "v4.7.0",
-        max_agents: int = 30,
+        max_agents: int = 150,
+        agent_scope: WazuhAgentScope = "os_hosts",
         keepalive_interval: float = 20.0,
         strip_labels: bool = True,
         verify_tls: bool = False,
@@ -702,7 +755,12 @@ class WazuhAgentFleetSink(TelemetrySink):
         self.enrollment_password = enrollment_password
         self.agent_groups = agent_groups
         self.agent_version = agent_version
-        self.max_agents = max(1, min(200, max_agents))
+        # max_agents=0 means "auto-enroll all eligible hosts up to MAX_WAZUH_VIRTUAL_AGENTS"
+        if max_agents <= 0:
+            self.max_agents = 0
+        else:
+            self.max_agents = min(MAX_WAZUH_VIRTUAL_AGENTS, max_agents)
+        self.agent_scope: WazuhAgentScope = agent_scope
         self.keepalive_interval = max(1.0, keepalive_interval)
         self.strip_labels = strip_labels
         self.verify_tls = verify_tls
@@ -714,6 +772,12 @@ class WazuhAgentFleetSink(TelemetrySink):
         self._lock = threading.RLock()
         self._agents: list[VirtualWazuhAgent] = []
         self._by_key: dict[str, VirtualWazuhAgent] = {}
+        self._agent_roles: dict[str, str] = {}
+        self._siem_managers: list[dict[str, str]] = []
+        self._agentless_sources: list[dict[str, str]] = []
+        self._collector_agent_name: str | None = None
+        self._total_os_hosts_available: int = 0
+        self._os_host_count: int = 0
         self._stop_event = threading.Event()
         self._ka_thread: threading.Thread | None = None
 
@@ -726,48 +790,143 @@ class WazuhAgentFleetSink(TelemetrySink):
 
     def provision_hosts(self, virtual_hosts: list[dict[str, str]]) -> int:
         """Enroll (or reload from keystore) virtual hosts, send startup/keepalive, and start keepalive thread."""
-        selected = virtual_hosts[: self.max_agents]
+        siem_managers: list[dict[str, str]] = []
+        os_hosts: list[dict[str, str]] = []
+        agentless_hosts: list[dict[str, str]] = []
+
+        for host_meta in virtual_hosts:
+            role = classify_wazuh_collection_role(host_meta.get("type") or "")
+            if role == "siem_manager":
+                siem_managers.append(host_meta)
+            elif role == "wazuh_agent":
+                os_hosts.append(host_meta)
+            else:
+                agentless_hosts.append(host_meta)
+
+        cap = MAX_WAZUH_VIRTUAL_AGENTS if self.max_agents <= 0 else self.max_agents
+        collector_meta: dict[str, str] | None = None
+        collector_groups: str | None = None
+
+        if self.agent_scope == "all_assets":
+            selected: list[dict[str, str]] = (os_hosts + agentless_hosts)[:cap]
+            enrolled_agentless: list[dict[str, str]] = []
+        else:
+            needs_collector = bool(agentless_hosts)
+            os_budget = max(0, cap - 1) if (needs_collector and cap > 1) else cap
+            selected = list(os_hosts[:os_budget])
+            if needs_collector and (len(selected) < cap or not selected):
+                collector_meta = {
+                    "component_id": "archsim_collector",
+                    "instance_id": COLLECTOR_AGENT_NAME,
+                    "ip": "10.30.250.10",
+                    "fqdn": f"{COLLECTOR_AGENT_NAME}.internal",
+                    "type": "vm_server",
+                    "collection_role": "collector",
+                }
+                # Reuse configured agent_groups so real wazuh-authd never rejects an uncreated group
+                base_grp = (self.agent_groups or "").strip()
+                collector_groups = base_grp or None
+                selected.append(collector_meta)
+            enrolled_agentless = agentless_hosts
+
         if not selected:
-            selected = [{"component_id": "archsim-host", "instance_id": "archsim-host-01", "ip": "10.30.0.10", "fqdn": "archsim-host-01", "type": "vm_server"}]
+            selected = [
+                {
+                    "component_id": "archsim-host",
+                    "instance_id": "archsim-host-01",
+                    "ip": "10.30.0.10",
+                    "fqdn": "archsim-host-01",
+                    "type": "vm_server",
+                }
+            ]
 
         provisioned: list[VirtualWazuhAgent] = []
         by_key: dict[str, VirtualWazuhAgent] = {}
-        prepared: list[tuple[dict[str, str], str, str, WazuhAgentCredentials]] = []
+        agent_roles: dict[str, str] = {}
+        prepared: list[tuple[dict[str, str], str, str, WazuhAgentCredentials, str]] = []
+        to_enroll: list[tuple[int, str, str | None]] = []
+        seen_names: set[str] = set()
         enrolled_new = False
 
         try:
-            # Phase 1: enroll any uncached hosts via authd (1515/tcp TLS)
+            # Phase 1a: split cached vs uncached hosts (deduplicated by sanitized name)
             for host_meta in selected:
-                raw_name = host_meta.get("instance_id") or host_meta.get("fqdn") or host_meta.get("component_id") or "archsim-host"
+                raw_name = (
+                    host_meta.get("instance_id")
+                    or host_meta.get("fqdn")
+                    or host_meta.get("component_id")
+                    or "archsim-host"
+                )
                 clean_name = sanitize_wazuh_agent_name(raw_name)
+                if clean_name in seen_names:
+                    continue
+                seen_names.add(clean_name)
+
                 os_prof = _infer_os_profile(host_meta)
                 vip = host_meta.get("ip") or "10.30.0.10"
+                is_collector = collector_meta is not None and clean_name == COLLECTOR_AGENT_NAME
+                role_label = (
+                    "collector"
+                    if is_collector
+                    else classify_wazuh_collection_role(host_meta.get("type") or "")
+                )
+                groups = collector_groups if is_collector else self.agent_groups
 
                 creds = self._keystore.get(clean_name)
-                if creds is None:
-                    creds = enroll_wazuh_agent(
-                        self.manager_host,
-                        self.auth_port,
-                        agent_name=clean_name,
-                        password=self.enrollment_password,
-                        groups=self.agent_groups,
-                        agent_version=self.agent_version,
-                        verify_tls=self.verify_tls,
-                        timeout=self.timeout_seconds,
+                idx = len(prepared)
+                if creds is not None:
+                    creds.os_profile = os_prof
+                    creds.virtual_ip = vip
+                    self._keystore.put(creds)
+                    prepared.append((host_meta, raw_name, clean_name, creds, role_label))
+                else:
+                    placeholder = WazuhAgentCredentials(
+                        agent_id="",
+                        name=clean_name,
+                        ip="any",
+                        raw_key="",
+                        os_profile=os_prof,
+                        virtual_ip=vip,
                     )
-                    enrolled_new = True
-                creds.os_profile = os_prof
-                creds.virtual_ip = vip
-                self._keystore.put(creds)
-                prepared.append((host_meta, raw_name, clean_name, creds))
+                    prepared.append((host_meta, raw_name, clean_name, placeholder, role_label))
+                    to_enroll.append((idx, clean_name, groups))
+
+            # Phase 1b: enroll uncached hosts concurrently via authd (1515/tcp TLS)
+            if to_enroll:
+                workers = min(12, len(to_enroll))
+                with ThreadPoolExecutor(max_workers=workers) as pool:
+                    fut_map = {
+                        pool.submit(
+                            enroll_wazuh_agent,
+                            self.manager_host,
+                            self.auth_port,
+                            agent_name=clean_name,
+                            password=self.enrollment_password,
+                            groups=groups,
+                            agent_version=self.agent_version,
+                            verify_tls=self.verify_tls,
+                            timeout=self.timeout_seconds,
+                        ): (idx, clean_name)
+                        for idx, clean_name, groups in to_enroll
+                    }
+                    for fut in as_completed(fut_map):
+                        idx, _clean_name = fut_map[fut]
+                        creds = fut.result()
+                        host_meta, raw_name, c_name, old_ph, old_role = prepared[idx]
+                        creds.os_profile = old_ph.os_profile
+                        creds.virtual_ip = old_ph.virtual_ip
+                        self._keystore.put(creds)
+                        prepared[idx] = (host_meta, raw_name, c_name, creds, old_role)
+                enrolled_new = True
 
             # Give real wazuh-remoted time to reload client.keys once after enrolling new agents
             if enrolled_new and self.enrollment_sync_delay > 0.0:
                 self._keystore.save()
                 time.sleep(self.enrollment_sync_delay)
 
-            # Phase 2: connect all agents to remoted (1514) and send startup + keepalive
-            for host_meta, raw_name, clean_name, creds in prepared:
+            # Phase 2: connect all agents to remoted (1514) concurrently and send startup + keepalive
+            def _connect_one(item: tuple[dict[str, str], str, str, WazuhAgentCredentials, str]) -> tuple[dict[str, str], str, str, str, VirtualWazuhAgent]:
+                host_meta, raw_name, clean_name, creds, role_label = item
                 agent = VirtualWazuhAgent(
                     creds,
                     self.manager_host,
@@ -777,9 +936,51 @@ class WazuhAgentFleetSink(TelemetrySink):
                     timeout_seconds=self.timeout_seconds,
                     on_active_response=self._on_active_response,
                 )
-                agent.connect_and_startup()
-                agent.send_keepalive()
-                provisioned.append(agent)
+                try:
+                    agent.connect_and_startup()
+                    # If newly enrolled agent's TCP socket was closed by remoted before keyupdate_interval reloaded
+                    # client.keys, retry up to 3 times so it gets a clean accepted startup handshake.
+                    if enrolled_new and self.protocol == "tcp":
+                        for _ in range(3):
+                            if agent._sock is not None:
+                                break
+                            time.sleep(2.5)
+                            agent.connect_and_startup()
+                    agent.send_keepalive()
+                except Exception:
+                    agent.shutdown()
+                    raise
+                return host_meta, raw_name, clean_name, role_label, agent
+
+            connected_results: list[tuple[dict[str, str], str, str, str, VirtualWazuhAgent] | None] = [None] * len(prepared)
+            if prepared:
+                workers2 = min(12, len(prepared))
+                with ThreadPoolExecutor(max_workers=workers2) as pool:
+                    fut_map2 = {pool.submit(_connect_one, item): i for i, item in enumerate(prepared)}
+                    try:
+                        for fut2 in as_completed(fut_map2):
+                            pos = fut_map2[fut2]
+                            conn_res = fut2.result()
+                            connected_results[pos] = conn_res
+                            provisioned.append(conn_res[4])
+                    except Exception:
+                        for f in fut_map2:
+                            f.cancel()
+                        raise
+
+            collector_agent: VirtualWazuhAgent | None = None
+            os_enrolled_count = 0
+            ordered_agents: list[VirtualWazuhAgent] = []
+            for conn_item in connected_results:
+                if conn_item is None:
+                    continue
+                host_meta, raw_name, clean_name, item_role, agent = conn_item
+                ordered_agents.append(agent)
+                agent_roles[clean_name] = item_role
+                if item_role == "collector":
+                    collector_agent = agent
+                elif item_role == "wazuh_agent":
+                    os_enrolled_count += 1
 
                 for alias in (
                     raw_name,
@@ -790,6 +991,18 @@ class WazuhAgentFleetSink(TelemetrySink):
                 ):
                     if alias and alias not in by_key:
                         by_key[alias] = agent
+
+            provisioned = ordered_agents
+            # Route all agentless sources (WAF, ALB, firewall, S3, Okta, etc.) through the dedicated collector agent
+            if collector_agent is not None:
+                for al_meta in enrolled_agentless:
+                    for alias in (
+                        al_meta.get("instance_id") or "",
+                        al_meta.get("fqdn") or "",
+                        al_meta.get("component_id") or "",
+                    ):
+                        if alias and alias not in by_key:
+                            by_key[alias] = collector_agent
         except Exception:
             for ag in provisioned:
                 try:
@@ -803,6 +1016,12 @@ class WazuhAgentFleetSink(TelemetrySink):
         with self._lock:
             self._agents = provisioned
             self._by_key = by_key
+            self._agent_roles = agent_roles
+            self._siem_managers = list(siem_managers)
+            self._agentless_sources = list(enrolled_agentless)
+            self._collector_agent_name = collector_meta["instance_id"] if collector_meta is not None else None
+            self._total_os_hosts_available = len(os_hosts)
+            self._os_host_count = os_enrolled_count
             self._stop_event = threading.Event()
             if self._ka_thread is None or not self._ka_thread.is_alive():
                 self._ka_thread = threading.Thread(
@@ -870,13 +1089,37 @@ class WazuhAgentFleetSink(TelemetrySink):
     def agent_summary(self) -> dict[str, Any]:
         with self._lock:
             agents = list(self._agents)
+            agent_roles = dict(self._agent_roles)
+            siem_managers = list(self._siem_managers)
+            agentless_sources = list(self._agentless_sources)
+            collector_name = self._collector_agent_name
+            total_os_avail = self._total_os_hosts_available
+            os_count = self._os_host_count
+        collector_info: dict[str, Any] | None = None
+        if collector_name:
+            col_ag = next((a for a in agents if a.creds.name == collector_name), None)
+            if col_ag is not None:
+                collector_info = {
+                    "id": col_ag.creds.agent_id,
+                    "name": col_ag.creds.name,
+                    "ip": col_ag.creds.virtual_ip,
+                    "active": col_ag.active,
+                }
         return {
             "enrolled_count": len(agents),
             "active_count": sum(1 for a in agents if a.active),
             "max_agents": self.max_agents,
+            "effective_max_agents": MAX_WAZUH_VIRTUAL_AGENTS if self.max_agents <= 0 else self.max_agents,
+            "agent_scope": self.agent_scope,
             "manager_host": self.manager_host,
             "port": self.port,
             "auth_port": self.auth_port,
+            "siem_managers": siem_managers,
+            "collector_agent": collector_info,
+            "agentless_count": len(agentless_sources),
+            "agentless_sources": agentless_sources[:80],
+            "os_host_count": os_count,
+            "total_os_hosts_available": total_os_avail,
             "agents": [
                 {
                     "id": a.creds.agent_id,
@@ -884,8 +1127,9 @@ class WazuhAgentFleetSink(TelemetrySink):
                     "ip": a.creds.virtual_ip,
                     "os": a.creds.os_profile,
                     "active": a.active,
+                    "role": agent_roles.get(a.creds.name, "wazuh_agent"),
                 }
-                for a in agents[:60]
+                for a in agents[:200]
             ],
         }
 

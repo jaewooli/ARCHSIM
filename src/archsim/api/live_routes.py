@@ -28,7 +28,7 @@ from archsim.sinks import (
     SyslogSink,
     TelemetrySink,
 )
-from archsim.wazuh_agent import WazuhAgentFleetSink, probe_wazuh_connection
+from archsim.wazuh_agent import WazuhAgentFleetSink, WazuhAgentScope, probe_wazuh_connection
 
 router = APIRouter(tags=["live"])
 
@@ -58,7 +58,8 @@ class LiveStartRequest(BaseModel):
     enrollment_password: str | None = Field(default=None, max_length=256)
     agent_groups: str | None = Field(default="archsim", max_length=255)
     agent_version: str = Field(default="v4.7.0", max_length=32)
-    max_agents: int = Field(default=30, ge=1, le=200)
+    max_agents: int = Field(default=150, ge=0, le=500)
+    agent_scope: WazuhAgentScope = "os_hosts"
     agent_protocol: Literal["tcp", "udp"] = "tcp"
 
     url: str | None = Field(default=None, max_length=512)
@@ -153,6 +154,7 @@ def _build_live_sink(req: LiveStartRequest) -> TelemetrySink:
             agent_groups=req.agent_groups,
             agent_version=req.agent_version,
             max_agents=req.max_agents,
+            agent_scope=req.agent_scope,
             strip_labels=req.strip_labels,
             verify_tls=req.verify_tls,
             timeout_seconds=req.timeout_seconds,

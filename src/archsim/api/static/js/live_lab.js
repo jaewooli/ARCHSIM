@@ -21,6 +21,7 @@
           wa_port: $('live-wa-port').value,
           wa_auth_port: $('live-wa-auth-port').value,
           wa_max_agents: $('live-wa-max-agents').value,
+          wa_scope: $('live-wa-scope').value,
           wa_groups: $('live-wa-groups').value,
           syslog_host: $('live-host').value,
           syslog_port: $('live-port').value,
@@ -60,6 +61,7 @@
         setVal('live-wa-port', p.wa_port);
         setVal('live-wa-auth-port', p.wa_auth_port);
         setVal('live-wa-max-agents', p.wa_max_agents);
+        setVal('live-wa-scope', p.wa_scope);
         setVal('live-wa-groups', p.wa_groups);
         setVal('live-host', p.syslog_host);
         setVal('live-port', p.syslog_port);
@@ -194,33 +196,104 @@
         }
       }
 
-      // Virtual host / enrolled Wazuh agent chips
+      // Virtual host / enrolled Wazuh agent chips grouped by collection role
       const hostWrap = $('live-hosts-chips');
       if (hostWrap) {
         const va = st && st.virtual_agents;
-        if (va && Array.isArray(va.agents) && va.agents.length > 0) {
-          hostWrap.innerHTML = va.agents
-            .slice(0, 30)
+        const siemServers = (va && Array.isArray(va.siem_managers) && va.siem_managers.length > 0)
+          ? va.siem_managers
+          : ((st && Array.isArray(st.siem_servers)) ? st.siem_servers : []);
+        const sections = [];
+
+        if (siemServers.length > 0) {
+          const siemChips = siemServers
             .map(
-              (a) =>
-                `<span class="pill mono" style="border-color:rgba(22,163,74,0.45);" title="Wazuh Agent #${escapeHtml(a.id)} · ${escapeHtml(a.os)} · ${escapeHtml(a.ip)}">` +
-                `#${escapeHtml(a.id)} ${escapeHtml(a.name)} (${escapeHtml(a.ip)})</span>`
+              (s) =>
+                `<span class="pill mono" style="border-color:rgba(13,148,136,0.65);background:rgba(13,148,136,0.12);font-weight:700;" ` +
+                `title="Wazuh / SIEM Manager (Server #000) · ${escapeHtml(s.fqdn || s.instance_id)}">` +
+                `#000 ${escapeHtml(s.instance_id)} (${escapeHtml(s.ip)})</span>`
             )
             .join('');
-        } else {
-          const hosts = (st && st.virtual_hosts) || [];
-          if (hosts.length === 0) {
-            hostWrap.innerHTML = `<span class="muted">${escapeHtml(t('live.no_hosts'))}</span>`;
-          } else {
-            hostWrap.innerHTML = hosts
-              .slice(0, 24)
+          sections.push(
+            `<div style="width:100%;margin-bottom:6px;">` +
+            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_siem'))}</div>` +
+            `<div style="display:flex;flex-wrap:wrap;gap:5px;">${siemChips}</div></div>`
+          );
+        }
+
+        if (va && Array.isArray(va.agents) && va.agents.length > 0) {
+          const totalEnrolled = va.enrolled_count || va.agents.length;
+          const visibleAgents = va.agents.slice(0, 40);
+          const extraAgents = Math.max(0, totalEnrolled - visibleAgents.length);
+          const agentChips = visibleAgents
+            .map((a) => {
+              const isCol = a.role === 'collector';
+              const bdr = isCol ? 'rgba(217,119,6,0.6)' : 'rgba(22,163,74,0.45)';
+              const tag = isCol ? ' [COLLECTOR]' : '';
+              return (
+                `<span class="pill mono" style="border-color:${bdr};" title="Wazuh Agent #${escapeHtml(a.id)} · ${escapeHtml(a.os)} · ${escapeHtml(a.ip)} · ${escapeHtml(a.role || 'wazuh_agent')}">` +
+                `#${escapeHtml(a.id)} ${escapeHtml(a.name)} (${escapeHtml(a.ip)})${tag}</span>`
+              );
+            })
+            .join('') + (extraAgents > 0 ? `<span class="pill mono muted">+${extraAgents} more agents</span>` : '');
+          sections.push(
+            `<div style="width:100%;margin-bottom:6px;">` +
+            `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agents'))} (${va.active_count || totalEnrolled}/${totalEnrolled})</div>` +
+            `<div style="display:flex;flex-wrap:wrap;gap:5px;">${agentChips}</div></div>`
+          );
+
+          const agentless = Array.isArray(va.agentless_sources) ? va.agentless_sources : [];
+          if (agentless.length > 0) {
+            const alTotal = va.agentless_count || agentless.length;
+            const visAl = agentless.slice(0, 30);
+            const extraAl = Math.max(0, alTotal - visAl.length);
+            const colId = (va.collector_agent && va.collector_agent.id) ? `#${va.collector_agent.id} ` : '';
+            const alChips = visAl
               .map(
                 (h) =>
-                  `<span class="pill mono" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.ip)})</span>`
+                  `<span class="pill mono" style="border-color:rgba(217,119,6,0.35);opacity:0.9;" title="Agentless via ${escapeHtml(colId)}archsim-log-collector · ${escapeHtml(h.type)}">` +
+                  `${escapeHtml(h.instance_id)} (${escapeHtml(h.type)})</span>`
               )
-              .join('');
+              .join('') + (extraAl > 0 ? `<span class="pill mono muted">+${extraAl} more</span>` : '');
+            sections.push(
+              `<div style="width:100%;">` +
+              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agentless'))} (${alTotal})</div>` +
+              `<div style="display:flex;flex-wrap:wrap;gap:5px;">${alChips}</div></div>`
+            );
+          }
+        } else {
+          const hosts = (st && st.virtual_hosts) || [];
+          const osPreview = hosts.filter((h) => h.collection_role === 'wazuh_agent');
+          const alPreview = hosts.filter((h) => h.collection_role === 'agentless_collector');
+          if (osPreview.length > 0) {
+            const osCount = (st && st.os_host_count) || osPreview.length;
+            const extraOs = Math.max(0, osCount - Math.min(40, osPreview.length));
+            sections.push(
+              `<div style="width:100%;margin-bottom:6px;">` +
+              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agents'))} (${osCount})</div>` +
+              `<div style="display:flex;flex-wrap:wrap;gap:5px;">` +
+              osPreview.slice(0, 40).map((h) => `<span class="pill mono" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.ip)})</span>`).join('') +
+              (extraOs > 0 ? `<span class="pill mono muted">+${extraOs} more</span>` : '') +
+              `</div></div>`
+            );
+          }
+          if (alPreview.length > 0) {
+            const alCount = (st && st.agentless_source_count) || alPreview.length;
+            const extraAl = Math.max(0, alCount - Math.min(24, alPreview.length));
+            sections.push(
+              `<div style="width:100%;">` +
+              `<div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;">${escapeHtml(t('live.group_agentless'))} (${alCount})</div>` +
+              `<div style="display:flex;flex-wrap:wrap;gap:5px;">` +
+              alPreview.slice(0, 24).map((h) => `<span class="pill mono" style="border-color:rgba(217,119,6,0.35);" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.type)})</span>`).join('') +
+              (extraAl > 0 ? `<span class="pill mono muted">+${extraAl} more</span>` : '') +
+              `</div></div>`
+            );
           }
         }
+
+        hostWrap.innerHTML = sections.length > 0
+          ? sections.join('')
+          : `<span class="muted">${escapeHtml(t('live.no_hosts'))}</span>`;
       }
 
       // Wazuh snippet
@@ -409,7 +482,10 @@
         body.auth_port = parseInt($('live-wa-auth-port').value || '1515', 10) || 1515;
         const pw = $('live-wa-password').value;
         if (pw) body.enrollment_password = pw;
-        body.max_agents = parseInt($('live-wa-max-agents').value || '30', 10) || 30;
+        const rawMax = $('live-wa-max-agents').value.trim();
+        const parsedMax = rawMax === '' ? 150 : parseInt(rawMax, 10);
+        body.max_agents = Number.isNaN(parsedMax) ? 150 : Math.max(0, Math.min(500, parsedMax));
+        body.agent_scope = $('live-wa-scope').value || 'os_hosts';
         body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
         body.verify_tls = false;
       } else if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
@@ -699,6 +775,7 @@
         'live-wa-port',
         'live-wa-auth-port',
         'live-wa-max-agents',
+        'live-wa-scope',
         'live-wa-groups',
         'live-host',
         'live-port',

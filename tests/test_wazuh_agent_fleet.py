@@ -669,3 +669,101 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
         assert "Live session stopped!" in res.output
     finally:
         mgr.stop()
+
+
+def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path: Path) -> None:
+    """Verify SIEM manager skipping, per-PC OS agent scaling, collector routing, and all_assets override."""
+    from archsim.wazuh_agent import COLLECTOR_AGENT_NAME, classify_wazuh_collection_role
+
+    assert classify_wazuh_collection_role("siem") == "siem_manager"
+    assert classify_wazuh_collection_role("endpoint:windows") == "wazuh_agent"
+    assert classify_wazuh_collection_role("endpoint:macos") == "wazuh_agent"
+    assert classify_wazuh_collection_role("web_app") == "wazuh_agent"
+    assert classify_wazuh_collection_role("database") == "wazuh_agent"
+    assert classify_wazuh_collection_role("waf") == "agentless_collector"
+    assert classify_wazuh_collection_role("object_storage") == "agentless_collector"
+    assert classify_wazuh_collection_role("idp_sso") == "agentless_collector"
+    assert classify_wazuh_collection_role("firewall") == "agentless_collector"
+
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    mgr = _MockWazuhManager(cert_path, key_path)
+    try:
+        hosts = [
+            {"component_id": "secops_siem", "instance_id": "secops_siem-01", "ip": "10.30.90.5", "fqdn": "siem.corp.local", "type": "siem"},
+            {"component_id": "edge_waf", "instance_id": "edge_waf-01", "ip": "203.0.113.1", "fqdn": "waf.corp.local", "type": "waf"},
+            {"component_id": "prod_s3", "instance_id": "prod_s3-01", "ip": "10.40.0.10", "fqdn": "s3.corp.local", "type": "object_storage"},
+            {"component_id": "web_01", "instance_id": "web_01-01", "ip": "10.10.1.10", "fqdn": "web-01.corp.local", "type": "web_app"},
+            {"component_id": "db_01", "instance_id": "db_01-01", "ip": "10.30.2.10", "fqdn": "db-01.corp.local", "type": "database"},
+        ] + [
+            {"component_id": "endpoint", "instance_id": f"WS-EMP-{i:03d}", "ip": f"10.20.1.{i}", "fqdn": f"WS-EMP-{i:03d}", "type": "endpoint:windows"}
+            for i in range(1, 26)
+        ]
+
+        # 1. os_hosts (default realistic mode) with max_agents=0 (auto-all)
+        sink_os = WazuhAgentFleetSink(
+            "127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            max_agents=0,
+            agent_scope="os_hosts",
+            agent_groups="archsim",
+            enrollment_sync_delay=0.0,
+            keystore_dir=tmp_path / "ks_os",
+        )
+        enrolled_cnt = sink_os.provision_hosts(hosts)
+        # 2 servers + 25 PCs + 1 collector = 28 (NO siem, NO waf, NO s3)
+        assert enrolled_cnt == 28
+        summary = sink_os.agent_summary()
+        agent_names = {a["name"] for a in summary["agents"]}
+        assert "secops_siem-01" not in agent_names
+        assert "edge_waf-01" not in agent_names
+        assert "prod_s3-01" not in agent_names
+        assert COLLECTOR_AGENT_NAME in agent_names
+        assert "WS-EMP-025" in agent_names
+        assert len(summary["siem_managers"]) == 1 and summary["siem_managers"][0]["instance_id"] == "secops_siem-01"
+        assert summary["agentless_count"] == 2
+        assert summary["collector_agent"] is not None and summary["collector_agent"]["name"] == COLLECTOR_AGENT_NAME
+        assert summary["os_host_count"] == 27
+        assert any(f"OSSEC A:'{COLLECTOR_AGENT_NAME}'" in r and "G:'archsim'" in r for r in mgr.auth_requests)
+
+        # Verify WAF & S3 logs are routed through archsim-log-collector
+        ts = dt.datetime(2026, 12, 28, 12, 0, 0, tzinfo=dt.timezone.utc)
+        waf_ev = SecurityEvent(
+            event_id="ev-waf", timestamp=ts, log_source=LogSourceType.WAF, vendor="cloudflare",
+            event_type="waf_block", action="block", outcome="blocked", severity=Severity.MEDIUM,
+            actor_id="ext_1", actor_category=ActorCategory.EXTERNAL_ATTACKER,
+            username="anonymous", src_ip="198.51.100.77", dst_ip="203.0.113.1",
+            dst_component="edge_waf", hostname="edge_waf-01",
+        )
+        col_id = summary["collector_agent"]["id"]
+        sent_b, failed, errs = sink_os.send_batch([waf_ev])
+        assert sent_b > 0 and failed == 0 and errs == []
+        deadline = time.monotonic() + 2.0
+        matched = False
+        while time.monotonic() < deadline:
+            with mgr._lock:
+                if any(aid == col_id and b"1:/var/log/nginx/access.log:" in body for aid, _, _, body in mgr.received):
+                    matched = True
+                    break
+            time.sleep(0.05)
+        assert matched, f"Expected WAF event routed via collector {col_id}"
+        sink_os.close()
+
+        # 2. all_assets mode enrolls WAF & S3 individually too (still skips siem manager)
+        sink_all = WazuhAgentFleetSink(
+            "127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            max_agents=0,
+            agent_scope="all_assets",
+            enrollment_sync_delay=0.0,
+            keystore_dir=tmp_path / "ks_all",
+        )
+        assert sink_all.provision_hosts(hosts) == 29  # 2 servers + 25 PCs + waf + s3 (NO siem)
+        all_names = {a["name"] for a in sink_all.agent_summary()["agents"]}
+        assert "edge_waf-01" in all_names and "prod_s3-01" in all_names
+        assert "secops_siem-01" not in all_names
+        assert COLLECTOR_AGENT_NAME not in all_names
+        sink_all.close()
+    finally:
+        mgr.stop()

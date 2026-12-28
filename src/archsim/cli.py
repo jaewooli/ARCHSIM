@@ -616,7 +616,12 @@ def cmd_live(
         help="Optional Wazuh authd.pass enrollment password (for --sink wazuh-agent).",
     ),
     agent_groups: str = typer.Option("archsim", "--agent-groups", help="Wazuh agent group(s) (for --sink wazuh-agent)."),
-    max_agents: int = typer.Option(30, "--max-agents", help="Max virtual Wazuh agents to enroll (1..200)."),
+    max_agents: int = typer.Option(150, "--max-agents", min=0, max=500, help="Max virtual Wazuh agents to enroll (0=auto-all up to 500)."),
+    agent_scope: Literal["os_hosts", "all_assets"] = typer.Option(
+        "os_hosts",
+        "--agent-scope",
+        help="Wazuh collection mode: os_hosts (realistic: OS hosts + 1 collector) | all_assets (enroll network/cloud devices too).",
+    ),
     agent_version: str = typer.Option("v4.7.0", "--agent-version", help="Reported Wazuh agent version."),
     export_fmt: ExportFormat | None = typer.Option(
         None,
@@ -678,6 +683,7 @@ def cmd_live(
                 agent_groups=agent_groups,
                 agent_version=agent_version,
                 max_agents=max_agents,
+                agent_scope=agent_scope,
                 strip_labels=strip_labels,
                 verify_tls=not insecure,
             )

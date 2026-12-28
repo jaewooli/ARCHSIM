@@ -369,8 +369,15 @@
                   <input id="live-wa-password" class="input" type="password" autocomplete="off">
                 </div>
                 <div>
-                  <label class="field-label" for="live-wa-max-agents">Virtual Agents Count</label>
-                  <input id="live-wa-max-agents" class="input mono" type="number" min="1" max="200" value="30">
+                  <label class="field-label" for="live-wa-max-agents" data-i18n="live.wa_max_agents_label">Virtual Agents Limit (0 = Auto All, max 500)</label>
+                  <input id="live-wa-max-agents" class="input mono" type="number" min="0" max="500" value="150">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wa-scope" data-i18n="live.wa_scope_label">Collection Scope</label>
+                  <select id="live-wa-scope" class="input">
+                    <option value="os_hosts" selected data-i18n="live.wa_scope_os">OS Hosts + Collector (Realistic)</option>
+                    <option value="all_assets" data-i18n="live.wa_scope_all">All Assets (incl. Network/Cloud)</option>
+                  </select>
                 </div>
                 <div>
                   <label class="field-label" for="live-wa-groups">Agent Group</label>
@@ -579,6 +586,7 @@
                   <span class="legend-item"><span class="legend-chip chip-end"></span><span data-i18n="graph.role.end">END Endpoint</span></span>
                   <span class="legend-item"><span class="legend-chip chip-data"></span><span data-i18n="graph.role.data">DATA Storage</span></span>
                   <span class="legend-item"><span class="legend-chip chip-sec"></span><span data-i18n="graph.role.sec">SEC Identity/Ops</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-siem"></span><span data-i18n="graph.role.siem">SIEM · Wazuh #000</span></span>
                   <span class="legend-item"><span class="legend-chip chip-atk"></span><span data-i18n="graph.role.atk">Attack Hit</span></span>
                 </div>
 
