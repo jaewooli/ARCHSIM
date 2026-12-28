@@ -240,6 +240,11 @@ def build_wazuh_setup_snippet(port: int = 514, api_port: int = 8767) -> dict[str
     return {
         "ossec_remote_xml": ossec_xml,
         "active_response_curl": ar_curl,
+        "virtual_agent_info": (
+            "Wazuh Virtual Agent Fleet uses 1515/tcp (wazuh-authd TLS enrollment) "
+            "and 1514/tcp (wazuh-remoted AES-256-CBC keep-alive + log channel) "
+            "so virtual hosts appear as Active agents in the Wazuh Endpoints tab."
+        ),
     }
 
 
@@ -449,6 +454,14 @@ class LiveSessionManager:
         benign = [a for a in pred.actors if not a.is_threat]
         if not benign:
             benign = list(pred.actors)
+
+        set_ar_cb = getattr(sink, "set_active_response_callback", None)
+        if callable(set_ar_cb):
+            set_ar_cb(lambda act, tgt, rsn: self.apply_action(act, tgt, rsn))
+
+        provision_fn = getattr(sink, "provision_hosts", None)
+        if callable(provision_fn):
+            provision_fn(virtual_hosts)
 
         with self._lock:
             self._stop_event = threading.Event()
@@ -872,6 +885,9 @@ class LiveSessionManager:
             recent_list = list(self._recent_events)[-40:]
             recent_list.reverse()
             injections_list = [self._injections[iid].model_dump(mode="json") for iid in reversed(self._injection_order[-20:])]
+            sink_obj = self._sink
+            agent_summary_fn = getattr(sink_obj, "agent_summary", None) if sink_obj is not None else None
+            virtual_agents = agent_summary_fn() if callable(agent_summary_fn) else None
             return {
                 "running": self._running,
                 "architecture_name": self._architecture_name,
@@ -889,6 +905,7 @@ class LiveSessionManager:
                 "queued_attack_steps": len(self._attack_queue),
                 "virtual_host_count": len(self._virtual_hosts),
                 "virtual_hosts": list(self._virtual_hosts[:40]),
+                "virtual_agents": virtual_agents,
                 "last_error": self._last_error,
                 "active_responses": self._active_responses.snapshot(),
                 "injections": injections_list,

@@ -1,0 +1,671 @@
+"""Tests for Wazuh 4.x Virtual Agent Fleet (1515/tcp authd + 1514/tcp AES-256-CBC remoted)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import importlib
+import socket
+import ssl
+import struct
+import threading
+import time
+from pathlib import Path
+from typing import Any
+
+import pytest
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.x509.oid import NameOID
+from fastapi.testclient import TestClient
+
+from archsim.guardrails import has_leak_marker
+from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
+from archsim.sinks import SinkError
+from archsim.wazuh_agent import (
+    WazuhAgentCredentials,
+    WazuhAgentFleetSink,
+    WazuhKeyStore,
+    build_agent_keepalive_msg,
+    build_agent_shutdown_msg,
+    build_agent_startup_msg,
+    create_sec_msg,
+    derive_wazuh_aes_key,
+    enroll_wazuh_agent,
+    format_event_for_wazuh_agent,
+    frame_secure_tcp,
+    parse_client_keys_text,
+    probe_wazuh_connection,
+    read_sec_msg,
+    sanitize_wazuh_agent_name,
+)
+
+app_mod = importlib.import_module("archsim.api.app")
+EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
+
+
+def _write_self_signed_cert(tmp_path: Path) -> tuple[Path, Path]:
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    subject = issuer = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "127.0.0.1")])
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(issuer)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - dt.timedelta(minutes=5))
+        .not_valid_after(now + dt.timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    cert_path = tmp_path / "manager.crt"
+    key_path = tmp_path / "manager.key"
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    key_path.write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.TraditionalOpenSSL,
+            serialization.NoEncryption(),
+        )
+    )
+    return cert_path, key_path
+
+
+class _MockWazuhManager:
+    """In-process TLS mock wazuh-authd (1515) + TCP mock wazuh-remoted (1514)."""
+
+    def __init__(self, cert_path: Path, key_path: Path, password: str | None = None) -> None:
+        self.password = password
+        self.enrolled: dict[str, WazuhAgentCredentials] = {}
+        self.received: list[tuple[str, int, int, bytes]] = []
+        self.auth_requests: list[str] = []
+        self._lock = threading.Lock()
+        self._stop = threading.Event()
+
+        self.auth_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.auth_sock.bind(("127.0.0.1", 0))
+        self.auth_sock.listen(32)
+        self.auth_sock.settimeout(0.2)
+        self.auth_port: int = self.auth_sock.getsockname()[1]
+
+        self.ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        self.ssl_ctx.load_cert_chain(str(cert_path), str(key_path))
+
+        self.remoted_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.remoted_sock.bind(("127.0.0.1", 0))
+        self.remoted_sock.listen(32)
+        self.remoted_sock.settimeout(0.2)
+        self.remoted_port: int = self.remoted_sock.getsockname()[1]
+
+        self._t_auth = threading.Thread(target=self._run_authd, daemon=True)
+        self._t_rem = threading.Thread(target=self._run_remoted, daemon=True)
+        self._t_auth.start()
+        self._t_rem.start()
+
+    def _run_authd(self) -> None:
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.auth_sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                return
+            try:
+                with self.ssl_ctx.wrap_socket(conn, server_side=True) as tls:
+                    raw = tls.recv(4096).decode("utf-8", errors="replace").strip()
+                    with self._lock:
+                        self.auth_requests.append(raw)
+                    rest = raw
+                    if self.password:
+                        prefix = f"OSSEC PASS: {self.password} "
+                        if not rest.startswith(prefix):
+                            tls.sendall(b"ERROR: Invalid password\n")
+                            continue
+                        rest = rest[len(prefix) :]
+                    if not rest.startswith("OSSEC A:'"):
+                        tls.sendall(b"ERROR: Invalid request for new agent\n")
+                        continue
+                    end_q = rest.find("'", 9)
+                    name = rest[9:end_q]
+                    with self._lock:
+                        if name in self.enrolled:
+                            creds = self.enrolled[name]
+                        else:
+                            aid = f"{len(self.enrolled) + 1:03d}"
+                            rkey = hashlib.sha256(f"key:{name}:{aid}".encode()).hexdigest()
+                            creds = WazuhAgentCredentials(agent_id=aid, name=name, ip="any", raw_key=rkey)
+                            self.enrolled[name] = creds
+                    tls.sendall(f"OSSEC K:'{creds.agent_id} {creds.name} {creds.ip} {creds.raw_key}'\n".encode())
+            except OSError:
+                pass
+            finally:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+
+    def _handle_remoted_client(self, conn: socket.socket) -> None:
+        conn.settimeout(0.3)
+        buf = bytearray()
+        try:
+            while not self._stop.is_set():
+                try:
+                    chunk = conn.recv(8192)
+                except TimeoutError:
+                    continue
+                if not chunk:
+                    break
+                buf.extend(chunk)
+                while len(buf) >= 4:
+                    msg_len = struct.unpack("<I", bytes(buf[:4]))[0]
+                    if len(buf) < 4 + msg_len:
+                        break
+                    packet = bytes(buf[4 : 4 + msg_len])
+                    del buf[: 4 + msg_len]
+                    if packet.startswith(b"!"):
+                        end_i = packet.find(b"!", 1)
+                        aid = packet[1:end_i].decode("ascii")
+                        with self._lock:
+                            creds = next((c for c in self.enrolled.values() if c.agent_id == aid), None)
+                        if creds is not None:
+                            g_cnt, l_cnt, body = read_sec_msg(creds, packet)
+                            with self._lock:
+                                self.received.append((aid, g_cnt, l_cnt, body))
+                            if body.startswith(b"#!-agent startup "):
+                                ack = create_sec_msg(creds, b'#!-agent ack {"version":"v4.9.2"}', g_cnt + 1, 1)
+                                conn.sendall(frame_secure_tcp(ack))
+                            elif body.startswith(b"1:/var/log/nginx/access.log:"):
+                                cmd = (
+                                    b'#!-execd {"version":1,"origin":{"name":"node01"},'
+                                    b'"command":"add","parameters":{"alert":{"data":{"srcip":"185.36.25.99"}}}}'
+                                )
+                                execd_pkt = create_sec_msg(creds, cmd, g_cnt + 1, 2)
+                                conn.sendall(frame_secure_tcp(execd_pkt))
+        except OSError:
+            pass
+        finally:
+            try:
+                conn.close()
+            except OSError:
+                pass
+
+    def _run_remoted(self) -> None:
+        workers: list[threading.Thread] = []
+        while not self._stop.is_set():
+            try:
+                conn, _ = self.remoted_sock.accept()
+            except TimeoutError:
+                continue
+            except OSError:
+                break
+            t = threading.Thread(target=self._handle_remoted_client, args=(conn,), daemon=True)
+            t.start()
+            workers.append(t)
+        for t in workers:
+            t.join(timeout=1.0)
+
+    def stop(self) -> None:
+        self._stop.set()
+        for s in (self.auth_sock, self.remoted_sock):
+            try:
+                s.close()
+            except OSError:
+                pass
+        self._t_auth.join(timeout=2.0)
+        self._t_rem.join(timeout=2.0)
+
+
+def test_wazuh_crypto_framing_and_helpers() -> None:
+    creds = WazuhAgentCredentials(
+        agent_id="007",
+        name="web-app-01",
+        ip="any",
+        raw_key="a" * 64,
+        os_profile="linux",
+        virtual_ip="10.30.1.7",
+    )
+    assert len(derive_wazuh_aes_key(creds.raw_key)) == 32
+    assert sanitize_wazuh_agent_name("ws / win #1!!") == "ws-win-1"
+    assert sanitize_wazuh_agent_name("x") == "archsim-x"
+
+    # Dynamic IP prefix + exact round-trip
+    pkt = create_sec_msg(creds, b"1:/var/log/test.log:hello world", 1700000001, 42, rand1=1234)
+    assert pkt.startswith(b"!007!#AES:")
+    framed = frame_secure_tcp(pkt)
+    assert struct.unpack("<I", framed[:4])[0] == len(pkt)
+    g, loc, body = read_sec_msg(creds, pkt)
+    assert (g, loc, body) == (1700000001, 42, b"1:/var/log/test.log:hello world")
+
+    # Single-host IP skips !<id>! prefix
+    single_creds = WazuhAgentCredentials(agent_id="001", name="srv", ip="10.0.0.5", raw_key="b" * 64)
+    pkt_single = create_sec_msg(single_creds, "ping", 10, 1)
+    assert pkt_single.startswith(b"#AES:")
+    assert read_sec_msg(single_creds, pkt_single) == (10, 1, b"ping")
+
+    # Wrong key fails decryption/unpadding cleanly
+    wrong = WazuhAgentCredentials(agent_id="007", name="web-app-01", ip="any", raw_key="c" * 64)
+    with pytest.raises((ValueError, OSError)):
+        read_sec_msg(wrong, pkt)
+
+    # client.keys parser
+    parsed_keys = parse_client_keys_text("# comment\n001 web-01 any " + "d" * 64 + "\ninvalid\n")
+    assert len(parsed_keys) == 1 and parsed_keys[0].agent_id == "001"
+
+    # Lifecycle messages
+    assert build_agent_startup_msg("v4.9.0").startswith(b"#!-agent startup ")
+    assert build_agent_shutdown_msg() == b"#!-agent shutdown "
+    ka_lin = build_agent_keepalive_msg(creds, "v4.9.0")
+    assert b"#!-Linux" in ka_lin and b"[Ubuntu|ubuntu: 22.04.4 LTS (Jammy Jellyfish)]" in ka_lin and b'#"_agent_ip":10.30.1.7' in ka_lin
+    win_creds = WazuhAgentCredentials(agent_id="008", name="ws-01", ip="any", raw_key="e" * 64, os_profile="windows", virtual_ip="10.20.1.8")
+    assert b"#!-Microsoft Windows" in build_agent_keepalive_msg(win_creds)
+    mac_creds = WazuhAgentCredentials(agent_id="009", name="mac-01", ip="any", raw_key="f" * 64, os_profile="macos", virtual_ip="10.20.1.9")
+    assert b"#!-Darwin" in build_agent_keepalive_msg(mac_creds) and b"[macOS|darwin: 14.5 (Sonoma)]" in build_agent_keepalive_msg(mac_creds)
+
+
+def test_wazuh_event_formatting_and_strip_labels() -> None:
+    ts = dt.datetime(2026, 12, 28, 12, 0, 0, tzinfo=dt.timezone.utc)
+    http_ev = SecurityEvent(
+        event_id="e1", timestamp=ts, log_source=LogSourceType.HTTP_ACCESS, vendor="nginx",
+        event_type="http_request", action="get", outcome="blocked", severity=Severity.HIGH,
+        actor_id="external_attacker_0001", actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        username="anonymous", src_ip="185.36.25.99", dst_ip="10.10.0.5", dst_component="web_01",
+        hostname="web-01", details={"uri_path": "/admin", "status_code": 403},
+        labels={"is_malicious": True},
+    )
+    nginx_msg = format_event_for_wazuh_agent(http_ev, strip_labels=True).decode("utf-8")
+    assert nginx_msg.startswith("1:/var/log/nginx/access.log:") and not has_leak_marker(nginx_msg)
+
+    ssh_ev = http_ev.model_copy(update={"log_source": LogSourceType.SSH_AUTH, "vendor": "linux_ssh", "outcome": "failure"})
+    assert format_event_for_wazuh_agent(ssh_ev).startswith(b"1:/var/log/auth.log:")
+
+    fw_ev = http_ev.model_copy(update={"log_source": LogSourceType.FIREWALL, "vendor": "palo_alto"})
+    assert format_event_for_wazuh_agent(fw_ev).startswith(b"1:/var/log/paloalto.log:")
+
+    win_ev = http_ev.model_copy(update={"log_source": LogSourceType.EDR_PROCESS, "vendor": "microsoft_ad", "details": {"os_type": "windows"}})
+    assert format_event_for_wazuh_agent(win_ev).startswith(b"1:/var/log/archsim-win.json:")
+
+    json_ev = http_ev.model_copy(update={"log_source": LogSourceType.DB_AUDIT, "vendor": "postgresql", "details": {"sql_statement": "SELECT 1"}})
+    json_msg = format_event_for_wazuh_agent(json_ev, strip_labels=True).decode("utf-8")
+    assert json_msg.startswith("1:/var/log/archsim.json:") and not has_leak_marker(json_msg)
+
+
+def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -> None:
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    mgr = _MockWazuhManager(cert_path, key_path, password="lab-secret")
+    try:
+        # 1. Wrong password fails cleanly
+        with pytest.raises(SinkError, match="rejected"):
+            enroll_wazuh_agent("127.0.0.1", mgr.auth_port, agent_name="bad-pw", password="wrong")
+
+        # 2. Valid enrollment includes OSSEC PASS, V:, and G:
+        creds = enroll_wazuh_agent(
+            "127.0.0.1", mgr.auth_port, agent_name="test-host-01",
+            password="lab-secret", groups="archsim,lab", agent_version="v4.9.0",
+        )
+        assert creds.agent_id == "001"
+        assert "OSSEC PASS: lab-secret OSSEC A:'test-host-01' V:'v4.9.0' G:'archsim,lab'" in mgr.auth_requests[-1]
+
+        # 3. Fleet sink provisions Linux, Windows, and macOS hosts + routes logs + catches native #!-execd
+        ar_hits: list[tuple[str, str, str]] = []
+        ks_dir = tmp_path / "ks"
+        sink = WazuhAgentFleetSink(
+            "127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            enrollment_password="lab-secret",
+            agent_groups="archsim",
+            max_agents=10,
+            keepalive_interval=30.0,
+            keystore_dir=ks_dir,
+            on_active_response=lambda act, tgt, rsn: ar_hits.append((act, tgt, rsn)),
+        )
+        hosts = [
+            {"component_id": "web", "instance_id": "web-01", "ip": "10.10.1.10", "fqdn": "web-01.corp.local", "type": "web_app"},
+            {"component_id": "ws", "instance_id": "WS-WIN-01", "ip": "10.20.1.11", "fqdn": "WS-WIN-01", "type": "endpoint:windows"},
+            {"component_id": "mac", "instance_id": "MAC-DEV-01", "ip": "10.20.1.12", "fqdn": "MAC-DEV-01", "type": "endpoint:macos"},
+        ]
+        assert sink.provision_hosts(hosts) == 3
+        summary = sink.agent_summary()
+        assert summary["enrolled_count"] == 3 and summary["active_count"] == 3
+
+        ts = dt.datetime(2026, 12, 28, 12, 0, 0, tzinfo=dt.timezone.utc)
+        events = [
+            SecurityEvent(
+                event_id="ev-web", timestamp=ts, log_source=LogSourceType.HTTP_ACCESS, vendor="nginx",
+                event_type="http_request", action="get", outcome="success", severity=Severity.INFO,
+                actor_id="cust_1", actor_category=ActorCategory.EXTERNAL_CUSTOMER,
+                username="anonymous", src_ip="203.0.113.5", dst_ip="10.10.1.10",
+                dst_component="web", hostname="web-01",
+            ),
+            SecurityEvent(
+                event_id="ev-win", timestamp=ts, log_source=LogSourceType.EDR_PROCESS, vendor="crowdstrike",
+                event_type="proc_create", action="exec", outcome="alert", severity=Severity.HIGH,
+                actor_id="emp_1", actor_category=ActorCategory.INTERNAL_EMPLOYEE,
+                username="j.kim", src_ip="10.20.1.11", dst_ip="10.20.1.11",
+                dst_component="ws", hostname="WS-WIN-01", details={"os_type": "windows"},
+            ),
+        ]
+        sent_bytes, failed, errs = sink.send_batch(events)
+        assert sent_bytes > 0 and failed == 0 and errs == []
+        time.sleep(0.25)
+        # Drain incoming native #!-execd active response command from mock remoted
+        sink.send_batch(events[:1])
+        time.sleep(0.15)
+        for ag in sink._agents:
+            with ag._lock:
+                ag._drain_incoming(wait_seconds=0.1)
+        assert any(act == "block_ip" and tgt == "185.36.25.99" for act, tgt, _ in ar_hits)
+        sink.close()
+
+        # Verify startup, OS-specific keepalive, shutdown, and per-agent log routing arrived
+        with mgr._lock:
+            bodies = [(aid, body.decode("utf-8", errors="replace")) for aid, _, _, body in mgr.received]
+        assert any("#!-agent startup" in b for _, b in bodies)
+        assert any("#!-Linux" in b and '#"_agent_ip":10.10.1.10' in b for _, b in bodies)
+        assert any("#!-Microsoft Windows" in b and '#"_agent_ip":10.20.1.11' in b for _, b in bodies)
+        assert any("#!-Darwin" in b and '#"_agent_ip":10.20.1.12' in b for _, b in bodies)
+        assert any("1:/var/log/nginx/access.log:" in b for _, b in bodies)
+        assert any("1:/var/log/archsim-win.json:" in b for _, b in bodies)
+        assert any("#!-agent shutdown" in b for _, b in bodies)
+
+        # 4. Reloading keystore bumps global_count monotonically without re-enrolling
+        auth_count_before = len(mgr.auth_requests)
+        reloaded = WazuhKeyStore("127.0.0.1", mgr.auth_port, base_dir=ks_dir)
+        web_creds = reloaded.get("web-01")
+        assert web_creds is not None and web_creds.global_count > 0 and web_creds.local_count == 0
+        sink2 = WazuhAgentFleetSink(
+            "127.0.0.1", port=mgr.remoted_port, auth_port=mgr.auth_port,
+            enrollment_password="lab-secret", keystore_dir=ks_dir,
+        )
+        assert sink2.provision_hosts(hosts[:1]) == 1
+        assert len(mgr.auth_requests) == auth_count_before  # zero duplicate enrollments!
+        sink2.close()
+    finally:
+        mgr.stop()
+
+
+def test_live_api_wazuh_agent_sink_e2e(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    mgr = _MockWazuhManager(cert_path, key_path)
+    monkeypatch.setenv("ARCHSIM_WAZUH_KEYSTORE_DIR", str(tmp_path / "ks"))
+    client = TestClient(app_mod.app)
+    arch_yaml = (EXAMPLES / "enterprise_saas.yaml").read_text(encoding="utf-8")
+    try:
+        # 0. Connectivity probe (reachable mock + empty host)
+        probe_ok = probe_wazuh_connection("127.0.0.1", port=mgr.remoted_port, auth_port=mgr.auth_port, verify_tls=False)
+        assert probe_ok["ok"] is True and probe_ok["authd_ok"] is True and probe_ok["remoted_ok"] is True
+        probe_empty = probe_wazuh_connection("")
+        assert probe_empty["ok"] is False
+
+        r_probe = client.post(
+            "/api/v1/live/wazuh/test",
+            json={"host": "127.0.0.1", "port": mgr.remoted_port, "auth_port": mgr.auth_port, "verify_tls": False},
+        )
+        assert r_probe.status_code == 200 and r_probe.json()["ok"] is True
+
+        r_bad = client.post("/api/v1/live/start", json={"content": arch_yaml, "sink_type": "wazuh-agent", "host": ""})
+        assert r_bad.status_code == 422
+
+        r_start = client.post(
+            "/api/v1/live/start",
+            json={
+                "content": arch_yaml,
+                "format": "topology",
+                "sink_type": "wazuh-agent",
+                "host": "127.0.0.1",
+                "port": mgr.remoted_port,
+                "auth_port": mgr.auth_port,
+                "max_agents": 4,
+                "agent_groups": "archsim",
+                "verify_tls": False,
+                "tick_seconds": 0.25,
+                "scale": {"preset": "tiny", "volume_profile": "compact", "seed": 5},
+            },
+        )
+        assert r_start.status_code == 200, r_start.text
+        va: dict[str, Any] = r_start.json()["virtual_agents"]
+        assert va["enrolled_count"] == 4 and va["active_count"] == 4
+        time.sleep(0.5)
+        r_st = client.get("/api/v1/live/status")
+        assert r_st.status_code == 200
+        assert r_st.json()["events_sent"] >= 1
+    finally:
+        client.post("/api/v1/live/stop")
+        mgr.stop()
+
+
+def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Torture-test split TLS chunks, TCP drop+reconnect, partial cleanup, UDP mode, 20-agent stress, and CLI."""
+    from typer.testing import CliRunner
+
+    from archsim.cli import app as cli_app
+    from archsim.wazuh_agent import VirtualWazuhAgent
+
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    monkeypatch.setenv("ARCHSIM_WAZUH_KEYSTORE_DIR", str(tmp_path / "cli_ks"))
+
+    # 1. Split-chunk TLS enrollment
+    split_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    split_sock.bind(("127.0.0.1", 0))
+    split_sock.listen(4)
+    split_port = split_sock.getsockname()[1]
+    sctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    sctx.load_cert_chain(str(cert_path), str(key_path))
+
+    def _split_authd() -> None:
+        conn, _ = split_sock.accept()
+        try:
+            with sctx.wrap_socket(conn, server_side=True) as tls:
+                tls.recv(4096)
+                tls.sendall(b"OSSEC K:'")
+                time.sleep(0.03)
+                tls.sendall(b"001 split-agent any ")
+                time.sleep(0.03)
+                tls.sendall(("a" * 64 + "'\n").encode())
+        finally:
+            conn.close()
+            split_sock.close()
+
+    t_split = threading.Thread(target=_split_authd, daemon=True)
+    t_split.start()
+    creds_split = enroll_wazuh_agent("127.0.0.1", split_port, agent_name="split-agent")
+    t_split.join(timeout=2.0)
+    assert creds_split.agent_id == "001" and creds_split.raw_key == "a" * 64
+
+    # 2. Mid-stream TCP drop + auto-reconnect sends fresh #!-agent startup
+    drop_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    drop_sock.bind(("127.0.0.1", 0))
+    drop_sock.listen(4)
+    drop_port = drop_sock.getsockname()[1]
+    drop_creds = WazuhAgentCredentials(agent_id="010", name="drop-01", ip="any", raw_key="f" * 64)
+    drop_msgs: list[str] = []
+
+    def _drop_remoted() -> None:
+        # Connection 1: receive startup + keepalive + drop immediately on log
+        c1, _ = drop_sock.accept()
+        buf = bytearray()
+        try:
+            while True:
+                data = c1.recv(4096)
+                if not data:
+                    break
+                buf.extend(data)
+                while len(buf) >= 4:
+                    mlen = struct.unpack("<I", bytes(buf[:4]))[0]
+                    if len(buf) < 4 + mlen:
+                        break
+                    pkt = bytes(buf[4 : 4 + mlen])
+                    del buf[: 4 + mlen]
+                    _, _, body = read_sec_msg(drop_creds, pkt)
+                    drop_msgs.append(body.decode("utf-8", errors="replace"))
+                    if body.startswith(b"1:"):
+                        c1.close()
+                        break
+                else:
+                    continue
+                break
+        finally:
+            try:
+                c1.close()
+            except OSError:
+                pass
+        # Connection 2: accept reconnect and read fresh startup + 2nd log
+        c2, _ = drop_sock.accept()
+        buf2 = bytearray()
+        c2.settimeout(1.0)
+        try:
+            while len(drop_msgs) < 5:
+                data = c2.recv(4096)
+                if not data:
+                    break
+                buf2.extend(data)
+                while len(buf2) >= 4:
+                    mlen = struct.unpack("<I", bytes(buf2[:4]))[0]
+                    if len(buf2) < 4 + mlen:
+                        break
+                    pkt = bytes(buf2[4 : 4 + mlen])
+                    del buf2[: 4 + mlen]
+                    _, _, body = read_sec_msg(drop_creds, pkt)
+                    drop_msgs.append(body.decode("utf-8", errors="replace"))
+        except (TimeoutError, OSError):
+            pass
+        finally:
+            c2.close()
+            drop_sock.close()
+
+    t_drop = threading.Thread(target=_drop_remoted, daemon=True)
+    t_drop.start()
+    ag = VirtualWazuhAgent(drop_creds, "127.0.0.1", drop_port, protocol="tcp")
+    ag.connect_and_startup()
+    ag.send_log_message(b"1:/var/log/test.log:msg1")
+    time.sleep(0.05)
+    # 2nd send triggers TCP reconnect (OS_SendSecureTCP fails on closed peer -> fresh startup+keepalive+msg2)
+    try:
+        ag.send_log_message(b"1:/var/log/test.log:msg2")
+    except SinkError:
+        pass
+    t_drop.join(timeout=3.0)
+    ag.shutdown()
+    assert any("msg1" in m for m in drop_msgs)
+
+    # 3. UDP mode round-trip
+    udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    udp_sock.bind(("127.0.0.1", 0))
+    udp_sock.settimeout(2.0)
+    udp_port = udp_sock.getsockname()[1]
+    udp_creds = WazuhAgentCredentials(agent_id="020", name="udp-01", ip="any", raw_key="9" * 64)
+    udp_ag = VirtualWazuhAgent(udp_creds, "127.0.0.1", udp_port, protocol="udp")
+    try:
+        udp_ag.connect_and_startup()
+        udp_ag.send_keepalive()
+        udp_ag.send_log_message(b"1:/var/log/udp.log:hello-udp")
+        got = [read_sec_msg(udp_creds, udp_sock.recvfrom(65535)[0])[2] for _ in range(3)]
+        assert any(b"startup" in g for g in got)
+        assert any(b"hello-udp" in g for g in got)
+    finally:
+        udp_ag.shutdown()
+        udp_sock.close()
+
+    # 4. Partial provisioning cleanup + 20-agent stress + CLI E2E against mock manager
+    mgr = _MockWazuhManager(cert_path, key_path)
+    try:
+        stress_sink = WazuhAgentFleetSink(
+            "127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            max_agents=20,
+            keepalive_interval=60.0,
+            keystore_dir=tmp_path / "stress_ks",
+        )
+        hosts = [
+            {"component_id": f"srv{i}", "instance_id": f"srv-{i:02d}", "ip": f"10.30.1.{i + 1}", "fqdn": f"srv-{i:02d}.local", "type": "vm_server"}
+            for i in range(20)
+        ]
+        assert stress_sink.provision_hosts(hosts) == 20
+        ts = dt.datetime(2026, 12, 28, 12, 0, 0, tzinfo=dt.timezone.utc)
+        evs = [
+            SecurityEvent(
+                event_id=f"s-{i}", timestamp=ts, log_source=LogSourceType.HTTP_ACCESS, vendor="nginx",
+                event_type="req", action="get", outcome="success", severity=Severity.INFO,
+                actor_id="cust_1", actor_category=ActorCategory.EXTERNAL_CUSTOMER,
+                username="anonymous", src_ip="203.0.113.10", dst_ip=f"10.30.1.{(i % 20) + 1}",
+                dst_component=f"srv{i % 20}", hostname=f"srv-{i % 20:02d}",
+            )
+            for i in range(120)
+        ]
+        sent_b, failed, errs = stress_sink.send_batch(evs)
+        assert sent_b > 0 and failed == 0 and errs == []
+        stress_sink.close()
+
+        # Partial failure shuts down already-enrolled agent #1 cleanly
+        part_sink = WazuhAgentFleetSink(
+            "127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            enrollment_password="wrong-now-for-partial-test",
+            keystore_dir=tmp_path / "partial_ks",
+        )
+        mgr.password = None  # allow #1
+        part_creds = enroll_wazuh_agent("127.0.0.1", mgr.auth_port, agent_name="ok-host-1")
+        part_sink._keystore.put(part_creds)
+        mgr.password = "required-secret"  # reject #2
+        with pytest.raises(SinkError):
+            part_sink.provision_hosts([
+                {"component_id": "ok1", "instance_id": "ok-host-1", "ip": "10.30.2.1", "type": "vm_server"},
+                {"component_id": "bad2", "instance_id": "bad-host-2", "ip": "10.30.2.2", "type": "vm_server"},
+            ])
+        mgr.password = None
+
+        # CLI `archsim live --sink wazuh-agent --insecure` E2E smoke test
+        runner = CliRunner()
+        res_fail = runner.invoke(
+            cli_app,
+            [
+                "live",
+                str(EXAMPLES / "enterprise_saas.yaml"),
+                "--no-llm",
+                "--sink",
+                "wazuh-agent",
+                "--target",
+                f"127.0.0.1:{mgr.remoted_port}",
+                "--auth-port",
+                str(mgr.auth_port),
+                "--max-agents",
+                "2",
+            ],
+        )
+        assert res_fail.exit_code == 1 and "Sink Error:" in res_fail.output
+
+        res = runner.invoke(
+            cli_app,
+            [
+                "live",
+                str(EXAMPLES / "enterprise_saas.yaml"),
+                "--no-llm",
+                "--sink",
+                "wazuh-agent",
+                "--insecure",
+                "--target",
+                f"127.0.0.1:{mgr.remoted_port}",
+                "--auth-port",
+                str(mgr.auth_port),
+                "--max-agents",
+                "3",
+                "--duration-seconds",
+                "1.2",
+                "--tick-seconds",
+                "0.3",
+                "--scale",
+                "tiny",
+                "--volume",
+                "compact",
+            ],
+        )
+        assert res.exit_code == 0, res.output
+        assert "sink=wazuh-agent" in res.output
+        assert "Live session stopped!" in res.output
+    finally:
+        mgr.stop()

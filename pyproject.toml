@@ -20,6 +20,7 @@ dependencies = [
     "openai>=1.40.0",
     "faker>=25.0.0",
     "networkx>=3.2.0",
+    "cryptography>=42.0.0",
 ]
 
 [project.optional-dependencies]

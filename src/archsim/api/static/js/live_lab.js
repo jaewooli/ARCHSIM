@@ -13,8 +13,11 @@
       const sink = sinkSel ? sinkSel.value : 'preview-only';
       const isSyslog = sink === 'syslog-udp' || sink === 'syslog-tcp';
       const isHttp = sink === 'splunk-hec' || sink === 'opensearch';
+      const isWazuhAgent = sink === 'wazuh-agent';
+      const waRow = $('live-wazuh-agent-fields');
       const syslogRow = $('live-syslog-fields');
       const httpRow = $('live-http-fields');
+      if (waRow) waRow.classList.toggle('hidden', !isWazuhAgent);
       if (syslogRow) syslogRow.classList.toggle('hidden', !isSyslog);
       if (httpRow) httpRow.classList.toggle('hidden', !isHttp);
       const urlEl = $('live-url');
@@ -99,20 +102,32 @@
         }
       }
 
-      // Virtual host chips
+      // Virtual host / enrolled Wazuh agent chips
       const hostWrap = $('live-hosts-chips');
       if (hostWrap) {
-        const hosts = (st && st.virtual_hosts) || [];
-        if (hosts.length === 0) {
-          hostWrap.innerHTML = `<span class="muted">${escapeHtml(t('live.no_hosts'))}</span>`;
-        } else {
-          hostWrap.innerHTML = hosts
-            .slice(0, 24)
+        const va = st && st.virtual_agents;
+        if (va && Array.isArray(va.agents) && va.agents.length > 0) {
+          hostWrap.innerHTML = va.agents
+            .slice(0, 30)
             .map(
-              (h) =>
-                `<span class="pill mono" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.ip)})</span>`
+              (a) =>
+                `<span class="pill mono" style="border-color:rgba(22,163,74,0.45);" title="Wazuh Agent #${escapeHtml(a.id)} · ${escapeHtml(a.os)} · ${escapeHtml(a.ip)}">` +
+                `#${escapeHtml(a.id)} ${escapeHtml(a.name)} (${escapeHtml(a.ip)})</span>`
             )
             .join('');
+        } else {
+          const hosts = (st && st.virtual_hosts) || [];
+          if (hosts.length === 0) {
+            hostWrap.innerHTML = `<span class="muted">${escapeHtml(t('live.no_hosts'))}</span>`;
+          } else {
+            hostWrap.innerHTML = hosts
+              .slice(0, 24)
+              .map(
+                (h) =>
+                  `<span class="pill mono" title="${escapeHtml(h.type)} · ${escapeHtml(h.fqdn)}">${escapeHtml(h.instance_id)} (${escapeHtml(h.ip)})</span>`
+              )
+              .join('');
+          }
         }
       }
 
@@ -265,7 +280,21 @@
         export_format: $('live-export-format').value || 'wazuh',
         line_format: $('live-wire-format').value || 'wazuh_raw',
       };
-      if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
+      if (sinkType === 'wazuh-agent') {
+        const host = $('live-wa-host').value.trim();
+        if (!host) {
+          showLiveMsg(false, t('replay.err_host'));
+          return;
+        }
+        body.host = host;
+        body.port = parseInt($('live-wa-port').value || '1514', 10) || 1514;
+        body.auth_port = parseInt($('live-wa-auth-port').value || '1515', 10) || 1515;
+        const pw = $('live-wa-password').value;
+        if (pw) body.enrollment_password = pw;
+        body.max_agents = parseInt($('live-wa-max-agents').value || '30', 10) || 30;
+        body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
+        body.verify_tls = false;
+      } else if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
         const host = $('live-host').value.trim();
         if (!host) {
           showLiveMsg(false, t('replay.err_host'));
@@ -398,6 +427,32 @@
       }
     }
 
+    async function testWazuhAgentConnection() {
+      const host = $('live-wa-host').value.trim();
+      if (!host) {
+        showLiveMsg(false, t('replay.err_host'));
+        return;
+      }
+      const port = parseInt($('live-wa-port').value || '1514', 10) || 1514;
+      const authPort = parseInt($('live-wa-auth-port').value || '1515', 10) || 1515;
+      const btn = $('btn-live-wa-test');
+      if (btn) btn.disabled = true;
+      showLiveMsg(true, `Testing ${host} (authd:${authPort}, remoted:${port})…`);
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/test', {
+          method: 'POST',
+          body: JSON.stringify({ host, port, auth_port: authPort, verify_tls: false }),
+        });
+        const aTxt = res.authd_ok ? `authd:${authPort} OK` : `authd:${authPort} FAIL (${res.authd_error})`;
+        const rTxt = res.remoted_ok ? `remoted:${port} OK` : `remoted:${port} FAIL (${res.remoted_error})`;
+        showLiveMsg(Boolean(res.ok), `${res.ok ? '✓' : '✕'} ${host} — ${aTxt} · ${rTxt}`);
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     function wireLiveLab() {
       syncSinkFields();
       syncScenarioOptions();
@@ -407,6 +462,7 @@
       $('btn-live-inject').addEventListener('click', injectLiveAttack);
       $('btn-live-ar-apply').addEventListener('click', applyActiveResponse);
       $('btn-live-answer-key').addEventListener('click', loadAnswerKey);
+      $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);
     }
 
     function onViewActivated() {

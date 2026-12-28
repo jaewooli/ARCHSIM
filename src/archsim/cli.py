@@ -590,12 +590,25 @@ def cmd_live(
     source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
     text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
     input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
-    sink: Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch"] = typer.Option(
+    sink: Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch", "wazuh-agent"] = typer.Option(
         "preview-only",
         "--sink",
-        help="preview-only|syslog-udp|syslog-tcp|splunk-hec|opensearch",
+        help="preview-only|syslog-udp|syslog-tcp|splunk-hec|opensearch|wazuh-agent",
     ),
-    target: str = typer.Option("127.0.0.1:514", "--target", help="Destination host:port or HTTP(S) URL."),
+    target: str | None = typer.Option(
+        None,
+        "--target",
+        help="Destination host:port or HTTP(S) URL (defaults to 127.0.0.1:1514 for wazuh-agent, 127.0.0.1:514 otherwise).",
+    ),
+    auth_port: int = typer.Option(1515, "--auth-port", help="Wazuh authd enrollment port (for --sink wazuh-agent)."),
+    enrollment_password: str | None = typer.Option(
+        None,
+        "--enrollment-password",
+        help="Optional Wazuh authd.pass enrollment password (for --sink wazuh-agent).",
+    ),
+    agent_groups: str = typer.Option("archsim", "--agent-groups", help="Wazuh agent group(s) (for --sink wazuh-agent)."),
+    max_agents: int = typer.Option(30, "--max-agents", help="Max virtual Wazuh agents to enroll (1..200)."),
+    agent_version: str = typer.Option("v4.7.0", "--agent-version", help="Reported Wazuh agent version."),
     export_fmt: ExportFormat | None = typer.Option(
         None,
         "--format",
@@ -637,13 +650,33 @@ def cmd_live(
     spec = _load_spec(source, text, input_fmt, use_llm=use_llm, allow_fallback=not strict_llm)
     try:
         sink_client: TelemetrySink
+        resolved_target = target or ("127.0.0.1:1514" if sink == "wazuh-agent" else "127.0.0.1:514")
         if sink == "preview-only":
             sink_client = MemoryRingSink(maxlen=500)
+        elif sink == "wazuh-agent":
+            from archsim.wazuh_agent import WazuhAgentFleetSink
+
+            if ":" in resolved_target and not resolved_target.startswith("["):
+                wa_host, wa_port_s = resolved_target.rsplit(":", 1)
+                wa_port = int(wa_port_s) if wa_port_s.isdigit() else 1514
+            else:
+                wa_host, wa_port = resolved_target, 1514
+            sink_client = WazuhAgentFleetSink(
+                manager_host=wa_host.strip(),
+                port=wa_port,
+                auth_port=auth_port,
+                enrollment_password=enrollment_password,
+                agent_groups=agent_groups,
+                agent_version=agent_version,
+                max_agents=max_agents,
+                strip_labels=strip_labels,
+                verify_tls=not insecure,
+            )
         else:
             default_fmt: ExportFormat = "wazuh" if sink in ("syslog-udp", "syslog-tcp") else "ocsf"
             sink_client = _build_sink(
                 sink,
-                target,
+                resolved_target,
                 export_fmt=export_fmt or default_fmt,
                 strip_labels=strip_labels,
                 token=token,
@@ -664,16 +697,21 @@ def cmd_live(
         seed=seed,
     )
     manager = LiveSessionManager()
-    st = manager.start(
-        spec,
-        cfg,
-        sink_client,
-        speed=speed,
-        tick_seconds=tick_seconds,
-        strip_labels=strip_labels,
-        use_llm=use_llm,
-        allow_fallback=not strict_llm,
-    )
+    try:
+        st = manager.start(
+            spec,
+            cfg,
+            sink_client,
+            speed=speed,
+            tick_seconds=tick_seconds,
+            strip_labels=strip_labels,
+            use_llm=use_llm,
+            allow_fallback=not strict_llm,
+        )
+    except SinkError as exc:
+        sink_client.close()
+        console.print(f"[bold red]Sink Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
     console.print(
         f"[bold green]Live SIEM session started[/bold green] | arch={spec.name} "
         f"hosts={st['virtual_host_count']} sink={st['sink_type']} target={st['sink_target']} "

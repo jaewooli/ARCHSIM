@@ -330,6 +330,7 @@
                   <label class="field-label" for="live-sink-type">Destination Sink</label>
                   <select id="live-sink-type" class="input">
                     <option value="preview-only" selected>In-Memory Preview (Zero Setup)</option>
+                    <option value="wazuh-agent">Wazuh Virtual Agent Fleet (1515/1514 — Endpoints)</option>
                     <option value="syslog-udp">Wazuh / Syslog UDP</option>
                     <option value="syslog-tcp">Wazuh / Syslog TCP</option>
                     <option value="splunk-hec">Splunk HEC</option>
@@ -339,6 +340,36 @@
                 <div>
                   <label class="field-label" for="live-speed">Stream Speed (x)</label>
                   <input id="live-speed" class="input mono" type="number" min="0.25" max="20" step="0.25" value="1">
+                </div>
+              </div>
+              <div id="live-wazuh-agent-fields" class="grid-2 hidden" style="margin-top:8px;">
+                <div>
+                  <label class="field-label" for="live-wa-host">Wazuh Manager Host / IP</label>
+                  <input id="live-wa-host" class="input mono" type="text" value="127.0.0.1">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wa-port">Remoted Port (1514)</label>
+                  <input id="live-wa-port" class="input mono" type="number" min="1" max="65535" value="1514">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wa-auth-port">Authd Port (1515)</label>
+                  <input id="live-wa-auth-port" class="input mono" type="number" min="1" max="65535" value="1515">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wa-password">Enrollment Password (optional)</label>
+                  <input id="live-wa-password" class="input" type="password" autocomplete="off">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wa-max-agents">Virtual Agents Count</label>
+                  <input id="live-wa-max-agents" class="input mono" type="number" min="1" max="200" value="30">
+                </div>
+                <div>
+                  <label class="field-label" for="live-wa-groups">Agent Group</label>
+                  <input id="live-wa-groups" class="input mono" type="text" value="archsim">
+                </div>
+                <div style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px;">
+                  <button id="btn-live-wa-test" class="btn btn-secondary btn-mini" type="button">Test 1515/1514 Connection</button>
+                  <span class="muted" style="font-size:11px;">Verifies authd (1515 TLS) &amp; remoted (1514 TCP) before starting.</span>
                 </div>
               </div>
               <div id="live-syslog-fields" class="grid-2 hidden" style="margin-top:8px;">

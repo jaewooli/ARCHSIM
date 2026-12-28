@@ -28,10 +28,11 @@ from archsim.sinks import (
     SyslogSink,
     TelemetrySink,
 )
+from archsim.wazuh_agent import WazuhAgentFleetSink, probe_wazuh_connection
 
 router = APIRouter(tags=["live"])
 
-LiveSinkKind = Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch"]
+LiveSinkKind = Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch", "wazuh-agent"]
 
 
 class LiveStartRequest(BaseModel):
@@ -51,6 +52,14 @@ class LiveStartRequest(BaseModel):
     host: str | None = Field(default=None, max_length=255)
     port: int = Field(default=514, ge=1, le=65535)
     line_format: SyslogLineFormat = "wazuh_raw"
+
+    # Wazuh Virtual Agent Fleet (1515/tcp enrollment + 1514/tcp|udp AES-256-CBC)
+    auth_port: int = Field(default=1515, ge=1, le=65535)
+    enrollment_password: str | None = Field(default=None, max_length=256)
+    agent_groups: str | None = Field(default="archsim", max_length=255)
+    agent_version: str = Field(default="v4.7.0", max_length=32)
+    max_agents: int = Field(default=30, ge=1, le=200)
+    agent_protocol: Literal["tcp", "udp"] = "tcp"
 
     url: str | None = Field(default=None, max_length=512)
     token: str | None = Field(default=None, max_length=512)
@@ -118,6 +127,22 @@ def _resolve_live_spec(req: LiveStartRequest) -> ArchitectureSpec:
 def _build_live_sink(req: LiveStartRequest) -> TelemetrySink:
     if req.sink_type == "preview-only":
         return MemoryRingSink(maxlen=500)
+    if req.sink_type == "wazuh-agent":
+        if not req.host or not req.host.strip():
+            raise HTTPException(status_code=422, detail="Wazuh Agent Fleet sink requires a non-empty 'host'.")
+        return WazuhAgentFleetSink(
+            manager_host=req.host.strip(),
+            port=req.port if req.port != 514 else 1514,
+            auth_port=req.auth_port,
+            protocol=req.agent_protocol,
+            enrollment_password=req.enrollment_password,
+            agent_groups=req.agent_groups,
+            agent_version=req.agent_version,
+            max_agents=req.max_agents,
+            strip_labels=req.strip_labels,
+            verify_tls=req.verify_tls,
+            timeout_seconds=req.timeout_seconds,
+        )
     if req.sink_type in ("syslog-udp", "syslog-tcp"):
         if not req.host or not req.host.strip():
             raise HTTPException(status_code=422, detail="Syslog sink requires a non-empty 'host'.")
@@ -189,6 +214,28 @@ def _load_custom_map(
     return merged or None
 
 
+class WazuhTestRequest(BaseModel):
+    """Connectivity probe for Wazuh Manager enrollment (1515/tcp TLS) and remoted (1514/tcp)."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    port: int = Field(default=1514, ge=1, le=65535)
+    auth_port: int = Field(default=1515, ge=1, le=65535)
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=4.0, gt=0.0, le=15.0)
+
+
+@router.post("/api/v1/live/wazuh/test")
+def api_live_wazuh_test(req: WazuhTestRequest) -> dict[str, Any]:
+    """Probe reachability of Wazuh Manager ports 1515 (authd TLS) and 1514 (remoted TCP)."""
+    return probe_wazuh_connection(
+        req.host,
+        port=req.port,
+        auth_port=req.auth_port,
+        verify_tls=req.verify_tls,
+        timeout=req.timeout_seconds,
+    )
+
+
 @router.post("/api/v1/live/start")
 def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     """Start (or restart) a continuous `now`-anchored live telemetry stream."""
@@ -218,7 +265,7 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     except SinkError as exc:
         raise HTTPException(
             status_code=422,
-            detail=_scrub_secret(str(exc), req.token, req.password, req.api_key),
+            detail=_scrub_secret(str(exc), req.token, req.password, req.api_key, req.enrollment_password),
         ) from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
