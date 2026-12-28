@@ -1,3 +1,22 @@
+# archsim v1.0.3 Release Notes
+
+**Release Date:** `2026-12-28`  
+**Package Version:** `1.0.3`
+
+## Highlights (`v1.0.3`)
+
+- **V2 Realism, Adaptive Threats & AI Refine (`V2 #3–#9`)**:
+  - Added diurnal traffic curves & gray-area SOC noise, consistent `session_id`/`tls_ja3` fingerprints & causal World State transitions, graph-traversal dynamic attack paths with SG/NetworkPolicy port checks, misconfig/CVE & Tier-0 Crown Jewel impact modeling, multi-custom YAML scenario execution, adaptive attacker evasion, and cross-actor Stage-2 pivots.
+  - Added `src/archsim/api/refine_routes.py` (`POST /api/v1/topology/refine`, `/api/v1/scenarios/refine`, `/api/v1/scenarios/compatibility`, `/api/v1/export/preview`) with clause-scoped rule parsing and exposure/reachability-aware Auto-Adapt.
+  - Added continuous **Live SIEM Lab** (`archsim live`, `src/archsim/simulator/live_engine.py`, `src/archsim/api/live_routes.py`) with live attack injection, Ground-Truth export, and Active Response containment (`block_ip`, `isolate_host`, `lock_user`).
+- **Wazuh 4.x Native Virtual Agent Fleet (`1515/1514`) & Custom Rules Pack**:
+  - Added `src/archsim/wazuh_agent.py` implementing byte-exact Wazuh `v4.9.2` TLS enrollment (`1515/tcp`), AES-256-CBC remoted framing (`1514/tcp|udp`), key persistence (`~/.archsim/wazuh_agents/`, `0600`), auto-reconnect with `#!-agent startup` + keepalive, `POST /api/v1/live/wazuh/test` probe, and native inbound `#!-execd` Active Response auto-blocking.
+  - Added [labs/wazuh/archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100512`), [labs/wazuh/archsim-active-response.sh](../labs/wazuh/archsim-active-response.sh), and [docs/WAZUH_LAB_GUIDE.md](WAZUH_LAB_GUIDE.md).
+- **Shift-Left CI/CD Security Gate (`archsim audit`)**:
+  - Added `src/archsim/audit.py`, `archsim audit` CLI (`--format markdown|sarif|json`, `--fail-on`, exit code `0`/`2`), `POST /api/v1/audit`, and ready-to-use GitHub Actions workflow [labs/cicd/archsim-security-gate.yml](../labs/cicd/archsim-security-gate.yml).
+
+---
+
 # archsim v1.0.2 Release Notes
 
 **Release Date:** `2026-12-26`  
@@ -13,15 +32,6 @@
 - **LLM-First Business Context Profiling & Semantic Defense-in-Depth**:
   - Thinned hardcoded domain presets in favor of LLM-generated business workflows, actor weight multipliers, per-component cache/DLP/file telemetry, and semantic security control interception (WAF, Email Gateway, IdP MFA, EDR, DLP, K8s Admission, IAM, Firewall, DB/S3 controls) with explicit `defense_control`/`defense_rule`/`defense_reason`.
   - Added structured brief inputs for LLM Topology (`cloud_env`, `detail_level`, `solutions`, `business_context`) and LLM Scenario (`attacker_profile`, `attack_goal`, `detail_level`, `stealth_level`) generation.
-- **V2 Realism, Adaptive Threats & AI Refine (`V2 #3–#9`)**:
-  - Added diurnal traffic curves & gray-area SOC noise, consistent `session_id`/`tls_ja3` fingerprints & causal World State transitions, graph-traversal dynamic attack paths with SG/NetworkPolicy port checks, misconfig/CVE & Tier-0 Crown Jewel impact modeling, multi-custom YAML scenario execution, adaptive attacker evasion, and cross-actor Stage-2 pivots.
-  - Added `src/archsim/api/refine_routes.py` (`POST /api/v1/topology/refine`, `/api/v1/scenarios/refine`, `/api/v1/scenarios/compatibility`, `/api/v1/export/preview`) with clause-scoped rule parsing and exposure/reachability-aware Auto-Adapt.
-  - Added continuous **Live SIEM Lab** (`archsim live`, `src/archsim/simulator/live_engine.py`, `src/archsim/api/live_routes.py`) with live attack injection, Ground-Truth export, and Active Response containment (`block_ip`, `isolate_host`, `lock_user`).
-- **Wazuh 4.x Native Virtual Agent Fleet (`1515/1514`) & Custom Rules Pack**:
-  - Added `src/archsim/wazuh_agent.py` implementing byte-exact Wazuh `v4.9.2` TLS enrollment (`1515/tcp`), AES-256-CBC remoted framing (`1514/tcp|udp`), key persistence (`~/.archsim/wazuh_agents/`, `0600`), auto-reconnect with `#!-agent startup` + keepalive, `POST /api/v1/live/wazuh/test` probe, and native inbound `#!-execd` Active Response auto-blocking.
-  - Added [labs/wazuh/archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100512`), [labs/wazuh/archsim-active-response.sh](../labs/wazuh/archsim-active-response.sh), and [docs/WAZUH_LAB_GUIDE.md](WAZUH_LAB_GUIDE.md).
-- **Shift-Left CI/CD Security Gate (`archsim audit`)**:
-  - Added `src/archsim/audit.py`, `archsim audit` CLI (`--format markdown|sarif|json`, `--fail-on`, exit code `0`/`2`), `POST /api/v1/audit`, and ready-to-use GitHub Actions workflow [labs/cicd/archsim-security-gate.yml](../labs/cicd/archsim-security-gate.yml).
 
 ---
 
