@@ -745,6 +745,11 @@ def build_fim_event_from_security_event(
     strip_labels: bool = True,
 ) -> bytes | None:
     """Convert a file-related ``SecurityEvent`` into a Wazuh 4.9.2 ``8:syscheck:`` FIM event."""
+    if (event.action or "").strip().lower() in ("file_read", "read", "scan", "stat", "list", "get") or (
+        event.event_type or ""
+    ).strip().lower() in ("fim_syscheck_scan", "dlp_policy_sync"):
+        return None
+
     _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
     safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
 

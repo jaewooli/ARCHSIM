@@ -17,6 +17,7 @@
           sink_type: $('live-sink-type').value,
           speed: $('live-speed').value,
           max_duration: $('live-max-duration').value,
+          epm_per_agent: $('live-epm-per-agent').value,
           rules_coexist: $('live-rules-coexist').checked,
           strip_labels: $('live-strip-labels').checked,
           wa_host: $('live-wa-host').value,
@@ -65,6 +66,7 @@
         setVal('live-sink-type', p.sink_type);
         setVal('live-speed', p.speed);
         setVal('live-max-duration', p.max_duration);
+        setVal('live-epm-per-agent', p.epm_per_agent);
         setChk('live-rules-coexist', p.rules_coexist);
         setChk('live-strip-labels', p.strip_labels);
         setVal('live-wa-host', p.wa_host);
@@ -330,7 +332,11 @@
       const sentKpi = $('live-kpi-sent');
       if (sentKpi) sentKpi.textContent = String((st && st.events_sent) || 0);
       const epsKpi = $('live-kpi-eps');
-      if (epsKpi) epsKpi.textContent = `${(st && st.events_per_second) || 0}/s`;
+      if (epsKpi) {
+        const epsVal = (st && st.events_per_second) || 0;
+        const perAg = (st && st.per_agent_events_per_minute) || 0;
+        epsKpi.textContent = running && perAg > 0 ? `${epsVal}/s (${perAg}/m)` : `${epsVal}/s`;
+      }
       const errKpi = $('live-kpi-errors');
       if (errKpi) errKpi.textContent = String((st && st.failed_events) || 0);
 
@@ -551,6 +557,10 @@
           const raw = $('live-max-duration').value;
           const val = raw === '' ? 60 : parseFloat(raw);
           return Number.isNaN(val) ? 60 : Math.max(0, Math.min(1440, val));
+        })(),
+        events_per_agent_per_min: (() => {
+          const v = parseFloat($('live-epm-per-agent').value || '0');
+          return Number.isNaN(v) || v <= 0 ? null : v;
         })(),
         strip_labels: $('live-strip-labels').checked,
         export_format: $('live-export-format').value || 'wazuh',

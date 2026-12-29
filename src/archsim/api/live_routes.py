@@ -92,6 +92,8 @@ class LiveStartRequest(BaseModel):
     strip_labels: bool = True
     speed: float = Field(default=1.0, ge=0.25, le=20.0)
     tick_seconds: float = Field(default=1.0, ge=0.2, le=5.0)
+    events_per_agent_per_min: float | None = Field(default=None, ge=0.0, le=1200.0)
+    max_events_per_tick: int = Field(default=1500, ge=10, le=5000)
     max_duration_minutes: float = Field(default=60.0, ge=0.0, le=1440.0)
     timeout_seconds: float = Field(default=5.0, gt=0.0, le=30.0)
 
@@ -412,6 +414,8 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
                 speed=req.speed,
                 tick_seconds=req.tick_seconds,
                 strip_labels=req.strip_labels,
+                events_per_agent_per_min=req.events_per_agent_per_min,
+                max_events_per_tick=req.max_events_per_tick,
                 max_duration_minutes=req.max_duration_minutes,
                 use_llm=req.use_llm,
                 allow_fallback=not req.strict_llm,

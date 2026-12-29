@@ -442,3 +442,57 @@ def test_live_session_auto_stop_timer() -> None:
         assert final["remaining_seconds"] is None
     finally:
         mgr.stop()
+
+
+def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
+    """Verify realistic/high_noise unlock >40 events/tick and round-robin workstation OS background logs."""
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    now = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
+    counts: dict[str, int] = {}
+    for prof in ("compact", "realistic", "high_noise"):
+        mgr = LiveSessionManager()
+        try:
+            sink = MemoryRingSink(maxlen=500)
+            mgr.start(
+                spec,
+                ScaleConfig(preset="small", volume_profile=prof, seed=42),
+                sink,
+                tick_seconds=1.0,
+                speed=1.0,
+                use_llm=False,
+            )
+            base_c, bg_c = mgr._compute_tick_counts(now)
+            counts[prof] = base_c + bg_c
+            if prof == "realistic":
+                mgr._tick_once()
+                ep_hosts = {ev.hostname for ev in sink.captured if ev.dst_component == "endpoint" and ev.hostname}
+                srv_hosts = {ev.hostname for ev in sink.captured if ev.dst_component != "endpoint" and ev.hostname}
+                assert len(ep_hosts) >= 3
+                assert len(srv_hosts) >= 2
+        finally:
+            mgr.stop()
+    assert counts["compact"] <= 120
+    assert counts["realistic"] > counts["compact"]
+    assert counts["high_noise"] > counts["realistic"]
+    assert counts["high_noise"] > 140
+
+    # Explicit per-agent rate scales cleanly past legacy 40/140 caps
+    mgr2 = LiveSessionManager()
+    try:
+        mgr2.start(
+            spec,
+            ScaleConfig(preset="small", volume_profile="compact", seed=42),
+            MemoryRingSink(maxlen=100),
+            tick_seconds=1.0,
+            speed=1.0,
+            events_per_agent_per_min=300.0,
+            max_events_per_tick=1500,
+            use_llm=False,
+        )
+        b2, bg2 = mgr2._compute_tick_counts(now)
+        assert b2 + bg2 >= 200
+        st2 = mgr2.status()
+        assert st2["events_per_agent_per_min"] == 300.0
+        assert st2["max_events_per_tick"] == 1500
+    finally:
+        mgr2.stop()

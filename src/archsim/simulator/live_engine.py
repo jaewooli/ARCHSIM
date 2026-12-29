@@ -42,6 +42,7 @@ from archsim.models import (
     MockActor,
     ScaleConfig,
     SecurityEvent,
+    Severity,
     VolumeProfile,
 )
 from archsim.simulator import _apply_defense_outcome, _prepare_simulation_context
@@ -327,6 +328,131 @@ def _synthesize_actor_for_scenario(
     )
 
 
+def _generate_endpoint_bg_event(
+    rng: random.Random,
+    actor: MockActor,
+    ts: datetime,
+    seq: int,
+    seed: int,
+    corporate_domain: str,
+) -> SecurityEvent:
+    """Generate realistic OS-native background telemetry for one corporate workstation agent."""
+    ep = actor.endpoint
+    assert ep is not None
+    os_low = (ep.os_type or "linux").lower()
+    ev_id = f"epbg-{seed}-{seq}-{ep.hostname[-4:]}"
+    base_details: dict[str, Any] = {
+        "os_type": ep.os_type,
+        "os_version": ep.os_version,
+        "edr_vendor": ep.edr_vendor,
+        "dst_instance": ep.hostname,
+        "telemetry_kind": "endpoint_os_background",
+    }
+    if "win" in os_low:
+        pick = seq % 6
+        if pick == 0:
+            src = LogSourceType.EDR_PROCESS
+            event_type = "windows_logon_session"
+            action = "logon"
+            details = {**base_details, "event_id": 4624, "logon_type": 3, "channel": "Security"}
+        elif pick == 1:
+            src = LogSourceType.EDR_PROCESS
+            event_type = "windows_logoff_session"
+            action = "logoff"
+            details = {**base_details, "event_id": 4634, "logon_type": 3, "channel": "Security"}
+        elif pick == 2:
+            proc = rng.choice(("svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"))
+            src = LogSourceType.EDR_PROCESS
+            event_type = "windows_process_create"
+            action = "process_start"
+            details = {
+                **base_details,
+                "event_id": 4688,
+                "process_name": proc,
+                "command_line": f"C:\\Windows\\System32\\{proc}",
+                "channel": "Security",
+            }
+        elif pick == 3:
+            proc = rng.choice(("svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"))
+            src = LogSourceType.EDR_PROCESS
+            event_type = "sysmon_process_create"
+            action = "process_start"
+            details = {
+                **base_details,
+                "event_id": 1,
+                "process_name": proc,
+                "command_line": f"C:\\Windows\\System32\\{proc}",
+                "channel": "Microsoft-Windows-Sysmon/Operational",
+            }
+        elif pick == 4:
+            src = LogSourceType.EDR_NETWORK
+            event_type = "sysmon_network_connect"
+            action = "connect"
+            details = {
+                **base_details,
+                "event_id": 3,
+                "dst_port": 443,
+                "protocol": "tcp",
+                "channel": "Microsoft-Windows-Sysmon/Operational",
+            }
+        else:
+            src = LogSourceType.EDR_DNS
+            event_type = "sysmon_dns_query"
+            action = "dns_query"
+            details = {
+                **base_details,
+                "event_id": 22,
+                "query_name": rng.choice(
+                    (f"portal.{corporate_domain}", f"metrics.{corporate_domain}", "settings-win.data.microsoft.com")
+                ),
+                "channel": "Microsoft-Windows-Sysmon/Operational",
+            }
+        vendor = "microsoft_windows"
+    else:
+        pick = seq % 3
+        if pick == 0:
+            proc = rng.choice(("launchd", "osqueryd")) if "mac" in os_low else rng.choice(("systemd", "cron", "osqueryd"))
+            src = LogSourceType.EDR_PROCESS
+            event_type = "endpoint_daemon_process"
+            action = "process_start"
+            details = {**base_details, "process_name": proc, "command_line": f"/usr/sbin/{proc}"}
+        elif pick == 1:
+            src = LogSourceType.EDR_DNS
+            event_type = "endpoint_dns_query"
+            action = "dns_query"
+            details = {
+                **base_details,
+                "query_name": rng.choice(
+                    ("ocsp.apple.com" if "mac" in os_low else f"ntp.{corporate_domain}", f"metrics.{corporate_domain}")
+                ),
+            }
+        else:
+            src = LogSourceType.EDR_NETWORK
+            event_type = "endpoint_edr_checkin"
+            action = "connect"
+            details = {**base_details, "dst_port": 443, "protocol": "tcp", "domain": f"edr.{corporate_domain}"}
+        vendor = ep.edr_vendor or "crowdstrike"
+
+    return SecurityEvent(
+        event_id=ev_id,
+        timestamp=ts,
+        log_source=src,
+        vendor=vendor,
+        event_type=event_type,
+        action=action,
+        outcome="success",
+        severity=Severity.INFO,
+        actor_id=actor.actor_id,
+        actor_category=actor.category,
+        username=actor.username,
+        src_ip=ep.local_ip,
+        dst_ip=ep.local_ip,
+        dst_component="endpoint",
+        hostname=ep.hostname,
+        details=details,
+    )
+
+
 def _preview_entry(ev: SecurityEvent, strip_labels: bool) -> dict[str, Any]:
     """Build a compact JSON-serializable preview row respecting strip_labels."""
     _, safe_user = sanitize_actor_identity(ev.actor_id, ev.username, strip_labels)
@@ -408,8 +534,12 @@ class LiveSessionManager:
         self._bytes_sent = 0
         self._bg_seq = 0
         self._baseline_seq = 0
+        self._comp_bg_cursor = 0
+        self._ep_bg_cursor = 0
         self._last_error: str | None = None
         self._last_tick_at: str | None = None
+        self._events_per_agent_per_min: float | None = None
+        self._max_events_per_tick: int = 1500
         self._max_duration_minutes: float = 0.0
         self._auto_stop_mono: float | None = None
         self._auto_stopped: bool = False
@@ -423,6 +553,8 @@ class LiveSessionManager:
         speed: float = 1.0,
         tick_seconds: float = 1.0,
         strip_labels: bool = True,
+        events_per_agent_per_min: float | None = None,
+        max_events_per_tick: int = 1500,
         max_duration_minutes: float = 0.0,
         use_llm: bool = False,
         allow_fallback: bool = True,
@@ -435,6 +567,10 @@ class LiveSessionManager:
             raise ValueError("tick_seconds must be > 0.")
         if max_duration_minutes < 0:
             raise ValueError("max_duration_minutes must be >= 0.")
+        if events_per_agent_per_min is not None and events_per_agent_per_min < 0:
+            raise ValueError("events_per_agent_per_min must be >= 0.")
+        if max_events_per_tick < 10:
+            raise ValueError("max_events_per_tick must be >= 10.")
 
         self.stop()
 
@@ -576,8 +712,16 @@ class LiveSessionManager:
             self._bytes_sent = 0
             self._bg_seq = 0
             self._baseline_seq = 0
+            self._comp_bg_cursor = 0
+            self._ep_bg_cursor = 0
             self._last_error = None
             self._last_tick_at = None
+            self._events_per_agent_per_min = (
+                float(events_per_agent_per_min)
+                if events_per_agent_per_min is not None and events_per_agent_per_min > 0
+                else None
+            )
+            self._max_events_per_tick = int(max(10, min(5000, max_events_per_tick)))
             self._max_duration_minutes = float(max_duration_minutes)
             self._auto_stop_mono = (
                 self._started_mono + self._max_duration_minutes * 60.0
@@ -620,19 +764,46 @@ class LiveSessionManager:
                 pass
         return self.status()
 
+    def _effective_active_hosts(self) -> int:
+        sink = self._sink
+        summary_fn = getattr(sink, "agent_summary", None) if sink is not None else None
+        if callable(summary_fn):
+            try:
+                enrolled = int(summary_fn().get("enrolled_count") or 0)
+                if enrolled > 0:
+                    return enrolled
+            except Exception:
+                pass
+        return max(1, len(self._virtual_hosts) or len(self._benign_actors))
+
     def _compute_tick_counts(self, now: datetime) -> tuple[int, int]:
-        """Compute (baseline_count, bg_noise_count) for the current tick."""
+        """Compute (baseline_count, bg_noise_count) from per-agent logs/min * active hosts."""
         cfg = self._cfg
         if cfg is None:
             return 2, 1
-        vol_mult = 0.6 if cfg.volume_profile == VolumeProfile.COMPACT else (
-            1.4 if cfg.volume_profile == VolumeProfile.REALISTIC else 2.6
-        )
-        diurnal = max(0.35, diurnal_hour_weight(now.hour) / 1.5)
-        actor_base = max(1.0, len(self._benign_actors) * 0.12)
-        total = int(round(actor_base * vol_mult * diurnal * max(0.5, min(6.0, self._speed)) * self._tick_seconds))
-        total = max(2, min(40, total))
-        bg_count = max(1, total // 2)
+        active_hosts = self._effective_active_hosts()
+        diurnal = max(0.5, diurnal_hour_weight(now.hour) / 1.3)
+        speed_mult = max(0.25, min(20.0, self._speed))
+        if self._events_per_agent_per_min is not None:
+            epm = self._events_per_agent_per_min
+            max_t = min(self._max_events_per_tick, 5000)
+            min_t = max(2, active_hosts // 8)
+        elif cfg.volume_profile == VolumeProfile.COMPACT:
+            epm = 15.0
+            max_t = min(120, self._max_events_per_tick)
+            min_t = 2
+        elif cfg.volume_profile == VolumeProfile.REALISTIC:
+            epm = 60.0
+            max_t = min(self._max_events_per_tick, 5000)
+            min_t = max(2, active_hosts // 8)
+        else:
+            epm = 240.0
+            max_t = min(self._max_events_per_tick, 5000)
+            min_t = max(2, active_hosts // 8)
+        per_agent_eps = (epm / 60.0) * diurnal * speed_mult
+        raw_total = int(round(active_hosts * per_agent_eps * self._tick_seconds))
+        total = max(min_t, min(max_t, raw_total))
+        bg_count = max(1, int(round(total * 0.55)))
         baseline_count = max(1, total - bg_count)
         return baseline_count, bg_count
 
@@ -774,29 +945,54 @@ class LiveSessionManager:
                     _, processed_item = self._active_responses.evaluate_event(item)
                     batch.append(processed_item)
 
-            # Per-instance background logs rotating across all components
-            noise_comps = [c for c in spec.components if c.log_sources and ctx.instance_pools.get(c.id)]
-            if noise_comps:
-                for _ in range(bg_count):
-                    comp = rng.choice(noise_comps)
-                    pool = ctx.instance_pools[comp.id]
-                    ep = rng.choice(pool)
-                    src = rng.choice(comp.log_sources)
-                    self._bg_seq += 1
-                    bg_ts = now + timedelta(milliseconds=rng.randint(0, 400))
-                    bg_ev = _pick_bg_event(
-                        rng,
-                        comp,
-                        ep,
-                        src,
-                        bg_ts,
-                        self._bg_seq,
-                        cfg.seed,
-                        plan.domain,
-                        len(pool),
-                    )
-                    _, processed_bg = self._active_responses.evaluate_event(bg_ev)
-                    batch.append(processed_bg)
+            # Round-robin background logs across BOTH individual workstation agents and server instances
+            noise_targets: list[tuple[Any, Any]] = []
+            for comp in spec.components:
+                if not comp.log_sources:
+                    continue
+                for ep in ctx.instance_pools.get(comp.id, []):
+                    noise_targets.append((comp, ep))
+            ep_actors = [a for a in self._benign_actors if a.endpoint is not None]
+            if ep_actors and noise_targets:
+                ep_bg_count = max(1, int(round(bg_count * 0.45)))
+                comp_bg_count = max(0, bg_count - ep_bg_count)
+            elif ep_actors:
+                ep_bg_count = bg_count
+                comp_bg_count = 0
+            else:
+                ep_bg_count = 0
+                comp_bg_count = bg_count if noise_targets else 0
+
+            corp_domain = getattr(plan.domain, "corporate_domain", "internal.local")
+            for _ in range(ep_bg_count):
+                ep_actor = ep_actors[self._ep_bg_cursor % len(ep_actors)]
+                self._ep_bg_cursor += 1
+                self._bg_seq += 1
+                ep_ts = now + timedelta(milliseconds=rng.randint(0, 400))
+                ep_ev = _generate_endpoint_bg_event(rng, ep_actor, ep_ts, self._bg_seq, cfg.seed, corp_domain)
+                _, processed_ep = self._active_responses.evaluate_event(ep_ev)
+                batch.append(processed_ep)
+
+            for _ in range(comp_bg_count):
+                comp, ep = noise_targets[self._comp_bg_cursor % len(noise_targets)]
+                self._comp_bg_cursor += 1
+                pool = ctx.instance_pools[comp.id]
+                src = rng.choice(comp.log_sources)
+                self._bg_seq += 1
+                bg_ts = now + timedelta(milliseconds=rng.randint(0, 400))
+                bg_ev = _pick_bg_event(
+                    rng,
+                    comp,
+                    ep,
+                    src,
+                    bg_ts,
+                    self._bg_seq,
+                    cfg.seed,
+                    plan.domain,
+                    len(pool),
+                )
+                _, processed_bg = self._active_responses.evaluate_event(bg_ev)
+                batch.append(processed_bg)
 
             self._last_tick_at = now.isoformat().replace("+00:00", "Z")
 
@@ -804,23 +1000,26 @@ class LiveSessionManager:
         if sink is None or not batch:
             return
         if strip_labels:
+            valid_cats = {c.value for c in ActorCategory}
             ship_batch: list[SecurityEvent] = []
             for ev in batch:
-                clean = ev.model_copy(deep=True)
                 safe_id, safe_user = sanitize_actor_identity(ev.actor_id, ev.username, True)
-                clean.actor_id = safe_id
-                clean.username = safe_user
                 sanitized_cat = sanitize_actor_category(ev.actor_category.value, True)
-                clean.actor_category = (
-                    ActorCategory(sanitized_cat)
-                    if sanitized_cat in {c.value for c in ActorCategory}
-                    else ev.actor_category
+                safe_cat = ActorCategory(sanitized_cat) if sanitized_cat in valid_cats else ev.actor_category
+                safe_corr = sanitize_correlation_id(ev.correlation_id, True) if ev.correlation_id else ev.correlation_id
+                safe_details = sanitize_event_details(ev.details, True, safe_user)
+                ship_batch.append(
+                    ev.model_copy(
+                        update={
+                            "actor_id": safe_id,
+                            "username": safe_user,
+                            "actor_category": safe_cat,
+                            "correlation_id": safe_corr,
+                            "details": safe_details,
+                            "labels": {},
+                        }
+                    )
                 )
-                if clean.correlation_id:
-                    clean.correlation_id = sanitize_correlation_id(clean.correlation_id, True)
-                clean.details = sanitize_event_details(clean.details, True, safe_user)
-                clean.labels = {}
-                ship_batch.append(clean)
         else:
             ship_batch = batch
 
@@ -1152,6 +1351,13 @@ class LiveSessionManager:
                 "failed_events": self._failed_events,
                 "bytes_sent": self._bytes_sent,
                 "events_per_second": eps,
+                "events_per_agent_per_min": self._events_per_agent_per_min,
+                "per_agent_events_per_minute": (
+                    round((eps / max(1, self._effective_active_hosts())) * 60.0, 1)
+                    if self._running
+                    else 0.0
+                ),
+                "max_events_per_tick": self._max_events_per_tick,
                 "queued_attack_steps": len(self._attack_queue),
                 "virtual_host_count": len(self._virtual_hosts),
                 "os_host_count": sum(1 for h in self._virtual_hosts if h.get("collection_role") == "wazuh_agent"),

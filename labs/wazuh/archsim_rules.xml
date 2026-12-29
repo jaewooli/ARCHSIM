@@ -133,6 +133,7 @@
   <rule id="100511" level="10">
     <if_sid>100500</if_sid>
     <field name="win.system.eventID" type="pcre2">^(4688|1)$</field>
+    <field name="severity" type="pcre2">^(medium|high|critical)$</field>
     <match type="pcre2">powershell|encodedcommand|certutil|whoami|mimikatz</match>
     <description>ArchSim: Suspicious Windows process execution detected.</description>
     <mitre>

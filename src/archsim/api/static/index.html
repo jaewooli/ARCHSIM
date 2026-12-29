@@ -359,6 +359,17 @@
                     <option value="0" data-i18n="live.dur_unlimited">Unlimited</option>
                   </select>
                 </div>
+                <div>
+                  <label class="field-label" for="live-epm-per-agent" data-i18n="live.epm_label">Per-Agent Log Rate</label>
+                  <select id="live-epm-per-agent" class="input">
+                    <option value="0" selected data-i18n="live.epm_auto">Auto (by Volume Profile)</option>
+                    <option value="15" data-i18n="live.epm_15">15 /min (Light)</option>
+                    <option value="60" data-i18n="live.epm_60">60 /min (Realistic)</option>
+                    <option value="180" data-i18n="live.epm_180">180 /min (Busy)</option>
+                    <option value="360" data-i18n="live.epm_360">360 /min (High Noise)</option>
+                    <option value="600" data-i18n="live.epm_600">600 /min (Heavy SOC)</option>
+                  </select>
+                </div>
               </div>
               <div id="live-wazuh-agent-fields" class="grid-2 hidden" style="margin-top:8px;">
                 <div>

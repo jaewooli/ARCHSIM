@@ -180,7 +180,7 @@ def create_sec_msg(
     r_val = random.randint(0, 65535) if rand1 is None else (rand1 & 0xFFFF)
     inner = f"{r_val:05d}{global_count:010d}:{local_count:04d}:".encode("ascii") + msg_bytes
     md5_hex = hashlib.md5(inner).hexdigest().encode("ascii")
-    comp = zlib.compress(md5_hex + inner, level=9)
+    comp = zlib.compress(md5_hex + inner, level=1)
 
     cmp_size = len(comp) + 1
     bfsize = (8 - (cmp_size % 8)) % 8
@@ -613,6 +613,7 @@ def reset_wazuh_manager_agents(
                     timeout=2.5,
                 )
                 if probe["ok"]:
+                    time.sleep(2.0)
                     manager_ready = True
                     break
             time.sleep(1.5)
@@ -1052,6 +1053,56 @@ class VirtualWazuhAgent:
         with self._lock:
             self._drain_incoming(wait_seconds=0.0, raise_on_err=False)
         return sent
+
+    def send_messages_batch(self, msgs: list[bytes]) -> int:
+        """Encrypt and transmit multiple messages for this agent, coalescing TCP frames into one sendall."""
+        if not msgs:
+            return 0
+        if len(msgs) == 1 or self.protocol != "tcp":
+            total = 0
+            for m in msgs:
+                total += self._send_raw(m)
+            return total
+        with self._lock:
+            for attempt in range(2):
+                try:
+                    sock = self._ensure_socket()
+                    frames: list[bytes] = []
+                    if self._needs_startup:
+                        sg, sl = self._next_counters()
+                        frames.append(
+                            frame_secure_tcp(
+                                create_sec_msg(self.creds, build_agent_startup_msg(self.agent_version), sg, sl)
+                            )
+                        )
+                        self._needs_startup = False
+                        if attempt == 1:
+                            kg, kl = self._next_counters()
+                            frames.append(
+                                frame_secure_tcp(
+                                    create_sec_msg(
+                                        self.creds,
+                                        build_agent_keepalive_msg(self.creds, self.agent_version),
+                                        kg,
+                                        kl,
+                                    )
+                                )
+                            )
+                    for msg in msgs:
+                        g_cnt, l_cnt = self._next_counters()
+                        frames.append(frame_secure_tcp(create_sec_msg(self.creds, msg, g_cnt, l_cnt)))
+                    payload = b"".join(frames)
+                    sock.sendall(payload)
+                    self.active = True
+                    return len(payload)
+                except OSError as exc:
+                    self._close_socket_unlocked()
+                    if attempt == 1:
+                        self.active = False
+                        raise SinkError(
+                            f"Wazuh agent '{self.creds.name}' batch send failed ({self.manager_host}:{self.port}): {exc}"
+                        ) from exc
+            return 0
 
     def send_module_message(self, msg_bytes: bytes) -> int:
         """Send an agent module message (``d:syscollector``, ``p:sca``, ``8:syscheck``)."""
@@ -1540,6 +1591,10 @@ class WazuhAgentFleetSink(TelemetrySink):
         total_bytes = 0
         failed = 0
         errors: list[str] = []
+        grouped: dict[int, tuple[VirtualWazuhAgent, list[bytes], int, int]] = {}
+        with self._lock:
+            roles_snap = dict(self._agent_roles)
+
         for ev in events:
             agent = self._route_event(ev)
             if agent is None:
@@ -1547,34 +1602,60 @@ class WazuhAgentFleetSink(TelemetrySink):
                 if len(errors) < 5:
                     errors.append("No Wazuh virtual agents provisioned.")
                 continue
-            try:
-                with self._lock:
-                    is_col = self._agent_roles.get(agent.creds.name) == "collector"
-                col_dev = (ev.hostname or ev.dst_component) if is_col else None
-                msg = format_event_for_wazuh_agent(
+            is_col = roles_snap.get(agent.creds.name) == "collector"
+            col_dev = (ev.hostname or ev.dst_component) if is_col else None
+            msg = format_event_for_wazuh_agent(
+                ev,
+                strip_labels=self.strip_labels,
+                collector_device=col_dev,
+            )
+            key = id(agent)
+            if key not in grouped:
+                grouped[key] = (agent, [], 0, 0)
+            ag_ref, msgs_list, ev_cnt, fim_cnt = grouped[key]
+            msgs_list.append(msg)
+            ev_cnt += 1
+            if self.enable_agent_modules and not is_col:
+                fim_msg = build_fim_event_from_security_event(
                     ev,
+                    os_profile=agent.creds.os_profile,
                     strip_labels=self.strip_labels,
-                    collector_device=col_dev,
                 )
-                total_bytes += agent.send_log_message(msg)
-                if self.enable_agent_modules and not is_col:
-                    fim_msg = build_fim_event_from_security_event(
-                        ev,
-                        os_profile=agent.creds.os_profile,
-                        strip_labels=self.strip_labels,
-                    )
-                    if fim_msg is not None:
-                        total_bytes += agent.send_module_message(fim_msg)
-                        with self._lock:
-                            self._fim_events_sent += 1
+                if fim_msg is not None:
+                    msgs_list.append(fim_msg)
+                    fim_cnt += 1
+            grouped[key] = (ag_ref, msgs_list, ev_cnt, fim_cnt)
+
+        fim_sent_delta = 0
+        for agent, msgs_list, ev_cnt, fim_cnt in grouped.values():
+            try:
+                total_bytes += agent.send_messages_batch(msgs_list)
+                fim_sent_delta += fim_cnt
             except SinkError as exc:
-                failed += 1
+                failed += ev_cnt
                 if len(errors) < 5:
                     errors.append(str(exc))
+
+        if fim_sent_delta:
+            with self._lock:
+                self._fim_events_sent += fim_sent_delta
+
+        # Single select() across all active TCP sockets instead of N syscalls
         with self._lock:
             active_agents = list(self._agents)
+        sock_to_agent: dict[socket.socket, VirtualWazuhAgent] = {}
         for ag in active_agents:
-            ag.drain_incoming()
+            if ag.protocol == "tcp" and ag._sock is not None:
+                sock_to_agent[ag._sock] = ag
+        if sock_to_agent:
+            try:
+                ready_socks, _, _ = select.select(list(sock_to_agent.keys()), [], [], 0.0)
+            except (OSError, ValueError):
+                ready_socks = []
+            for rs in ready_socks:
+                target_ag = sock_to_agent.get(rs)
+                if target_ag is not None:
+                    target_ag.drain_incoming()
         return total_bytes, failed, errors
 
     def agent_summary(self) -> dict[str, Any]:

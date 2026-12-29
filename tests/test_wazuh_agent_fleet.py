@@ -1047,6 +1047,19 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
     )
     assert build_fim_event_from_security_event(benign_http_ev, os_profile="linux") is None
 
+    passive_fim_scan = rw_ev.model_copy(
+        update={
+            "event_id": "ev-fim-passive-scan",
+            "log_source": LogSourceType.EDR_FILE,
+            "event_type": "fim_syscheck_scan",
+            "action": "file_read",
+            "outcome": "success",
+            "severity": Severity.INFO,
+            "details": {"file_path": "/etc/passwd"},
+        }
+    )
+    assert build_fim_event_from_security_event(passive_fim_scan, os_profile="linux") is None
+
 
 def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
     """Verify deep modules emit for OS hosts (never collector) and respect enable_agent_modules toggle."""
@@ -1165,5 +1178,72 @@ def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
             all_off_msgs = [b for _, _, _, b in mgr.received]
         assert not any(b.startswith((b"d:syscollector:", b"p:sca:", b"8:syscheck:")) for b in all_off_msgs)
         sink_off.close()
+    finally:
+        mgr.stop()
+
+
+def test_wazuh_fleet_sink_coalesced_tcp_batch_order(tmp_path: Path) -> None:
+    """Verify send_messages_batch coalesces multiple frames per agent with strict monotonic counters."""
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    mgr = _MockWazuhManager(cert_path, key_path)
+    try:
+        sink = WazuhAgentFleetSink(
+            manager_host="127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            agent_scope="os_hosts",
+            enrollment_sync_delay=0.0,
+            keepalive_interval=60.0,
+            enable_agent_modules=False,
+            keystore_dir=tmp_path / "ks_batch",
+        )
+        hosts = [
+            {
+                "component_id": "web_01",
+                "instance_id": "web_01-01",
+                "ip": "10.10.1.10",
+                "fqdn": "web_01-01.internal",
+                "type": "web_app",
+            }
+        ]
+        assert sink.provision_hosts(hosts) == 1
+        ts = dt.datetime(2026, 12, 29, 10, 10, tzinfo=dt.timezone.utc)
+        events = [
+            SecurityEvent(
+                event_id=f"ev-batch-{i}",
+                timestamp=ts,
+                log_source=LogSourceType.HTTP_ACCESS,
+                vendor="nginx",
+                event_type="http_request",
+                action="GET",
+                outcome="success",
+                severity=Severity.INFO,
+                actor_id="cust_1",
+                actor_category=ActorCategory.EXTERNAL_CUSTOMER,
+                username="anonymous",
+                src_ip="203.0.113.10",
+                dst_ip="10.10.1.10",
+                dst_component="web_01",
+                hostname="web_01-01",
+                details={"uri_path": f"/items/{i}", "status_code": 200, "http_method": "GET"},
+            )
+            for i in range(50)
+        ]
+        sent_bytes, failed, errs = sink.send_batch(events)
+        assert sent_bytes > 0 and failed == 0 and not errs
+
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            with mgr._lock:
+                http_msgs = [(g, loc, b) for _, g, loc, b in mgr.received if b"/items/" in b]
+            if len(http_msgs) >= 50:
+                break
+            time.sleep(0.05)
+
+        assert len(http_msgs) == 50
+        counters = [(g, loc) for g, loc, _ in http_msgs]
+        assert counters == sorted(counters)
+        assert len(set(counters)) == 50
+        sink.close()
     finally:
         mgr.stop()
