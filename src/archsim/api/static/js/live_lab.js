@@ -25,6 +25,7 @@
           wa_max_agents: $('live-wa-max-agents').value,
           wa_scope: $('live-wa-scope').value,
           wa_groups: $('live-wa-groups').value,
+          wa_modules: $('live-wa-modules').checked,
           wa_reset_start: $('live-wa-reset-start').checked,
           wa_api_port: $('live-wa-api-port').value,
           wa_api_user: $('live-wa-api-user').value,
@@ -72,6 +73,7 @@
         setVal('live-wa-max-agents', p.wa_max_agents);
         setVal('live-wa-scope', p.wa_scope);
         setVal('live-wa-groups', p.wa_groups);
+        setChk('live-wa-modules', p.wa_modules);
         setChk('live-wa-reset-start', p.wa_reset_start);
         setVal('live-wa-api-port', p.wa_api_port);
         setVal('live-wa-api-user', p.wa_api_user);
@@ -161,7 +163,10 @@
       const sections = [];
 
       if (va && Array.isArray(va.agents) && va.agents.length > 0) {
-        const sumTxt = `SIEM #000: ${siemServers.length} · Active Agents: ${va.active_count || va.enrolled_count}/${va.enrolled_count} · Agentless: ${va.agentless_count || 0}`;
+        let sumTxt = `SIEM #000: ${siemServers.length} · Active Agents: ${va.active_count || va.enrolled_count}/${va.enrolled_count} · Agentless: ${va.agentless_count || 0}`;
+        if (va.agent_modules_enabled) {
+          sumTxt += ` · Syscollector: ${va.syscollector_synced_agents || 0} · SCA: ${va.sca_synced_agents || 0} · FIM: ${va.fim_events_sent || 0}`;
+        }
         sections.push(
           `<div class="muted mono" style="width:100%;font-size:11px;margin-bottom:6px;">${escapeHtml(sumTxt)}</div>`
         );
@@ -567,6 +572,7 @@
         body.max_agents = Number.isNaN(parsedMax) ? 150 : Math.max(0, Math.min(500, parsedMax));
         body.agent_scope = $('live-wa-scope').value || 'os_hosts';
         body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
+        body.enable_agent_modules = $('live-wa-modules').checked;
         if ($('live-wa-reset-start').checked) {
           const apiPw = $('live-wa-api-pass').value;
           const idxPw = $('live-wa-idx-pass').value;

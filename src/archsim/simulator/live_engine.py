@@ -382,8 +382,8 @@ class LiveSessionManager:
         self._rng: random.Random = random.Random(42)
         self._actors: list[MockActor] = []
         self._benign_actors: list[MockActor] = []
-        self._virtual_hosts: list[dict[str, str]] = []
-        self._siem_servers: list[dict[str, str]] = []
+        self._virtual_hosts: list[dict[str, Any]] = []
+        self._siem_servers: list[dict[str, Any]] = []
         self._custom_scenarios: dict[str, CustomAttackScenario] = {}
 
         self._active_responses = ActiveResponseState()
@@ -453,7 +453,15 @@ class LiveSessionManager:
 
         # Build virtual host inventory from component instance pools + individual actor endpoints
         has_actor_endpoints = any(a.endpoint is not None for a in pred.actors)
-        virtual_hosts: list[dict[str, str]] = []
+        ports_by_comp: dict[str, set[int]] = {}
+        for edge in spec.edges:
+            if edge.allowed_ports:
+                bucket = ports_by_comp.setdefault(edge.target, set())
+                for p_num in edge.allowed_ports:
+                    if isinstance(p_num, int) and 1 <= p_num <= 65535:
+                        bucket.add(p_num)
+
+        virtual_hosts: list[dict[str, Any]] = []
         seen_host_ids: set[str] = set()
         def _ip_subnet24(ip_addr: str) -> str:
             parts = ip_addr.strip().split(".")
@@ -465,6 +473,7 @@ class LiveSessionManager:
                 continue
             pool = ctx.instance_pools.get(comp.id, [])
             role = classify_wazuh_collection_role(comp.type.value, comp.vendor)
+            comp_ports = sorted(ports_by_comp.get(comp.id, set()))
             for ep in pool:
                 if ep.instance_id not in seen_host_ids:
                     seen_host_ids.add(ep.instance_id)
@@ -478,6 +487,12 @@ class LiveSessionManager:
                             "vendor": comp.vendor,
                             "collection_role": role,
                             "subnet_cidr": _ip_subnet24(ep.ip_address),
+                            "vulnerabilities": list(comp.vulnerabilities),
+                            "exposure": comp.exposure,
+                            "criticality": comp.criticality or "tier2_standard",
+                            "zone": comp.zone.value,
+                            "metadata": dict(comp.metadata),
+                            "ports": list(comp_ports),
                         }
                     )
         for actor in pred.actors:
@@ -492,6 +507,8 @@ class LiveSessionManager:
                         "fqdn": actor.endpoint.hostname,
                         "type": ep_type,
                         "os_type": actor.endpoint.os_type,
+                        "os_version": actor.endpoint.os_version,
+                        "edr_vendor": actor.endpoint.edr_vendor,
                         "department": actor.department or "General",
                         "actor_category": actor.category.value,
                         "subnet_cidr": _ip_subnet24(actor.endpoint.local_ip),

@@ -6,10 +6,10 @@
 -->
 <group name="archsim,attack_simulation,">
 
-  <!-- 100500: Base parent rule matching ArchSim JSON events from Virtual Agent Fleet -->
+  <!-- 100500: Base parent rule matching ArchSim JSON events from Virtual Agent Fleet & Collector -->
   <rule id="100500" level="0">
     <decoded_as>json</decoded_as>
-    <location>/var/log/archsim</location>
+    <location>/var/log/archsim|/var/log/collector/</location>
     <description>ArchSim: base synthetic security telemetry event.</description>
   </rule>
 

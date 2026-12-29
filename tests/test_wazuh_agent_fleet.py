@@ -5,6 +5,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import importlib
+import json
 import socket
 import ssl
 import struct
@@ -906,3 +907,263 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
         },
     )
     assert r_cl.status_code == 200 and r_cl.json()["logs"]["freed_mb_estimate"] == 11.0 and r_cl.json()["agents"]["deleted_agents"] == 2
+
+
+def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
+    """Verify exact Wazuh 4.9.2 wire schemas for Syscollector, SCA, and FIM deep modules."""
+    from archsim.wazuh_modules import (
+        build_fim_event_from_security_event,
+        build_fim_scan_messages,
+        build_sca_messages,
+        build_syscollector_messages,
+    )
+
+    host_meta = {
+        "component_id": "web_01",
+        "instance_id": "web_01-01",
+        "type": "web_app",
+        "ip": "10.10.1.5",
+        "exposure": "public",
+        "ports": [8443, 443],
+        "vulnerabilities": ["CVE-2021-44228", "CVE-2024-6387"],
+        "metadata": {"imds_v1": True, "mfa_enforced": False, "ssh_password_auth": True},
+    }
+
+    # 1. Syscollector DBSync messages cover all 7 tables + CVEs + edge ports
+    sc_msgs = build_syscollector_messages(host_meta, "linux", "10.10.1.5", "web_01-01", now_epoch=1700000000)
+    assert sc_msgs
+    tables: set[str] = set()
+    pkg_versions: dict[str, str] = {}
+    ports_seen: set[int] = set()
+    for raw in sc_msgs:
+        txt = raw.decode("utf-8")
+        assert txt.startswith("d:syscollector:")
+        obj = json.loads(txt[len("d:syscollector:") :])
+        assert obj["operation"] == "INSERTED"
+        assert obj["type"].startswith("dbsync_")
+        tables.add(obj["type"])
+        data = obj["data"]
+        assert isinstance(data.get("checksum"), str) and len(data["checksum"]) == 40
+        if obj["type"] == "dbsync_packages":
+            pkg_versions[data["name"]] = data["version"]
+            assert data["format"] == "deb"
+            assert len(data["item_id"]) == 40
+        elif obj["type"] == "dbsync_ports":
+            ports_seen.add(int(data["local_port"]))
+        elif obj["type"] == "dbsync_network_address":
+            assert data["proto"] == 0 and data["address"] == "10.10.1.5"
+
+    assert tables == {
+        "dbsync_osinfo",
+        "dbsync_hwinfo",
+        "dbsync_network_iface",
+        "dbsync_network_address",
+        "dbsync_ports",
+        "dbsync_packages",
+        "dbsync_processes",
+    }
+    assert pkg_versions.get("log4j-core") == "2.14.1"
+    assert pkg_versions.get("openssh-server") == "1:8.9p1-3ubuntu0.6"
+    assert 8443 in ports_seen and 443 in ports_seen
+
+    # 2. SCA CIS policy reflects misconfigurations vs hardened host
+    sca_vuln = build_sca_messages(host_meta, "linux", "web_01-01", now_epoch=1700000000)
+    sca_hard = build_sca_messages(
+        {"component_id": "app_ok", "instance_id": "app_ok-01", "type": "web_app", "exposure": "internal", "vulnerabilities": [], "metadata": {}},
+        "windows",
+        "app_ok-01",
+        now_epoch=1700000000,
+    )
+    assert len(sca_vuln) == 7  # 6 checks + 1 summary
+    checks_v = [json.loads(m.decode()[6:]) for m in sca_vuln[:-1]]
+    sum_v = json.loads(sca_vuln[-1].decode()[6:])
+    sum_h = json.loads(sca_hard[-1].decode()[6:])
+    assert sum_v["type"] == "summary" and sum_v["scan_id"] > 0
+    assert all(c["type"] == "check" and c["id"] > 0 and c["check"]["id"] > 0 for c in checks_v)
+    assert sum_v["failed"] >= 4
+    assert sum_v["score"] < sum_h["score"]
+    assert sum_h["policy_id"] == "cis_win11_enterprise" and sum_h["score"] == 100
+
+    # 3. FIM scan markers & real-time events
+    scan_msgs = build_fim_scan_messages(now_epoch=1700000000)
+    assert len(scan_msgs) == 2
+    assert json.loads(scan_msgs[0].decode()[len("8:syscheck:") :])["type"] == "scan_start"
+    assert json.loads(scan_msgs[1].decode()[len("8:syscheck:") :])["type"] == "scan_end"
+
+    ts = dt.datetime(2026, 12, 29, 10, 0, tzinfo=dt.timezone.utc)
+    rw_ev = SecurityEvent(
+        event_id="ev-fim-rw",
+        timestamp=ts,
+        log_source=LogSourceType.EDR_FILE,
+        vendor="crowdstrike",
+        event_type="ransomware_mass_encrypt",
+        action="file_modify",
+        outcome="alert",
+        severity=Severity.CRITICAL,
+        actor_id="insider_threat_alice",
+        actor_category=ActorCategory.INSIDER_THREAT,
+        username="insider_threat_alice",
+        src_ip="10.20.1.5",
+        dst_ip="10.20.1.5",
+        dst_component="endpoint",
+        hostname="WS-FIN-01",
+        details={"file_path": "C:\\Shared\\q4.xlsx.locked"},
+    )
+    fim_raw = build_fim_event_from_security_event(rw_ev, os_profile="windows", strip_labels=True)
+    assert fim_raw is not None
+    fim_txt = fim_raw.decode("utf-8")
+    assert fim_txt.startswith("8:syscheck:")
+    fim_obj = json.loads(fim_txt[len("8:syscheck:") :])
+    assert fim_obj["type"] == "event"
+    fdata = fim_obj["data"]
+    assert fdata["path"] == "C:\\Shared\\q4.xlsx.locked"
+    assert fdata["mode"] == "realtime" and fdata["type"] == "modified"
+    assert "hash_md5" in fdata["attributes"] and "hash_sha1" in fdata["attributes"] and "hash_sha256" in fdata["attributes"]
+    assert "old_attributes" in fdata and "changed_attributes" in fdata
+    assert not has_leak_marker(fdata["attributes"]["user_name"])
+
+    webshell_ev = rw_ev.model_copy(
+        update={
+            "event_id": "ev-fim-ws",
+            "log_source": LogSourceType.HTTP_ACCESS,
+            "event_type": "webshell_upload",
+            "action": "create",
+            "details": {},
+        }
+    )
+    ws_raw = build_fim_event_from_security_event(webshell_ev, os_profile="linux", strip_labels=True)
+    assert ws_raw is not None
+    ws_data = json.loads(ws_raw.decode()[len("8:syscheck:") :])["data"]
+    assert ws_data["type"] == "added" and ws_data["path"].endswith("shell.php")
+
+    benign_http_ev = rw_ev.model_copy(
+        update={
+            "event_id": "ev-http-ok",
+            "log_source": LogSourceType.HTTP_ACCESS,
+            "event_type": "http_request",
+            "action": "GET",
+            "details": {"uri": "/healthz"},
+        }
+    )
+    assert build_fim_event_from_security_event(benign_http_ev, os_profile="linux") is None
+
+
+def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
+    """Verify deep modules emit for OS hosts (never collector) and respect enable_agent_modules toggle."""
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    mgr = _MockWazuhManager(cert_path, key_path)
+    hosts = [
+        {
+            "component_id": "web_01",
+            "instance_id": "web_01-01",
+            "ip": "10.10.1.10",
+            "fqdn": "web_01-01.internal",
+            "type": "web_app",
+            "vulnerabilities": ["CVE-2021-44228"],
+            "ports": [443, 8443],
+            "metadata": {"imds_v1": True},
+        },
+        {
+            "component_id": "edge_waf",
+            "instance_id": "edge_waf-01",
+            "ip": "10.0.0.5",
+            "fqdn": "waf.internal",
+            "type": "waf",
+        },
+    ]
+    ts = dt.datetime(2026, 12, 29, 10, 5, tzinfo=dt.timezone.utc)
+    fim_ev = SecurityEvent(
+        event_id="ev-mod-fim-1",
+        timestamp=ts,
+        log_source=LogSourceType.EDR_FILE,
+        vendor="crowdstrike",
+        event_type="ransomware_file_encrypt",
+        action="file_modify",
+        outcome="alert",
+        severity=Severity.CRITICAL,
+        actor_id="ext_1",
+        actor_category=ActorCategory.COMPROMISED_ENDPOINT,
+        username="bob",
+        src_ip="10.10.1.10",
+        dst_ip="10.10.1.10",
+        dst_component="web_01",
+        hostname="web_01-01",
+        details={"file_path": "/etc/passwd"},
+    )
+    try:
+        # Mode A: enable_agent_modules=True
+        sink_on = WazuhAgentFleetSink(
+            manager_host="127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            agent_scope="os_hosts",
+            enrollment_sync_delay=0.0,
+            keepalive_interval=60.0,
+            enable_agent_modules=True,
+            keystore_dir=tmp_path / "ks_mod_on",
+        )
+        assert sink_on.provision_hosts(hosts) == 2  # web_01-01 + archsim-log-collector
+        on_summary = sink_on.agent_summary()
+        col_id = on_summary["collector_agent"]["id"]
+        os_id = next(a["id"] for a in on_summary["agents"] if a["name"] == "web_01-01")
+        assert on_summary["agent_modules_enabled"] is True
+        assert on_summary["syscollector_synced_agents"] == 1
+        assert on_summary["sca_synced_agents"] == 1
+
+        # Wait briefly for mock manager to ingest TCP frames
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            with mgr._lock:
+                os_msgs = [b for aid, _, _, b in mgr.received if aid == os_id]
+            if any(b.startswith(b"d:syscollector:") for b in os_msgs) and any(b.startswith(b"p:sca:") for b in os_msgs) and any(b.startswith(b"8:syscheck:") for b in os_msgs):
+                break
+            time.sleep(0.05)
+
+        _, failed, errs = sink_on.send_batch([fim_ev])
+        assert failed == 0 and not errs
+        assert sink_on.agent_summary()["fim_events_sent"] == 1
+
+        deadline = time.monotonic() + 3.0
+        while time.monotonic() < deadline:
+            with mgr._lock:
+                os_msgs = [b for aid, _, _, b in mgr.received if aid == os_id]
+                col_msgs = [b for aid, _, _, b in mgr.received if aid == col_id]
+            if any(b.startswith(b'8:syscheck:{"type": "event"') for b in os_msgs):
+                break
+            time.sleep(0.05)
+
+        assert any(b.startswith(b"d:syscollector:") for b in os_msgs)
+        assert any(b.startswith(b"p:sca:") for b in os_msgs)
+        assert any(b.startswith(b'8:syscheck:{"type": "event"') for b in os_msgs)
+        # Collector agent must NEVER receive OS-level deep modules
+        assert not any(b.startswith((b"d:syscollector:", b"p:sca:", b"8:syscheck:")) for b in col_msgs)
+        sink_on.close()
+
+        # Mode B: enable_agent_modules=False sends zero module frames
+        with mgr._lock:
+            mgr.received.clear()
+        sink_off = WazuhAgentFleetSink(
+            manager_host="127.0.0.1",
+            port=mgr.remoted_port,
+            auth_port=mgr.auth_port,
+            agent_scope="os_hosts",
+            enrollment_sync_delay=0.0,
+            keepalive_interval=60.0,
+            enable_agent_modules=False,
+            keystore_dir=tmp_path / "ks_mod_off",
+        )
+        assert sink_off.provision_hosts(hosts) == 2
+        _, failed2, _ = sink_off.send_batch([fim_ev])
+        assert failed2 == 0
+        off_summary = sink_off.agent_summary()
+        assert off_summary["agent_modules_enabled"] is False
+        assert off_summary["syscollector_synced_agents"] == 0
+        assert off_summary["sca_synced_agents"] == 0
+        assert off_summary["fim_events_sent"] == 0
+        time.sleep(0.2)
+        with mgr._lock:
+            all_off_msgs = [b for _, _, _, b in mgr.received]
+        assert not any(b.startswith((b"d:syscollector:", b"p:sca:", b"8:syscheck:")) for b in all_off_msgs)
+        sink_off.close()
+    finally:
+        mgr.stop()

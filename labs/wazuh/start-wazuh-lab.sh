@@ -7,6 +7,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 ARCH_FILE="${1:-$ROOT_DIR/examples/enterprise_saas.yaml}"
 LAB_DIR="$ROOT_DIR/labs/wazuh/.wazuh-docker"
 SINGLE_DIR="$LAB_DIR/single-node"
+DISABLE_VULN_DETECTION="${DISABLE_VULN_DETECTION:-1}"
 
 if ! command -v docker >/dev/null 2>&1; then
   echo "ERROR: 'docker' not found in PATH." >&2
@@ -43,15 +44,24 @@ docker cp "$ROOT_DIR/labs/wazuh/archsim_rules.xml" "$MGR_CONTAINER:/var/ossec/et
 docker cp "$TMP_GEN" "$MGR_CONTAINER:/var/ossec/etc/rules/z_archsim_generated_rules.xml"
 docker cp "$ROOT_DIR/labs/wazuh/archsim-active-response.sh" "$MGR_CONTAINER:/var/ossec/active-response/bin/archsim-active-response.sh"
 
-docker exec "$MGR_CONTAINER" bash -c '
+docker exec -e DISABLE_VULN_DETECTION="$DISABLE_VULN_DETECTION" "$MGR_CONTAINER" bash -c '
   chown root:wazuh /var/ossec/etc/rules/archsim_rules.xml /var/ossec/etc/rules/z_archsim_generated_rules.xml /var/ossec/active-response/bin/archsim-active-response.sh
   chmod 660 /var/ossec/etc/rules/archsim_rules.xml /var/ossec/etc/rules/z_archsim_generated_rules.xml
   chmod 750 /var/ossec/active-response/bin/archsim-active-response.sh
   /var/ossec/bin/agent_groups -a -g archsim -q || true
   python3 - <<PY
+import os
+import re
 from pathlib import Path
 p = Path("/var/ossec/etc/ossec.conf")
 txt = p.read_text(encoding="utf-8")
+if os.environ.get("DISABLE_VULN_DETECTION", "1") == "1":
+    txt = re.sub(
+        r"(<vulnerability-detection>[\s\S]*?<enabled>)yes(</enabled>)",
+        r"\1no\2",
+        txt,
+        count=1,
+    )
 if "<!-- ARCHSIM_NATIVE_AR -->" not in txt:
     block = """
   <!-- ARCHSIM_NATIVE_AR -->
@@ -62,7 +72,8 @@ if "<!-- ARCHSIM_NATIVE_AR -->" not in txt:
     <timeout>300</timeout>
   </active-response>
 </ossec_config>"""
-    p.write_text(txt.replace("</ossec_config>", block, 1), encoding="utf-8")
+    txt = txt.replace("</ossec_config>", block, 1)
+p.write_text(txt, encoding="utf-8")
 PY
   /var/ossec/bin/wazuh-analysisd -t
   /var/ossec/bin/wazuh-control restart
@@ -70,3 +81,4 @@ PY
 
 echo "DONE! Wazuh Dashboard: https://localhost:8443 (admin / SecretPassword)"
 echo "Connect ArchSim Live SIEM Lab -> Wazuh Virtual Agent Fleet (127.0.0.1:1514, authd 1515, group: archsim)."
+echo "Tip: vulnerability-detection is disabled by default (DISABLE_VULN_DETECTION=1) to prevent ~55GB CVE feed disk spikes. Set DISABLE_VULN_DETECTION=0 to match ArchSim Syscollector inventory against live CVEs."

@@ -312,7 +312,7 @@ def _render_wazuh_xml(
             [
                 f'  <rule id="{base_rule_id}" level="0">',
                 "    <decoded_as>json</decoded_as>",
-                "    <location>/var/log/archsim</location>",
+                "    <location>/var/log/archsim|/var/log/collector/</location>",
                 f"    <description>ArchSim ({safe_arch}): base synthetic telemetry parent rule.</description>",
                 "  </rule>",
                 "",
@@ -324,12 +324,12 @@ def _render_wazuh_xml(
         lines.append(f'  <rule id="{xml_escape(r.rule_id)}" level="{r.wazuh_level}">')
         if r.log_source in ("waf", "http_access"):
             lines.append("    <decoded_as>web-accesslog</decoded_as>")
-            lines.append("    <location>/var/log/nginx/access.log</location>")
+            lines.append("    <location>/var/log/nginx/access.log|nginx-access.log</location>")
         elif r.log_source == "firewall":
-            lines.append("    <location>/var/log/paloalto.log</location>")
+            lines.append("    <location>paloalto.log</location>")
         elif r.log_source == "ssh_auth":
             lines.append("    <decoded_as>sshd</decoded_as>")
-            lines.append("    <location>/var/log/auth.log</location>")
+            lines.append("    <location>auth.log</location>")
         else:
             src_re = f"^{re.escape(r.log_source)}$"
             lines.append(f"    <if_sid>{effective_parent}</if_sid>")

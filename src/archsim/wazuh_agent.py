@@ -51,6 +51,12 @@ from archsim.guardrails import (
 )
 from archsim.models import LogSourceType, SecurityEvent
 from archsim.sinks import SinkError, TelemetrySink
+from archsim.wazuh_modules import (
+    build_fim_event_from_security_event,
+    build_fim_scan_messages,
+    build_sca_messages,
+    build_syscollector_messages,
+)
 
 WAZUH_AES_IV = b"FEDCBA0987654321"
 _CONTROL_HEADER = b"#!-"
@@ -1047,6 +1053,13 @@ class VirtualWazuhAgent:
             self._drain_incoming(wait_seconds=0.0, raise_on_err=False)
         return sent
 
+    def send_module_message(self, msg_bytes: bytes) -> int:
+        """Send an agent module message (``d:syscollector``, ``p:sca``, ``8:syscheck``)."""
+        sent = self._send_raw(msg_bytes)
+        with self._lock:
+            self._drain_incoming(wait_seconds=0.0, raise_on_err=False)
+        return sent
+
     def shutdown(self) -> None:
         with self._lock:
             if self._sock is not None:
@@ -1094,6 +1107,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         verify_tls: bool = False,
         timeout_seconds: float = 5.0,
         enrollment_sync_delay: float = 3.5,
+        enable_agent_modules: bool = True,
         keystore_dir: Path | None = None,
         on_active_response: Callable[[str, str, str], None] | None = None,
     ) -> None:
@@ -1119,6 +1133,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         self.verify_tls = verify_tls
         self.timeout_seconds = timeout_seconds
         self.enrollment_sync_delay = max(0.0, enrollment_sync_delay)
+        self.enable_agent_modules = enable_agent_modules
         self._on_active_response = on_active_response
 
         self._keystore = WazuhKeyStore(self.manager_host, self.auth_port, base_dir=keystore_dir)
@@ -1127,11 +1142,14 @@ class WazuhAgentFleetSink(TelemetrySink):
         self._by_key: dict[str, VirtualWazuhAgent] = {}
         self._agent_roles: dict[str, str] = {}
         self._agent_meta: dict[str, dict[str, str]] = {}
-        self._siem_managers: list[dict[str, str]] = []
-        self._agentless_sources: list[dict[str, str]] = []
+        self._siem_managers: list[dict[str, Any]] = []
+        self._agentless_sources: list[dict[str, Any]] = []
         self._collector_agent_name: str | None = None
         self._total_os_hosts_available: int = 0
         self._os_host_count: int = 0
+        self._syscollector_synced_agents: int = 0
+        self._sca_synced_agents: int = 0
+        self._fim_events_sent: int = 0
         self._stop_event = threading.Event()
         self._ka_thread: threading.Thread | None = None
 
@@ -1142,14 +1160,14 @@ class WazuhAgentFleetSink(TelemetrySink):
             for agent in self._agents:
                 agent.on_active_response = callback
 
-    def provision_hosts(self, virtual_hosts: list[dict[str, str]]) -> int:
+    def provision_hosts(self, virtual_hosts: list[dict[str, Any]]) -> int:
         """Enroll (or reload from keystore) virtual hosts, send startup/keepalive, and start keepalive thread."""
-        siem_managers: list[dict[str, str]] = []
-        os_hosts: list[dict[str, str]] = []
-        agentless_hosts: list[dict[str, str]] = []
+        siem_managers: list[dict[str, Any]] = []
+        os_hosts: list[dict[str, Any]] = []
+        agentless_hosts: list[dict[str, Any]] = []
 
         for host_meta in virtual_hosts:
-            role = classify_wazuh_collection_role(host_meta.get("type") or "", host_meta.get("vendor"))
+            role = classify_wazuh_collection_role(str(host_meta.get("type") or ""), host_meta.get("vendor"))
             if role == "siem_manager":
                 siem_managers.append(host_meta)
             elif role == "wazuh_agent":
@@ -1158,25 +1176,25 @@ class WazuhAgentFleetSink(TelemetrySink):
                 agentless_hosts.append(host_meta)
 
         cap = MAX_WAZUH_VIRTUAL_AGENTS if self.max_agents <= 0 else self.max_agents
-        collector_meta: dict[str, str] | None = None
+        collector_meta: dict[str, Any] | None = None
         collector_groups: str | None = None
 
         if self.agent_scope == "all_assets":
-            selected: list[dict[str, str]] = (os_hosts + agentless_hosts)[:cap]
-            enrolled_agentless: list[dict[str, str]] = []
+            selected: list[dict[str, Any]] = (os_hosts + agentless_hosts)[:cap]
+            enrolled_agentless: list[dict[str, Any]] = []
         else:
             needs_collector = bool(agentless_hosts)
             os_budget = max(0, cap - 1) if (needs_collector and cap > 1) else cap
             if len(os_hosts) > os_budget:
                 # Keep all OS infrastructure servers first, then stratified-sample PCs round-robin by dept
-                servers = [h for h in os_hosts if not (h.get("type") or "").lower().startswith("endpoint:")]
-                endpoints = [h for h in os_hosts if (h.get("type") or "").lower().startswith("endpoint:")]
+                servers = [h for h in os_hosts if not str(h.get("type") or "").lower().startswith("endpoint:")]
+                endpoints = [h for h in os_hosts if str(h.get("type") or "").lower().startswith("endpoint:")]
                 selected = list(servers[:os_budget])
                 rem = max(0, os_budget - len(selected))
                 if rem > 0 and endpoints:
-                    buckets: dict[str, list[dict[str, str]]] = {}
+                    buckets: dict[str, list[dict[str, Any]]] = {}
                     for ep_m in endpoints:
-                        bkey = ep_m.get("department") or ep_m.get("actor_category") or "General"
+                        bkey = str(ep_m.get("department") or ep_m.get("actor_category") or "General")
                         buckets.setdefault(bkey, []).append(ep_m)
                     ordered_keys = sorted(buckets.keys())
                     round_idx = 0
@@ -1223,7 +1241,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         by_key: dict[str, VirtualWazuhAgent] = {}
         agent_roles: dict[str, str] = {}
         agent_meta_map: dict[str, dict[str, str]] = {}
-        prepared: list[tuple[dict[str, str], str, str, WazuhAgentCredentials, str]] = []
+        prepared: list[tuple[dict[str, Any], str, str, WazuhAgentCredentials, str]] = []
         to_enroll: list[tuple[int, str, str | None]] = []
         seen_names: set[str] = set()
         enrolled_new = False
@@ -1304,8 +1322,10 @@ class WazuhAgentFleetSink(TelemetrySink):
                 self._keystore.save()
                 time.sleep(self.enrollment_sync_delay)
 
-            # Phase 2: connect all agents to remoted (1514) concurrently and send startup + keepalive
-            def _connect_one(item: tuple[dict[str, str], str, str, WazuhAgentCredentials, str]) -> tuple[dict[str, str], str, str, str, VirtualWazuhAgent]:
+            # Phase 2: connect all agents to remoted (1514) concurrently and send startup + keepalive (+ deep modules)
+            def _connect_one(
+                item: tuple[dict[str, Any], str, str, WazuhAgentCredentials, str],
+            ) -> tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool]:
                 host_meta, raw_name, clean_name, creds, role_label = item
                 agent = VirtualWazuhAgent(
                     creds,
@@ -1316,6 +1336,8 @@ class WazuhAgentFleetSink(TelemetrySink):
                     timeout_seconds=self.timeout_seconds,
                     on_active_response=self._on_active_response,
                 )
+                sc_ok = False
+                sca_ok = False
                 try:
                     agent.connect_and_startup()
                     # If newly enrolled agent's TCP socket was closed by remoted before keyupdate_interval reloaded
@@ -1327,12 +1349,41 @@ class WazuhAgentFleetSink(TelemetrySink):
                             time.sleep(2.5)
                             agent.connect_and_startup()
                     agent.send_keepalive()
+                    if self.enable_agent_modules and role_label == "wazuh_agent":
+                        try:
+                            for sc_msg in build_syscollector_messages(
+                                host_meta,
+                                creds.os_profile,
+                                creds.virtual_ip,
+                                creds.name,
+                            ):
+                                agent.send_module_message(sc_msg)
+                            sc_ok = True
+                        except Exception:
+                            sc_ok = False
+                        try:
+                            for sca_msg in build_sca_messages(
+                                host_meta,
+                                creds.os_profile,
+                                creds.name,
+                            ):
+                                agent.send_module_message(sca_msg)
+                            sca_ok = True
+                        except Exception:
+                            sca_ok = False
+                        try:
+                            for fim_msg in build_fim_scan_messages():
+                                agent.send_module_message(fim_msg)
+                        except Exception:
+                            pass
                 except Exception:
                     agent.shutdown()
                     raise
-                return host_meta, raw_name, clean_name, role_label, agent
+                return host_meta, raw_name, clean_name, role_label, agent, sc_ok, sca_ok
 
-            connected_results: list[tuple[dict[str, str], str, str, str, VirtualWazuhAgent] | None] = [None] * len(prepared)
+            connected_results: list[
+                tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool] | None
+            ] = [None] * len(prepared)
             if prepared:
                 workers2 = min(12, len(prepared))
                 with ThreadPoolExecutor(max_workers=workers2) as pool:
@@ -1350,11 +1401,17 @@ class WazuhAgentFleetSink(TelemetrySink):
 
             collector_agent: VirtualWazuhAgent | None = None
             os_enrolled_count = 0
+            sc_synced_count = 0
+            sca_synced_count = 0
             ordered_agents: list[VirtualWazuhAgent] = []
             for conn_item in connected_results:
                 if conn_item is None:
                     continue
-                host_meta, raw_name, clean_name, item_role, agent = conn_item
+                host_meta, raw_name, clean_name, item_role, agent, sc_ok, sca_ok = conn_item
+                if sc_ok:
+                    sc_synced_count += 1
+                if sca_ok:
+                    sca_synced_count += 1
                 ordered_agents.append(agent)
                 agent_roles[clean_name] = item_role
                 ip_parts = (agent.creds.virtual_ip or "").split(".")
@@ -1364,10 +1421,10 @@ class WazuhAgentFleetSink(TelemetrySink):
                     else ""
                 )
                 agent_meta_map[clean_name] = {
-                    "department": host_meta.get("department") or "",
-                    "subnet": host_meta.get("subnet_cidr") or sn_default,
-                    "component_id": host_meta.get("component_id") or "",
-                    "type": host_meta.get("type") or "",
+                    "department": str(host_meta.get("department") or ""),
+                    "subnet": str(host_meta.get("subnet_cidr") or sn_default),
+                    "component_id": str(host_meta.get("component_id") or ""),
+                    "type": str(host_meta.get("type") or ""),
                 }
                 if item_role == "collector":
                     collector_agent = agent
@@ -1377,9 +1434,9 @@ class WazuhAgentFleetSink(TelemetrySink):
                 for alias in (
                     raw_name,
                     clean_name,
-                    host_meta.get("instance_id") or "",
-                    host_meta.get("fqdn") or "",
-                    host_meta.get("component_id") or "",
+                    str(host_meta.get("instance_id") or ""),
+                    str(host_meta.get("fqdn") or ""),
+                    str(host_meta.get("component_id") or ""),
                 ):
                     if alias and alias not in by_key:
                         by_key[alias] = agent
@@ -1389,9 +1446,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             if collector_agent is not None:
                 for al_meta in enrolled_agentless:
                     for alias in (
-                        al_meta.get("instance_id") or "",
-                        al_meta.get("fqdn") or "",
-                        al_meta.get("component_id") or "",
+                        str(al_meta.get("instance_id") or ""),
+                        str(al_meta.get("fqdn") or ""),
+                        str(al_meta.get("component_id") or ""),
                     ):
                         if alias and alias not in by_key:
                             by_key[alias] = collector_agent
@@ -1412,9 +1469,12 @@ class WazuhAgentFleetSink(TelemetrySink):
             self._agent_meta = agent_meta_map
             self._siem_managers = list(siem_managers)
             self._agentless_sources = list(enrolled_agentless)
-            self._collector_agent_name = collector_meta["instance_id"] if collector_meta is not None else None
+            self._collector_agent_name = str(collector_meta["instance_id"]) if collector_meta is not None else None
             self._total_os_hosts_available = len(os_hosts)
             self._os_host_count = os_enrolled_count
+            self._syscollector_synced_agents = sc_synced_count
+            self._sca_synced_agents = sca_synced_count
+            self._fim_events_sent = 0
             self._stop_event = threading.Event()
             if self._ka_thread is None or not self._ka_thread.is_alive():
                 self._ka_thread = threading.Thread(
@@ -1497,6 +1557,16 @@ class WazuhAgentFleetSink(TelemetrySink):
                     collector_device=col_dev,
                 )
                 total_bytes += agent.send_log_message(msg)
+                if self.enable_agent_modules and not is_col:
+                    fim_msg = build_fim_event_from_security_event(
+                        ev,
+                        os_profile=agent.creds.os_profile,
+                        strip_labels=self.strip_labels,
+                    )
+                    if fim_msg is not None:
+                        total_bytes += agent.send_module_message(fim_msg)
+                        with self._lock:
+                            self._fim_events_sent += 1
             except SinkError as exc:
                 failed += 1
                 if len(errors) < 5:
@@ -1517,6 +1587,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             collector_name = self._collector_agent_name
             total_os_avail = self._total_os_hosts_available
             os_count = self._os_host_count
+            sc_synced = self._syscollector_synced_agents
+            sca_synced = self._sca_synced_agents
+            fim_sent = self._fim_events_sent
         collector_info: dict[str, Any] | None = None
         if collector_name:
             col_ag = next((a for a in agents if a.creds.name == collector_name), None)
@@ -1542,6 +1615,10 @@ class WazuhAgentFleetSink(TelemetrySink):
             "agentless_sources": agentless_sources[:80],
             "os_host_count": os_count,
             "total_os_hosts_available": total_os_avail,
+            "agent_modules_enabled": self.enable_agent_modules,
+            "syscollector_synced_agents": sc_synced,
+            "sca_synced_agents": sca_synced,
+            "fim_events_sent": fim_sent,
             "agents": [
                 {
                     "id": a.creds.agent_id,

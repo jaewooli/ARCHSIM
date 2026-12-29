@@ -623,6 +623,11 @@ def cmd_live(
         help="Wazuh collection mode: os_hosts (realistic: OS hosts + 1 collector) | all_assets (enroll network/cloud devices too).",
     ),
     agent_version: str = typer.Option("v4.9.2", "--agent-version", help="Reported Wazuh agent version."),
+    agent_modules: bool = typer.Option(
+        True,
+        "--agent-modules/--no-agent-modules",
+        help="Emit Wazuh agent deep modules (Syscollector inventory, FIM, SCA) for OS hosts.",
+    ),
     reset_agents: bool = typer.Option(False, "--reset-agents", help="Delete all existing Wazuh agents and restart manager so IDs reset to 001."),
     api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port (for --reset-agents)."),
     api_username: str = typer.Option("wazuh-wui", "--api-username", help="Wazuh Manager API username."),
@@ -719,6 +724,7 @@ def cmd_live(
                 agent_scope=agent_scope,
                 strip_labels=strip_labels,
                 verify_tls=not insecure,
+                enable_agent_modules=agent_modules,
             )
         else:
             default_fmt: ExportFormat = "wazuh" if sink in ("syslog-udp", "syslog-tcp") else "ocsf"

@@ -59,7 +59,15 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
    - 각 에이전트에는 고유 `id` (`001`~), `name`, 가상 `ip` (`#"_agent_ip":...`)가 부여됩니다.
 2. **Threat Hunting / Events**: `agent.name`별로 실제 웹(`nginx`), 방화벽(`paloalto`), SSH(`sshd`), Windows JSON(`/var/log/archsim-win.json`), 일반 JSON(`/var/log/archsim.json`) 로그가 실시간으로 수집됩니다.
    - Windows JSON 텔레메트리는 Wazuh reserved `EventChannel`(XML 전용)과 충돌하지 않도록 `1:/var/log/archsim-win.json:` 경로로 전송됩니다.
-3. **키 캐시 & 재연결**: 발급된 키와 RIDS 카운터는 `~/.archsim/wazuh_agents/<host>_<auth_port>.json` (`0600`)에 자동 저장되어 재시작 시 중복 등록 없이 바로 재연결됩니다.
+   - 기본 `archsim_rules.xml` (`100500`) 및 `archsim rules` 생성 룰은 `/var/log/archsim`뿐 아니라 `archsim-log-collector` 전달 경로(`/var/log/collector/<장비명>/...`)도 모두 매칭합니다.
+3. **가상 에이전트 심층 모듈 (`Syscollector` · `FIM` · `SCA`, 기본 ON)**:
+   - OS 호스트 에이전트(`archsim-log-collector` 제외)는 연결 시 `d:syscollector:` DBSync 7종 테이블(OS/하드웨어/인터페이스/IP/오픈 포트/패키지+CVE 매핑/프로세스), `p:sca:` CIS 벤치마크 체크·요약(자산 설정 오류·취약점 반영), `8:syscheck:` FIM 스캔 마커를 전송합니다.
+   - 스트리밍 중 `edr_file` 또는 랜섬웨어/웹쉘/`/etc/passwd` 변조 이벤트가 발생하면 실시간 `8:syscheck:` FIM `added`/`modified`/`deleted` 이벤트(MD5/SHA1/SHA256 해시 포함)도 함께 전송됩니다.
+   - CLI `--no-agent-modules` 또는 대시보드 **Emit Agent Modules** 체크박스로 비활성화할 수 있습니다.
+4. **디스크 보호 (`DISABLE_VULN_DETECTION`)**:
+   - `labs/wazuh/start-wazuh-lab.sh`는 로컬 실습 디스크 폭증(~55GB RocksDB CVE 피드 스파이크)을 막기 위해 기본적으로 `DISABLE_VULN_DETECTION=1`로 `<vulnerability-detection>`을 끕니다.
+   - ArchSim Syscollector 패키지/CVE 인벤토리와 실제 CVE DB 매칭을 실습하려면 `DISABLE_VULN_DETECTION=0 bash labs/wazuh/start-wazuh-lab.sh`로 실행하세요.
+5. **키 캐시 & 재연결**: 발급된 키와 RIDS 카운터는 `~/.archsim/wazuh_agents/<host>_<auth_port>.json` (`0600`)에 자동 저장되어 재시작 시 중복 등록 없이 바로 재연결됩니다.
 
 ## 4. ArchSim 커스텀 탐지 룰 설치 (`archsim_rules.xml`)
 > **공존 설정**: 기본 `archsim_rules.xml`(부모 룰 `100500`)과 추가 생성한 룰팩을 함께 쓰려면 웹 대시보드의 **Coexist with base archsim_rules.xml (`parent_rule_id = 100500`)** 체크박스 또는 CLI `--parent-rule-id 100500` 옵션을 사용하고 파일명을 `z_archsim_generated_rules.xml`처럼 `archsim_rules.xml` 뒤에 로드되도록 배치하세요.

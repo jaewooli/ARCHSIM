@@ -68,6 +68,7 @@ class LiveStartRequest(BaseModel):
     max_agents: int = Field(default=150, ge=0, le=500)
     agent_scope: WazuhAgentScope = "os_hosts"
     agent_protocol: Literal["tcp", "udp"] = "tcp"
+    enable_agent_modules: bool = True
     reset_before_start: bool = False
     purge_logs_before_start: bool = False
     api_port: int = Field(default=55000, ge=1, le=65535)
@@ -174,6 +175,7 @@ def _build_live_sink(req: LiveStartRequest) -> TelemetrySink:
             strip_labels=req.strip_labels,
             verify_tls=req.verify_tls,
             timeout_seconds=req.timeout_seconds,
+            enable_agent_modules=req.enable_agent_modules,
         )
     if req.sink_type in ("syslog-udp", "syslog-tcp"):
         if not req.host or not req.host.strip():

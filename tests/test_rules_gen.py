@@ -32,6 +32,9 @@ def test_rules_gen_builtin_enterprise_and_k8s_xml_sigma_valid() -> None:
         rule_elems = root.findall("rule")
         assert len(rule_elems) == res.rule_count + 1
         assert rule_elems[0].attrib["id"] == "100600"
+        parent_loc = rule_elems[0].find("location")
+        assert parent_loc is not None and "/var/log/archsim" in (parent_loc.text or "")
+        assert "/var/log/collector/" in (parent_loc.text or "")
         by_id = {e.attrib["id"]: e for e in rule_elems[1:]}
         for r in res.rules:
             elem = by_id[r.rule_id]
@@ -40,13 +43,14 @@ def test_rules_gen_builtin_enterprise_and_k8s_xml_sigma_valid() -> None:
             loc = elem.find("location")
             if_sid = elem.find("if_sid")
             if r.log_source in ("waf", "http_access"):
-                assert loc is not None and loc.text == "/var/log/nginx/access.log"
+                assert loc is not None and "/var/log/nginx/access.log" in (loc.text or "")
+                assert "nginx-access.log" in (loc.text or "")
                 assert if_sid is None
             elif r.log_source == "firewall":
-                assert loc is not None and loc.text == "/var/log/paloalto.log"
+                assert loc is not None and loc.text == "paloalto.log"
                 assert if_sid is None
             elif r.log_source == "ssh_auth":
-                assert loc is not None and loc.text == "/var/log/auth.log"
+                assert loc is not None and loc.text == "auth.log"
                 assert if_sid is None
             else:
                 assert if_sid is not None and if_sid.text == "100600"
@@ -161,3 +165,14 @@ def test_rules_gen_parent_rule_id_coexistence_mode() -> None:
         assert if_sid is not None and if_sid.text == "100500"
         sev_field = child.find("field[@name='severity']")
         assert sev_field is not None and sev_field.attrib.get("type") == "pcre2"
+
+
+def test_base_archsim_rules_xml_matches_collector_path() -> None:
+    rules_path = Path(__file__).resolve().parent.parent / "labs" / "wazuh" / "archsim_rules.xml"
+    root = ET.fromstring(rules_path.read_text(encoding="utf-8"))
+    base_rule = root.find("rule[@id='100500']")
+    assert base_rule is not None
+    loc = base_rule.find("location")
+    assert loc is not None
+    assert "/var/log/archsim" in (loc.text or "")
+    assert "/var/log/collector/" in (loc.text or "")

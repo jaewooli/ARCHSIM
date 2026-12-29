@@ -55,3 +55,14 @@
 
 ### 11. Shift-Left CI/CD Security Gate (`archsim audit`) — ✅ 완료
 - `src/archsim/audit.py`, `archsim audit` CLI, `POST /api/v1/audit`, `labs/cicd/archsim-security-gate.yml`: 아키텍처 불변식·노출·CVE·설정 오류·SG 포트·BFS 공격 경로를 분석해 GitHub PR **Markdown** 및 **SARIF v2.1.0** 리포트 생성 및 `--fail-on` CI 게이트 종료 코드(`0`/`2`) 지원.
+
+---
+
+## E. 향후 고도화 백로그 (기록)
+
+### 12. Wazuh Agent 심층 모듈 완전 모방 (`syscollector` · `syscheck/FIM` · `SCA`) — ✅ 완료
+- `src/archsim/wazuh_modules.py` 구현 및 `src/archsim/wazuh_agent.py` · `live_engine.py` · `live_routes.py` · `cli.py` · Dashboard UI 연동 완료 (기본 ON, `--no-agent-modules` / UI 체크박스 토글 지원):
+  - **`syscollector`** (`d:syscollector:` DBSync 7종 테이블): `osinfo`, `hwinfo`, `network_iface`, `network_address`, `ports`(토폴로지 edge `allowed_ports` 반영), `packages`(자산 `vulnerabilities` CVE→취약 패키지 매핑 포함), `processes` 동기화.
+  - **`syscheck` (FIM)** (`8:syscheck:`): 연결 시 `scan_start`/`scan_end` 및 `edr_file`·랜섬웨어·웹쉘·시스템 파일 변조 이벤트에 대한 실시간 `added`/`modified`/`deleted` FIM 이벤트(MD5/SHA1/SHA256 해시·`old_attributes`·`changed_attributes`) 전송.
+  - **`SCA` (Security Configuration Assessment)** (`p:sca:`): OS별 CIS 벤치마크 정책(`cis_ubuntu22-04`, `cis_win11_enterprise`, `cis_apple_macOS_14`) 기반으로 자산 설정 오류(`imds_v1`, `mfa_enforced: false`, `ssh_password_auth`, `privileged`, `unencrypted`, `edr_enabled`, 취약점 유무)를 반영한 `check` 및 `summary` 점수 보고.
+- 아울러 `labs/wazuh/archsim_rules.xml` (`100500`) 및 `src/archsim/rules_gen.py`의 `<location>`을 `/var/log/collector/` 수집기 전달 경로까지 매칭하도록 수정.
