@@ -2,7 +2,7 @@
   'use strict';
 
   global.createArchSimLiveLab = function createArchSimLiveLab(ctx) {
-    const { state, $, t, escapeHtml, apiJson, buildScalePayload, switchView, onArchitectureLoaded } = ctx;
+    const { state, $, t, escapeHtml, apiJson, buildScalePayload, switchView, onArchitectureLoaded, onLiveStatusUpdate } = ctx;
 
     const LIVE_PREFS_KEY = 'archsim_live_prefs_v1';
     let pollTimer = null;
@@ -423,6 +423,9 @@
 
       renderLiveHostChips(st);
       renderMissionTracker(st);
+      if (typeof onLiveStatusUpdate === 'function') {
+        onLiveStatusUpdate(st);
+      }
       renderPlanSummary(st && st.telemetry_plan_summary);
       if (running && !state.telemetryPlan && !fetchedLivePlan) {
         fetchedLivePlan = true;

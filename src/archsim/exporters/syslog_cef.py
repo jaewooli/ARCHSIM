@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from datetime import timezone
 
+from archsim import __version__
 from archsim.guardrails import (
     sanitize_actor_category,
     sanitize_actor_identity,
@@ -106,7 +107,7 @@ def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
 
     ext = " ".join(ext_parts)
     return (
-        f"CEF:0|ArchSim|{_cef_header_escape(event.vendor)}|1.1.0|"
+        f"CEF:0|ArchSim|{_cef_header_escape(event.vendor)}|{__version__}|"
         f"{_cef_header_escape(event.log_source.value)}|{_cef_header_escape(event.event_type)}|{sev}|{ext}"
     )
 

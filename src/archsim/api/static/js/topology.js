@@ -3,9 +3,64 @@
 
   global.createArchSimTopology = function createArchSimTopology(ctx) {
     const {
-      state, $, t, escapeHtml, ZONE_ORDER, ZONE_LABELS,
+      state, $, t, escapeHtml, apiJson, ZONE_ORDER, ZONE_LABELS,
       getTechniqueInfo, getTacticLabel, getAssetTypeInfo, formatComponentLabel,
     } = ctx;
+    let lastLiveOverlaySig = '';
+
+    function buildLiveBadgesMarkup(compId, overlay) {
+      if (!overlay || !overlay.running) return '';
+      const hits = (overlay.hits_by_component && overlay.hits_by_component[compId]) || 0;
+      const isIso = Array.isArray(overlay.isolated_components) && overlay.isolated_components.includes(compId);
+      const parts = [];
+      if (isIso) {
+        const w = 62;
+        const x = TOPO_NODE_W - w - 8;
+        parts.push(`<rect class="topo-badge-isolated" x="${x}" y="-9" width="${w}" height="15" rx="5"/>`);
+        parts.push(`<text class="topo-badge-isolated-text" x="${x + w / 2}" y="1.5" text-anchor="middle">ISOLATED</text>`);
+      } else if (hits > 0) {
+        const txt = `LIVE ×${hits}`;
+        const w = Math.max(48, txt.length * 5.6 + 10);
+        const x = TOPO_NODE_W - w - 8;
+        parts.push(`<rect class="topo-badge-live-hit" x="${x.toFixed(1)}" y="-9" width="${w.toFixed(1)}" height="15" rx="5"/>`);
+        parts.push(`<text class="topo-badge-live-hit-text" x="${(x + w / 2).toFixed(1)}" y="1.5" text-anchor="middle">${escapeHtml(txt)}</text>`);
+      }
+      return parts.join('');
+    }
+
+    function applyLiveOverlay(overlay) {
+      const normalized = overlay && overlay.running ? overlay : null;
+      const prev = state.liveOverlay;
+      state.liveOverlay = normalized;
+      const sig = JSON.stringify(normalized);
+      if (sig === lastLiveOverlaySig) return;
+      lastLiveOverlaySig = sig;
+      const svg = $('topology-svg');
+      if (svg) {
+        const hitsMap = (normalized && normalized.hits_by_component) || {};
+        const isoSet = new Set((normalized && normalized.isolated_components) || []);
+        svg.querySelectorAll('.topo-node[data-node-id]').forEach((nodeEl) => {
+          const cid = nodeEl.getAttribute('data-node-id') || '';
+          const isIso = Boolean(normalized && isoSet.has(cid));
+          const isHit = Boolean(normalized && !isIso && (hitsMap[cid] || 0) > 0);
+          nodeEl.classList.toggle('live-isolated', isIso);
+          nodeEl.classList.toggle('live-hit', isHit);
+          const badgeGroup = nodeEl.querySelector('.topo-live-badges');
+          if (badgeGroup) {
+            badgeGroup.innerHTML = buildLiveBadgesMarkup(cid, normalized);
+          }
+        });
+      }
+      if (state.selectedNodeId) {
+        const prevHit = (prev && prev.hits_by_component && prev.hits_by_component[state.selectedNodeId]) || 0;
+        const curHit = (normalized && normalized.hits_by_component && normalized.hits_by_component[state.selectedNodeId]) || 0;
+        const prevIso = Boolean(prev && Array.isArray(prev.isolated_components) && prev.isolated_components.includes(state.selectedNodeId));
+        const curIso = Boolean(normalized && Array.isArray(normalized.isolated_components) && normalized.isolated_components.includes(state.selectedNodeId));
+        if (Boolean(prev) !== Boolean(normalized) || prevHit !== curHit || prevIso !== curIso) {
+          renderNodeInspector();
+        }
+      }
+    }
 
   function renderZoneFilters() {
     const container = $('zone-filter-pills');
@@ -563,6 +618,9 @@
           ? (tier === 'external' ? 'NET · EDGE' : 'NET · DMZ')
           : `${roleSt.tag} · ${(ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app).tag}`;
       const zoneCls = comp.zone ? `zone-${escapeHtml(comp.zone)}` : '';
+      const liveOv = state.liveOverlay && state.liveOverlay.running ? state.liveOverlay : null;
+      const isLiveIso = Boolean(liveOv && Array.isArray(liveOv.isolated_components) && liveOv.isolated_components.includes(comp.id));
+      const isLiveHit = Boolean(liveOv && !isLiveIso && liveOv.hits_by_component && (liveOv.hits_by_component[comp.id] || 0) > 0);
       const cls = [
         'topo-node',
         zoneCls,
@@ -570,6 +628,8 @@
         isSiemMgr ? 'topo-node-siem' : '',
         isPublic ? 'exposed' : '',
         hits > 0 ? 'threatened' : '',
+        isLiveHit ? 'live-hit' : '',
+        isLiveIso ? 'live-isolated' : '',
         isSelected ? 'selected' : '',
       ]
         .filter(Boolean)
@@ -613,6 +673,7 @@
       }
       nodeParts.push(`<text class="topo-title" x="12" y="51">${escapeHtml(label)}</text>`);
       nodeParts.push(`<text class="topo-sub" x="12" y="70">${escapeHtml(sub)}</text>`);
+      nodeParts.push(`<g class="topo-live-badges">${buildLiveBadgesMarkup(comp.id, liveOv)}</g>`);
       nodeParts.push(`<circle class="node-handle" cx="0" cy="${TOPO_NODE_H / 2}" r="4.5"/>`);
       nodeParts.push(`<circle class="node-handle" cx="${TOPO_NODE_W}" cy="${TOPO_NODE_H / 2}" r="4.5"/>`);
       nodeParts.push('</g>');
@@ -1155,8 +1216,26 @@
         `</div>`
       : '';
 
+    const liveOv = state.liveOverlay && state.liveOverlay.running ? state.liveOverlay : null;
+    const liveHitCnt = liveOv && liveOv.hits_by_component ? (liveOv.hits_by_component[comp.id] || 0) : 0;
+    const liveIso = Boolean(liveOv && Array.isArray(liveOv.isolated_components) && liveOv.isolated_components.includes(comp.id));
+    const liveStatusRow = liveOv
+      ? `<div class="kv-row" style="align-items:center;">` +
+        `<span class="kv-key">${escapeHtml(t('insp.live_status'))}</span>` +
+        `<span style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:flex-end;">` +
+        (liveIso
+          ? `<span class="pill mono" style="font-size:10px;border-color:#0d9488;color:#0d9488;font-weight:700;">${escapeHtml(t('insp.live_isolated_tag'))}</span>`
+          : (liveHitCnt > 0
+            ? `<span class="pill mono" style="font-size:10px;border-color:#dc2626;color:#dc2626;font-weight:700;">${escapeHtml(t('insp.live_hit_tag', { n: liveHitCnt }))}</span>`
+            : `<span class="muted mono" style="font-size:10px;">LIVE</span>`)) +
+        `<button type="button" class="btn btn-secondary btn-mini" data-insp-live-ar="${liveIso ? 'revoke' : 'isolate'}" style="padding:1px 7px;font-size:10px;">` +
+        `${escapeHtml(liveIso ? t('insp.live_revoke') : t('insp.live_isolate'))}</button>` +
+        `</span></div>`
+      : '';
+
     pane.innerHTML = `
       ${typeInfo.desc ? `<div class="sim-narrative" style="margin-bottom:10px"><strong>${escapeHtml(typeInfo.label)}</strong><div style="margin-top:3px">${escapeHtml(typeInfo.desc)}</div></div>` : ''}
+      ${liveStatusRow}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.wazuh_role'))}</span><strong style="color:${wazuhRoleColor};font-size:11.5px;">${escapeHtml(wazuhRoleLabel)}</strong></div>
@@ -1209,6 +1288,28 @@
         renderNodeInspector();
       });
     }
+    const liveArBtn = pane.querySelector('[data-insp-live-ar]');
+    if (liveArBtn && typeof apiJson === 'function') {
+      liveArBtn.addEventListener('click', async () => {
+        const mode = liveArBtn.getAttribute('data-insp-live-ar');
+        liveArBtn.disabled = true;
+        try {
+          const endpoint = mode === 'revoke' ? '/api/v1/live/actions/revoke' : '/api/v1/live/actions';
+          await apiJson(endpoint, {
+            method: 'POST',
+            body: JSON.stringify({
+              action_type: 'isolate_host',
+              target: comp.id,
+              reason: mode === 'revoke' ? 'Revoked from Topology Graph' : 'Isolated from Topology Graph',
+            }),
+          });
+          const st = await apiJson('/api/v1/live/status');
+          applyLiveOverlay(st && st.live_overlay ? st.live_overlay : null);
+        } catch (_) {
+          liveArBtn.disabled = false;
+        }
+      });
+    }
     const searchEl = pane.querySelector('.insp-inst-search');
     if (searchEl) {
       searchEl.addEventListener('input', () => {
@@ -1229,6 +1330,7 @@
       getComponentFleetCount,
       renderZoneFilters,
       renderTopology,
+      applyLiveOverlay,
       renderNodeInspector,
       updateConnectedEdges,
       renderMiniMap,

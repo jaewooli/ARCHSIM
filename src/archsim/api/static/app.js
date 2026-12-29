@@ -150,6 +150,7 @@
     customScenarioYaml: null,
     customScenarioId: null,
     customScenarioSteps: 0,
+    liveOverlay: null,
     pendingAutoRemappedYaml: null,
     compatSeq: 0,
     lastSimVerify: null,
@@ -298,12 +299,47 @@
     if (simLabel) simLabel.textContent = busy && isSimulating ? t('action.simulating') : t('action.simulate');
   }
 
+  let graphLivePollTimer = null;
+  let graphLivePollInFlight = false;
+
+  function stopGraphLivePolling() {
+    if (graphLivePollTimer !== null) {
+      clearInterval(graphLivePollTimer);
+      graphLivePollTimer = null;
+    }
+  }
+
+  async function pollGraphLiveOverlay() {
+    if (graphLivePollInFlight) return;
+    graphLivePollInFlight = true;
+    try {
+      const st = await apiJson('/api/v1/live/status');
+      applyLiveOverlay(st && st.live_overlay ? st.live_overlay : null);
+      if (st && st.running && state.activeView === 'graph' && graphLivePollTimer === null) {
+        graphLivePollTimer = setInterval(() => {
+          if (state.activeView !== 'graph') {
+            stopGraphLivePolling();
+            return;
+          }
+          pollGraphLiveOverlay();
+        }, 2000);
+      } else if (!st || !st.running) {
+        stopGraphLivePolling();
+      }
+    } catch (_) {
+      stopGraphLivePolling();
+    } finally {
+      graphLivePollInFlight = false;
+    }
+  }
+
   function switchView(viewName) {
     if (!VIEW_BREADCRUMBS[viewName]) return;
     if (state.activeView !== viewName) {
       try { if (typeof stopSimReplay === 'function') stopSimReplay(); } catch (_) { /* init */ }
       try { if (typeof stopTopologyFlowAnimation === 'function') stopTopologyFlowAnimation(false); } catch (_) { /* init */ }
       if (state.activeView === 'live' && liveLab) liveLab.onViewDeactivated();
+      if (state.activeView === 'graph') stopGraphLivePolling();
     }
     state.activeView = viewName;
     renderBreadcrumb(viewName);
@@ -325,6 +361,7 @@
       auditView.onViewActivated();
     }
     if (viewName === 'graph') {
+      pollGraphLiveOverlay();
       requestAnimationFrame(() => {
         if (state.topoNeedsFit) {
           state.topoNeedsFit = false;
@@ -587,6 +624,7 @@
     getComponentFleetCount,
     renderZoneFilters,
     renderTopology,
+    applyLiveOverlay,
     renderNodeInspector,
     updateConnectedEdges,
     renderMiniMap,
@@ -599,7 +637,7 @@
     scheduleNextPlaybackStep,
     playTopologyFlowAnimation,
   } = window.createArchSimTopology({
-    state, $, t, escapeHtml, ZONE_ORDER, ZONE_LABELS,
+    state, $, t, escapeHtml, apiJson, ZONE_ORDER, ZONE_LABELS,
     getTechniqueInfo: (...a) => getTechniqueInfo(...a),
     getTacticLabel: (...a) => getTacticLabel(...a),
     getAssetTypeInfo,
@@ -1916,6 +1954,7 @@
       apiJson,
       buildScalePayload,
       switchView: (v) => switchView(v),
+      onLiveStatusUpdate: (st) => applyLiveOverlay(st && st.live_overlay ? st.live_overlay : null),
       onArchitectureLoaded: (arch) => {
         if (!arch) return;
         state.architecture = arch;

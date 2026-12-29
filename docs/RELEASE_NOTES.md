@@ -1,3 +1,26 @@
+# archsim v1.2.0 Release Notes
+
+**Release Date:** `2026-12-29`  
+**Package Version:** `1.2.0`
+
+## Highlights (`v1.2.0`)
+
+- **Native OS Telemetry Formats & Virtual Network IDS (`src/archsim/exporters/ids_native.py`)**:
+  - Emits Windows `f:EventChannel:` XML-in-JSON (`Security` `4624`/`4625`/`4634`/`4688`/`4720`/`4728`/`4662`/`4768`, `Sysmon` `1`/`3`/`11`/`22`), Linux `auditd` (`/var/log/audit/audit.log`), `sudo`, and `pam_unix(sshd:auth|session)` (`/var/log/auth.log`), plus OS-accurate routing so macOS endpoints never emit Linux `auditd` frames.
+  - Emits Virtual Network IDS telemetry in **Suricata EVE JSON** (`/var/log/suricata/eve.json`) and **Zeek JSON** (`/var/log/zeek/current.json`) across Wazuh Virtual Agent Fleet, `SyslogSink`, CLI (`--format suricata|zeek`), API (`/api/v1/simulate`, `/api/v1/simulate/stream`, `/api/v1/export/preview`), and Dashboard UI.
+  - Tuned Wazuh 4.9.2 baseline noise (`92652` NTLM PtH, `92653` RDP, `60109` IAM read, benign FIM `550`, Zeek `66002` flood, Windows background `4624`/`4634`).
+- **Defense Mission Lab Packs, Multilingual AAR & Persistent History (`src/archsim/missions.py`, `workspace_routes.py`)**:
+  - 5 built-in defense missions (`aws_imds_ssrf_breach`, `hospital_ransomware_outbreak`, `fintech_insider_exfil`, `cicd_supply_chain_takeover`, `full_spectrum_apt_defense`) with full `en`/`ko`/`ja` briefings and **fully localized AAR reports** (headings, feedback, timeline, Markdown export).
+  - Fixed early containment scoring (`early_blocked_steps`, hostname/agent isolation matching, `delivered_targets` Crown Jewel checks) so fast defenders reliably achieve Grade `S`/`A` with `0` false positives.
+  - Added disk-backed **AAR History & Personal Best** tracking (`GET/POST/DELETE /api/v1/workspace/aar-history`) and Live Mission Stage Tracker UI with auto-synced Topology Graph.
+- **Live Topology Graph Real-Time Hit & Isolation Overlay (`js/topology.js`, `css/topology.css`, `live_engine.py`)**:
+  - Real-time pulsing red hit badges (`LIVE ×N`) and emerald/teal containment shields (`ISOLATED`) updated in-place over the topology graph without resetting pan/zoom, plus one-click **Isolate Host (Live)** / **Revoke Isolation** directly from the Asset Inspector.
+- **Complete Wazuh 4.9.2 Custom Rules Pack (`100500`–`100517`) & Security/UI Audit Hardening**:
+  - Added PCRE2-verified rules `100515` (DNS Tunneling/TXT Exfiltration), `100516` (Container Escape / `hostPath` / `nsenter`), and `100517` (CI/CD Pipeline Poisoning / Supply Chain) in [labs/wazuh/archsim_rules.xml](../labs/wazuh/archsim_rules.xml).
+  - Hardened parser error handling (all 10 content endpoints return `422` on malformed HCL/YAML), SSRF/IPv6-mapped cloud metadata guards, Terraform local module root boundary checks, `selectors.DefaultSelector` fleet draining, DOM XSS & dark-mode fixes, and `mypy 2.5.0` full strict compatibility.
+
+---
+
 # archsim v1.1.0 Release Notes
 
 **Release Date:** `2026-12-29`  

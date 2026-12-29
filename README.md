@@ -1,4 +1,4 @@
-# archsim (`v1.1.0`)
+# archsim (`v1.2.0`)
 
 **Infrastructure-Driven Mock Security Actor Predictor, Real-Time Wazuh Virtual Agent Fleet & Multi-Format Security Telemetry Simulator**
 
@@ -16,9 +16,9 @@ Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.t
 | **V2 Realism & Threat Simulation** | Stateful multi-step baseline episodes, gray-area benign SOC noise, cross-hop correlation (`trace_id`, `X-Forwarded-For`), diurnal traffic curves, session fingerprints (`session_id`/`tls_ja3`), causal World State, BFS graph-traversal attack paths with SG/NetworkPolicy port checks, misconfig/CVE & Tier-0 Crown Jewel impact, adaptive evasion, cross-actor Stage-2 pivots, and multi-custom YAML scenarios |
 | **Streaming & 15 Export Formats** | Bounded-memory 64-way external merge sort or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), `wazuh`, `windows_event` (Security/Sysmon), `nginx`, `firewall` (PAN-OS), `suricata` (EVE JSON), `zeek` (Network JSON), and `native` auto-router (`--strip-labels` supported across all formats) |
 | **Wazuh 4.9.2 Virtual Agent Fleet, Native OS/IDS & Deep Modules** | Real-time per-agent high-EPS streaming (`events_per_agent_per_min` × active agents, coalesced TCP batching up to `5,000/tick`) over native **1515/tcp TLS enrollment + 1514/tcp AES-256-CBC** with native **Windows `EventChannel` (`f:EventChannel:`), Linux `auditd`/`sudo`/`pam_unix`, virtual IDS (`Suricata EVE` / `Zeek JSON`)**, **`Syscollector` (7 DBSync tables + CVE packages)**, **`FIM/Syscheck` (`8:syscheck:`)**, **`SCA` CIS checks (`p:sca:`)**, collector-agent split (`archsim-log-collector`), `#001` clean reset, safe log purge, and inbound `#!-execd` Active Response |
-| **Defense Mission Lab Packs & Automated AAR** | 5 curated real-world defense missions (`en`/`ko`/`ja` ticket briefings, blind multi-stage execution, Tier-0 Crown Jewel tracking) with automated AAR scoring (`S`–`F`, MTTR, early interception %, FP penalties, Markdown export) via `archsim missions`, `--mission`, `--aar-out`, and `GET /api/v1/live/aar` |
+| **Defense Mission Lab Packs & Automated AAR** | 5 curated real-world defense missions (`en`/`ko`/`ja` ticket briefings, blind multi-stage execution, live stage tracker, Tier-0 Crown Jewel tracking) with fully localized (`en`/`ko`/`ja`) automated AAR scoring (`S`–`F`, MTTR, early interception %, FP penalties, Markdown export) and persistent AAR History / Personal Best tracking (`/api/v1/workspace/aar-history`) |
 | **Shift-Left CI/CD Security Gate (`archsim audit`)** | Deterministic architecture & BFS attack-path auditing outputting GitHub PR **Markdown** (with IaC fix snippets), **SARIF v2.1.0**, or JSON with `--fail-on` exit-code gating (`0` pass / `2` fail), plus a dedicated **Security Audit** dashboard view |
-| **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` with **Live SIEM Lab**, **LLM Log Traffic Candidates** editor, AI Refine, compatibility auto-remap, pre-export preview, fleet-scaled SVG Asset Graph (VLAN/dept/role filtering + SIEM `#000` badge), MITRE heatmap, and runtime LLM switcher |
+| **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` with **Live SIEM Lab**, **Live Topology Graph real-time hit pulse & SOAR isolation overlay** (with one-click live host isolation), **LLM Log Traffic Candidates** editor, AI Refine, compatibility auto-remap, pre-export preview, fleet-scaled SVG Asset Graph (VLAN/dept/role filtering + SIEM `#000` badge), MITRE heatmap, and runtime LLM switcher |
 
 ---
 
@@ -28,7 +28,7 @@ ArchSim lets you practice real **Wazuh SIEM/SOC detection, triage, and Active Re
 
 ```mermaid
 flowchart LR
-  subgraph ARCHSIM["ArchSim (v1.1.0)"]
+  subgraph ARCHSIM["ArchSim (v1.2.0)"]
     TP["LLM TelemetryPlan\n(URIs, SQL, Procs, Cloud, Episodes, Payloads)"]
     ENG["Live Engine\n(per-agent logs/min + Attack Injection + Gray-Area)"]
     OA["OS Host Virtual Agents\n(#001..#N Servers & PCs)"]
@@ -40,7 +40,7 @@ flowchart LR
   subgraph WAZUH["Wazuh 4.9.2 Stack"]
     AUTH["wazuh-authd\n(1515/tcp TLS)"]
     REM["wazuh-remoted\n(1514/tcp AES-256-CBC)"]
-    AN["wazuh-analysisd\n(archsim_rules.xml 100500-100514)"]
+    AN["wazuh-analysisd\n(archsim_rules.xml 100500-100517)"]
     DB["wazuh-db\n(Syscollector · SCA · FIM)"]
     IDX["Wazuh Indexer & Dashboard\n(https://localhost:8443)"]
     AUTH --> REM --> AN --> IDX
@@ -155,6 +155,68 @@ Audit Terraform, Kubernetes, Docker Compose, or YAML topologies on every PR:
 
 Copy [labs/cicd/archsim-security-gate.yml](labs/cicd/archsim-security-gate.yml) into `.github/workflows/` for automated PR comments and SARIF uploads.
 
+---
+
+## Portfolio & Live Demo Walkthroughs
+
+### Demo A: Live Defense Mission → Wazuh 4.9.2 Detection → Active Response → AAR `S` Grade
+
+End-to-end blue-team defense lab against a live Wazuh 4.9.2 Manager (verified with `0` `ossec.log` errors and `0` benign PowerShell false positives):
+
+```bash
+# 1. Inspect available missions (en / ko / ja)
+.venv/bin/archsim missions --lang ko
+
+# 2. Launch ArchSim Web Dashboard (http://127.0.0.1:8000)
+.venv/bin/archsim serve --host 127.0.0.1 --port 8000
+
+# 3. Start Mission #2 ("hospital_ransomware_outbreak") streaming to Wazuh Virtual Agent Fleet
+curl -s -X POST http://127.0.0.1:8000/api/v1/live/missions/start \
+  -H 'Content-Type: application/json' \
+  -d '{"mission_id":"hospital_ransomware_outbreak","sink_type":"wazuh-agent","host":"127.0.0.1","port":1514,"auth_port":1515,"max_agents":8,"lang":"ko"}'
+
+# 4. Observe pulsing LIVE ×N hits on Asset Graph & alerts in Wazuh Dashboard, then isolate the affected host
+curl -s -X POST http://127.0.0.1:8000/api/v1/live/actions \
+  -H 'Content-Type: application/json' \
+  -d '{"action_type":"isolate_host","target":"MBP-ADM-001","reason":"Wazuh EDR phishing alert"}'
+
+# 5. Generate localized After-Action Report (auto-saved to Recent AAR Runs & Personal Best)
+curl -s "http://127.0.0.1:8000/api/v1/live/aar?lang=ko" | jq -r '.markdown'
+```
+
+Sample automated AAR output (`lang=ko`):
+
+```markdown
+# ArchSim 사후 분석 리포트 (AAR) — 병원 랜섬웨어 확산 저지 실습
+
+- **등급 / 점수**: **`S` (100.0 / 100)**
+- **공격 차단율**: `100.0%` (1/1)
+- **초기 단계 차단율**: `100.0%` (6/6)
+- **평균 MTTR**: `0.0s` (목표 `150s`)
+- **핵심 자산(Crown Jewel) 보호**: `3/3` (`backup_store`, `ehr_db`, `hospital_ad`)
+- **오탐 조치**: `0`
+```
+
+### Demo B: Shift-Left CI/CD Security Gate PR Comment & SARIF Upload
+
+Run `archsim audit` in GitHub Actions to block vulnerable Terraform/K8s PRs with attack-path discovery and copy-pasteable IaC fixes:
+
+```bash
+.venv/bin/archsim audit examples/aws_infra.tf --format markdown --fail-on high --no-llm
+# Exit code: 2 (blocks PR merge when High/Critical findings exist)
+```
+
+Sample PR Markdown output posted by [labs/cicd/archsim-security-gate.yml](labs/cicd/archsim-security-gate.yml):
+
+```markdown
+## 🛡️ ArchSim Shift-Left Security Gate — **FAILED** (`Risk Score: 85/100`)
+
+| Severity | Rule | Target | Finding |
+| :--- | :--- | :--- | :--- |
+| **CRITICAL** | `ARCH-MISCFG-IMDSV1` | `aws_instance_app` | EC2 instance allows IMDSv1 (`http_tokens != required`) — enables SSRF credential theft (`T1552.005`). |
+| **HIGH** | `ARCH-PATH-CROWN` | `aws_lb_public → aws_instance_app → aws_s3_bucket_data` | Reachable multi-hop attack path from public perimeter to Tier-0 Crown Jewel (ports: `443`). |
+```
+
 ### 3. Docker & Docker Compose
 
 ```bash
@@ -191,7 +253,7 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /` | Interactive ArchSim SOC Studio Web Dashboard |
-| `GET /health` | Health, release version (`1.1.0`), and LLM configuration status |
+| `GET /health` | Health, release version (`1.2.0`), and LLM configuration status |
 | `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
 | `GET /api/v1/examples` | Built-in example topologies (YAML, Terraform, K8s, Korean NL) |
 | `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |
@@ -211,7 +273,7 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | `POST /api/v1/rules/generate` | Generate topology- & scenario-tailored Wazuh Custom Rules XML & Sigma YAML |
 | `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `missions`, `missions/start`, `aar`, `inject`, `reinject`, `drill/start`, `drill/stop`, `actions`, `actions/revoke`, `answer-key`, `wazuh/test`, `wazuh/storage`, `wazuh/cleanup`) |
 | `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, and persistent local config (`0600`) |
-| `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies and custom scenarios store (`~/.archsim/workspace/`) |
+| `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies, custom scenarios, and persistent AAR history/personal bests (`/aar-history`, `~/.archsim/workspace/`) |
 
 Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 

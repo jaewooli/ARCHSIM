@@ -640,9 +640,9 @@ def api_live_start_mission(req: LiveMissionStartRequest) -> dict[str, Any]:
     except ValueError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
-    start_req = LiveStartRequest(
-        **{
-            **req.model_dump(exclude={"mission_id"}),
+    start_payload: dict[str, Any] = req.model_dump(exclude={"mission_id"})
+    start_payload.update(
+        {
             "architecture": None,
             "content": mission.topology_yaml,
             "format": "topology",
@@ -650,6 +650,7 @@ def api_live_start_mission(req: LiveMissionStartRequest) -> dict[str, Any]:
             "scale": ScaleConfig(preset=mission.scale_preset),
         }
     )
+    start_req = LiveStartRequest.model_validate(start_payload)
     res = api_live_start(start_req)
     briefing = LIVE_MANAGER.schedule_mission_stages(mission.mission_id, lang=req.lang)
     fresh_status = LIVE_MANAGER.status()

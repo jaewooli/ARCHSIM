@@ -648,3 +648,57 @@
   fill: var(--accent);
 }
 
+.chip-isolated {
+  background: #0d9488;
+  border: 1.5px dashed #5eead4;
+}
+
+@keyframes topo-live-pulse {
+  0%, 100% {
+    filter: drop-shadow(0 0 4px rgba(220, 38, 38, 0.45));
+  }
+  50% {
+    filter: drop-shadow(0 0 13px rgba(220, 38, 38, 0.9));
+  }
+}
+
+.topo-node.live-hit rect.node-box {
+  stroke: var(--rose);
+  stroke-width: 2.6;
+  animation: topo-live-pulse 1.5s ease-in-out infinite;
+}
+
+.topo-node.live-isolated rect.node-box {
+  stroke: #0d9488;
+  stroke-width: 2.6;
+  stroke-dasharray: 6 3;
+  animation: none;
+  filter: drop-shadow(0 0 8px rgba(13, 148, 136, 0.45));
+}
+
+.topo-badge-live-hit {
+  fill: #dc2626;
+  stroke: var(--bg-card);
+  stroke-width: 1.2;
+}
+
+.topo-badge-live-hit-text {
+  fill: #ffffff;
+  font-size: 8.5px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+}
+
+.topo-badge-isolated {
+  fill: #0d9488;
+  stroke: var(--bg-card);
+  stroke-width: 1.2;
+}
+
+.topo-badge-isolated-text {
+  fill: #ffffff;
+  font-size: 8.5px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+}
+

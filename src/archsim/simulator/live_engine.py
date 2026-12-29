@@ -564,6 +564,7 @@ class LiveSessionManager:
         self._action_history: list[dict[str, Any]] = []
         self._active_mission_id: str | None = None
         self._mission_lang: str = "en"
+        self._live_hits_by_component: dict[str, int] = {}
 
         self._events_sent = 0
         self._failed_events = 0
@@ -786,6 +787,7 @@ class LiveSessionManager:
             self._action_history.clear()
             self._active_mission_id = None
             self._mission_lang = lang
+            self._live_hits_by_component.clear()
 
             self._events_sent = 0
             self._failed_events = 0
@@ -1212,6 +1214,17 @@ class LiveSessionManager:
                 self._last_error = None
             for ev in batch:
                 self._recent_events.append(_preview_entry(ev, self._strip_labels))
+                if (
+                    ev.dst_component
+                    and (
+                        bool(ev.labels.get("is_malicious"))
+                        or ev.severity in (Severity.HIGH, Severity.CRITICAL)
+                        or ev.outcome in ("blocked", "alert")
+                    )
+                ):
+                    self._live_hits_by_component[ev.dst_component] = (
+                        self._live_hits_by_component.get(ev.dst_component, 0) + 1
+                    )
 
     def _run_loop(self, stop_ev: threading.Event) -> None:
         while not stop_ev.is_set():
@@ -1618,6 +1631,24 @@ class LiveSessionManager:
                 from archsim.missions import get_mission, serialize_mission_briefing
 
                 mission_brief = serialize_mission_briefing(get_mission(self._active_mission_id), lang=self._mission_lang)
+            ar_snap = self._active_responses.snapshot()
+            isolated_hosts = sorted(str(r.get("target") or "") for r in ar_snap.get("isolated_hosts", []) if r.get("target"))
+            comp_ids = [c.id for c in self._spec.components] if self._spec is not None else []
+            host_to_comp = {
+                str(h.get("instance_id") or ""): str(h.get("component_id") or "")
+                for h in self._virtual_hosts
+                if h.get("instance_id") and h.get("component_id")
+            }
+            iso_comps: set[str] = set()
+            for tgt in isolated_hosts:
+                if tgt in comp_ids:
+                    iso_comps.add(tgt)
+                mapped_c = host_to_comp.get(tgt)
+                if mapped_c and mapped_c in comp_ids:
+                    iso_comps.add(mapped_c)
+                for cid in comp_ids:
+                    if tgt.startswith(f"{cid}-"):
+                        iso_comps.add(cid)
             return {
                 "running": self._running,
                 "architecture_name": self._architecture_name,
@@ -1657,7 +1688,15 @@ class LiveSessionManager:
                 ),
                 "auto_stopped": self._auto_stopped,
                 "last_error": self._last_error,
-                "active_responses": self._active_responses.snapshot(),
+                "active_responses": ar_snap,
+                "live_overlay": {
+                    "running": self._running,
+                    "hits_by_component": dict(self._live_hits_by_component),
+                    "isolated_hosts": isolated_hosts,
+                    "isolated_components": sorted(iso_comps),
+                    "blocked_ips_count": len(ar_snap.get("blocked_ips", [])),
+                    "locked_users_count": len(ar_snap.get("locked_users", [])),
+                },
                 "injections": injections_list,
                 "drill": self._drill_snapshot_locked(mask_blind=True),
                 "mission": mission_brief,
