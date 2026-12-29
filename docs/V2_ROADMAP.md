@@ -17,7 +17,7 @@
 - `wazuh` (`alerts.json`/`archives.json`), `windows_event` (Security `4624/4625/4688/4720/4728` & Sysmon `1/3/11/22`), `nginx` Combined, `firewall` (Palo Alto PAN-OS CSV), `wazuh_raw` 와이어 포맷 구현 (`src/archsim/exporters/siem_native.py`).
 
 ### 3. 시간대 곡선(Diurnal) + 오탐 유발 정상 행위 & 회색지대 (Gray-Area) — ✅ 완료
-- 업무시간 피크/야간 저조/정각 배치 스파이크 곡선 및 취약점 스캐너, 새벽 백업, Shadow IT, 정상 해외 출장, Low-and-Slow 내부자 회색지대 트래픽 반영 (`src/archsim/simulator/traffic.py`).
+- 업무시간 피크/야간 저조/정각 배치 스파이크 곡선 및 취약점 스캐너, 새벽 백업, Shadow IT, 정상 해외 출장, Low-and-Slow 내부자 회색지대 트래픽 반영 (`src/archsim/simulator/gray_area.py`).
 
 ### 4. 세션 지문(`session_id`/`JA3`) & 사건 인과 파급 (World State) — ✅ 완료
 - 세션 단위 `session_id`/`tls_ja3` 일관 부여 및 랜섬웨어 암호화 직후 HTTP `500/503` 연쇄 장애, 계정 잠금 직후 로그인 실패, CI/CD 배포 직후 Pod 재시작 등 상태 전이 인과 반영 (`src/archsim/simulator/`).
@@ -66,3 +66,14 @@
   - **`syscheck` (FIM)** (`8:syscheck:`): 연결 시 `scan_start`/`scan_end` 및 `edr_file`·랜섬웨어·웹쉘·시스템 파일 변조 이벤트에 대한 실시간 `added`/`modified`/`deleted` FIM 이벤트(MD5/SHA1/SHA256 해시·`old_attributes`·`changed_attributes`) 전송.
   - **`SCA` (Security Configuration Assessment)** (`p:sca:`): OS별 CIS 벤치마크 정책(`cis_ubuntu22-04`, `cis_win11_enterprise`, `cis_apple_macOS_14`) 기반으로 자산 설정 오류(`imds_v1`, `mfa_enforced: false`, `ssh_password_auth`, `privileged`, `unencrypted`, `edr_enabled`, 취약점 유무)를 반영한 `check` 및 `summary` 점수 보고.
 - 아울러 `labs/wazuh/archsim_rules.xml` (`100500`) 및 `src/archsim/rules_gen.py`의 `<location>`을 `/var/log/collector/` 수집기 전달 경로까지 매칭하도록 수정.
+
+### 13. 네이티브 OS 이벤트 포맷 & 가상 네트워크 IDS (`Suricata EVE` / `Zeek JSON`) — ✅ 완료
+- `src/archsim/exporters/ids_native.py` 추가 및 `src/archsim/exporters/__init__.py` · `wazuh_agent.py` · `live_routes.py` · `cli.py` · Dashboard UI 연동 완료 (기본 ON, `--no-native-formats` / `--no-ids-sensor` 및 UI 체크박스 토글 지원):
+  - **Windows `EventChannel`** (`f:EventChannel:` XML-in-JSON 와이어 포맷): Wazuh 공식 빌트인 룰(`60000`–`62099`, `92000`+) 네이티브 매칭 지원.
+  - **Linux `auditd` · `sudo` · `pam_unix`**: `/var/log/audit/audit.log` (`80792`), `/var/log/auth.log` (`5402`/`5403`, `5503`) 공식 룰 매칭.
+  - **가상 IDS 센서**: `Suricata EVE JSON` (`/var/log/suricata/eve.json`, `86601`–`86604`) 및 `Zeek JSON` (`/var/log/zeek/current.json`, `66001`–`66004`) 동시 방출 및 내보내기 포맷(`suricata`, `zeek`) 추가.
+
+### 14. 방어 미션 랩 팩 & 자동 사후 분석 리포트(AAR) — ✅ 완료
+- `src/archsim/missions.py` 구현 및 `live_engine.py` · `live_routes.py` · `cli.py` (`archsim missions`, `--mission`, `--aar-out`) · Dashboard Live SIEM Lab UI 연동 완료:
+  - 실전형 **5개 방어 미션 팩** (`aws_imds_ssrf_breach`, `hospital_ransomware_outbreak`, `fintech_insider_exfil`, `cicd_supply_chain_takeover`, `full_spectrum_apt_defense`)과 다국어(`en`/`ko`/`ja`) 티켓 브리핑, Tier-0 Crown Jewel 자산, 블라인드 다단계 자동 실행 제공.
+  - **자동 AAR 채점 엔진**: 등급(`S`–`F`), 0–100점 가중 점수, MTTR 대비 목표 시간, 격리 성공률, 초기 단계 차단율, Crown Jewel 보호 여부, IoC 적중/누락, 오탐 조치 페널티, 타임라인 및 Markdown 내보내기(`GET /api/v1/live/aar`).

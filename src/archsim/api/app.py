@@ -814,6 +814,8 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
         "native",
         "wazuh",
         "windows_event",
+        "suricata",
+        "zeek",
     ):
         response["events"] = [
             event_to_record(e, fmt=req.export_format, strip_labels=req.strip_labels)
@@ -881,6 +883,8 @@ def api_simulate_stream(req: StreamSimulateRequest) -> StreamingResponse:
         "native": "application/x-ndjson",
         "wazuh": "application/x-ndjson",
         "windows_event": "application/x-ndjson",
+        "suricata": "application/x-ndjson",
+        "zeek": "application/x-ndjson",
         "syslog": "text/plain; charset=utf-8",
         "cef": "text/plain; charset=utf-8",
         "nginx": "text/plain; charset=utf-8",

@@ -23,6 +23,14 @@ import httpx
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from archsim.exporters.ids_native import (
+    to_linux_auditd_line,
+    to_linux_pam_line,
+    to_linux_sudo_line,
+    to_suricata_eve_record,
+    to_windows_eventchannel_wire,
+    to_zeek_record,
+)
 from archsim.exporters.siem_native import (
     to_firewall_line,
     to_nginx_line,
@@ -34,7 +42,7 @@ from archsim.guardrails import (
     sanitize_correlation_id,
     sanitize_event_details,
 )
-from archsim.models import LogSourceType, SecurityEvent
+from archsim.models import LogSourceType, SecurityEvent, Severity
 from archsim.sinks import SinkError, TelemetrySink
 from archsim.wazuh_modules import (
     build_fim_event_from_security_event,
@@ -797,11 +805,55 @@ def _sanitize_collector_device(raw: str) -> str:
     return (cleaned or "device")[:48]
 
 
+_IDS_LOG_SOURCES = frozenset(
+    {
+        LogSourceType.WAF,
+        LogSourceType.HTTP_ACCESS,
+        LogSourceType.FIREWALL,
+        LogSourceType.DNS_QUERY,
+        LogSourceType.EDR_DNS,
+        LogSourceType.EDR_NETWORK,
+        LogSourceType.SSH_AUTH,
+    }
+)
+_ZEEK_LOG_SOURCES = frozenset(
+    {
+        LogSourceType.DNS_QUERY,
+        LogSourceType.EDR_DNS,
+        LogSourceType.EDR_NETWORK,
+        LogSourceType.SSH_AUTH,
+    }
+)
+
+
+def format_ids_messages_for_event(event: SecurityEvent, strip_labels: bool = True) -> list[bytes]:
+    if event.log_source not in _IDS_LOG_SOURCES:
+        return []
+    msgs: list[bytes] = []
+    eve_json = json.dumps(to_suricata_eve_record(event, strip_labels=strip_labels), ensure_ascii=False)
+    msgs.append(f"1:/var/log/suricata/eve.json:{eve_json}".encode())
+    is_notable = (
+        event.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL)
+        or event.outcome in ("blocked", "failure", "alert")
+        or bool(event.labels.get("is_malicious"))
+    )
+    emit_zeek = is_notable or (
+        event.log_source in _ZEEK_LOG_SOURCES
+        and int(hashlib.sha256(event.event_id.encode("utf-8")).hexdigest()[:2], 16) < 26
+    )
+    if emit_zeek:
+        zeek_json = json.dumps(to_zeek_record(event, strip_labels=strip_labels), ensure_ascii=False)
+        msgs.append(f"1:/var/log/zeek/current.json:{zeek_json}".encode())
+    return msgs
+
+
 def format_event_for_wazuh_agent(
     event: SecurityEvent,
     strip_labels: bool = True,
     *,
     collector_device: str | None = None,
+    native_eventchannel: bool = False,
+    native_linux_audit: bool = False,
 ) -> bytes:
     """Format a SecurityEvent into a Wazuh agent queue message (``1:<location>:<log>``)."""
     _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
@@ -825,11 +877,15 @@ def format_event_for_wazuh_agent(
         win_loc = "/var/log/archsim-win.json"
         json_loc = "/var/log/archsim.json"
 
+    is_windows = str(safe_details.get("os_type") or "").lower() == "windows" or event.vendor == "microsoft_ad"
+
     if event.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
         return f"1:{nginx_loc}:{to_nginx_line(event, strip_labels=strip_labels)}".encode()
     if event.log_source == LogSourceType.FIREWALL:
         return f"1:{fw_loc}:{to_firewall_line(event, strip_labels=strip_labels)}".encode()
     if event.log_source == LogSourceType.SSH_AUTH:
+        if native_linux_audit and not collector_device and event.outcome in ("failure", "blocked"):
+            return f"1:{auth_loc}:{to_linux_pam_line(event, strip_labels=strip_labels)}".encode()
         dt = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=timezone.utc)
         dt = dt.astimezone(timezone.utc)
         bsd_ts = f"{_MONTH_ABBR[dt.month - 1]} {dt.day:2d} {dt.strftime('%H:%M:%S')}"
@@ -842,9 +898,17 @@ def format_event_for_wazuh_agent(
             f"1:{auth_loc}:{bsd_ts} {host} sshd[{pid}]: "
             f"{verb} {method} for {safe_user} from {event.src_ip} port {port} ssh2"
         ).encode()
-    if str(safe_details.get("os_type") or "").lower() == "windows" or event.vendor == "microsoft_ad":
+    if is_windows:
+        if native_eventchannel and not collector_device:
+            return f"f:EventChannel:{to_windows_eventchannel_wire(event, strip_labels=strip_labels)}".encode()
         win_json = json.dumps(to_windows_event_record(event, strip_labels=strip_labels), ensure_ascii=False)
         return f"1:{win_loc}:{win_json}".encode()
+    if native_linux_audit and not collector_device and event.log_source == LogSourceType.EDR_PROCESS:
+        cmd_low = str(safe_details.get("command_line") or "").lower()
+        act_low = event.action.lower()
+        if "sudo" in cmd_low or "privesc" in act_low or "privilege" in act_low:
+            return f"1:{auth_loc}:{to_linux_sudo_line(event, strip_labels=strip_labels)}".encode()
+        return f"1:/var/log/audit/audit.log:{to_linux_auditd_line(event, strip_labels=strip_labels)}".encode()
 
     payload: dict[str, Any] = {
         "srcip": event.src_ip,
@@ -1139,6 +1203,8 @@ class WazuhAgentFleetSink(TelemetrySink):
         timeout_seconds: float = 5.0,
         enrollment_sync_delay: float = 3.5,
         enable_agent_modules: bool = True,
+        enable_native_formats: bool = True,
+        enable_ids_sensor: bool = True,
         keystore_dir: Path | None = None,
         on_active_response: Callable[[str, str, str], None] | None = None,
     ) -> None:
@@ -1164,6 +1230,8 @@ class WazuhAgentFleetSink(TelemetrySink):
         self.timeout_seconds = timeout_seconds
         self.enrollment_sync_delay = max(0.0, enrollment_sync_delay)
         self.enable_agent_modules = enable_agent_modules
+        self.enable_native_formats = enable_native_formats
+        self.enable_ids_sensor = enable_ids_sensor
         self._on_active_response = on_active_response
 
         self._keystore = WazuhKeyStore(self.manager_host, self.auth_port, base_dir=keystore_dir)
@@ -1180,6 +1248,9 @@ class WazuhAgentFleetSink(TelemetrySink):
         self._syscollector_synced_agents: int = 0
         self._sca_synced_agents: int = 0
         self._fim_events_sent: int = 0
+        self._native_eventchannel_sent: int = 0
+        self._linux_audit_sent: int = 0
+        self._ids_events_sent: int = 0
         self._stop_event = threading.Event()
         self._ka_thread: threading.Thread | None = None
 
@@ -1496,6 +1567,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             self._syscollector_synced_agents = sc_synced_count
             self._sca_synced_agents = sca_synced_count
             self._fim_events_sent = 0
+            self._native_eventchannel_sent = 0
+            self._linux_audit_sent = 0
+            self._ids_events_sent = 0
             self._stop_event = threading.Event()
             if self._ka_thread is None or not self._ka_thread.is_alive():
                 self._ka_thread = threading.Thread(
@@ -1560,9 +1634,11 @@ class WazuhAgentFleetSink(TelemetrySink):
         total_bytes = 0
         failed = 0
         errors: list[str] = []
-        grouped: dict[int, tuple[VirtualWazuhAgent, list[bytes], int, int]] = {}
+        grouped: dict[int, tuple[VirtualWazuhAgent, list[bytes], int, int, int, int, int]] = {}
         with self._lock:
             roles_snap = dict(self._agent_roles)
+            col_agent = self._by_key.get(self._collector_agent_name) if self._collector_agent_name else None
+            fallback_ids_agent = col_agent or (self._agents[0] if self._agents else None)
 
         for ev in events:
             agent = self._route_event(ev)
@@ -1577,13 +1653,19 @@ class WazuhAgentFleetSink(TelemetrySink):
                 ev,
                 strip_labels=self.strip_labels,
                 collector_device=col_dev,
+                native_eventchannel=self.enable_native_formats,
+                native_linux_audit=self.enable_native_formats,
             )
             key = id(agent)
             if key not in grouped:
-                grouped[key] = (agent, [], 0, 0)
-            ag_ref, msgs_list, ev_cnt, fim_cnt = grouped[key]
+                grouped[key] = (agent, [], 0, 0, 0, 0, 0)
+            ag_ref, msgs_list, ev_cnt, fim_cnt, ec_cnt, aud_cnt, ids_cnt = grouped[key]
             msgs_list.append(msg)
             ev_cnt += 1
+            if msg.startswith(b"f:EventChannel:"):
+                ec_cnt += 1
+            elif msg.startswith((b"1:/var/log/audit/audit.log:", b"1:/var/log/auth.log:")):
+                aud_cnt += 1
             if self.enable_agent_modules and not is_col:
                 fim_msg = build_fim_event_from_security_event(
                     ev,
@@ -1593,21 +1675,41 @@ class WazuhAgentFleetSink(TelemetrySink):
                 if fim_msg is not None:
                     msgs_list.append(fim_msg)
                     fim_cnt += 1
-            grouped[key] = (ag_ref, msgs_list, ev_cnt, fim_cnt)
+            grouped[key] = (ag_ref, msgs_list, ev_cnt, fim_cnt, ec_cnt, aud_cnt, ids_cnt)
+
+            if self.enable_ids_sensor and fallback_ids_agent is not None:
+                ids_msgs = format_ids_messages_for_event(ev, strip_labels=self.strip_labels)
+                if ids_msgs:
+                    ikey = id(fallback_ids_agent)
+                    if ikey not in grouped:
+                        grouped[ikey] = (fallback_ids_agent, [], 0, 0, 0, 0, 0)
+                    i_ag, i_msgs, i_ev, i_fim, i_ec, i_aud, i_ids = grouped[ikey]
+                    i_msgs.extend(ids_msgs)
+                    i_ids += len(ids_msgs)
+                    grouped[ikey] = (i_ag, i_msgs, i_ev, i_fim, i_ec, i_aud, i_ids)
 
         fim_sent_delta = 0
-        for agent, msgs_list, ev_cnt, fim_cnt in grouped.values():
+        ec_sent_delta = 0
+        aud_sent_delta = 0
+        ids_sent_delta = 0
+        for agent, msgs_list, ev_cnt, fim_cnt, ec_cnt, aud_cnt, ids_cnt in grouped.values():
             try:
                 total_bytes += agent.send_messages_batch(msgs_list)
                 fim_sent_delta += fim_cnt
+                ec_sent_delta += ec_cnt
+                aud_sent_delta += aud_cnt
+                ids_sent_delta += ids_cnt
             except SinkError as exc:
                 failed += ev_cnt
                 if len(errors) < 5:
                     errors.append(str(exc))
 
-        if fim_sent_delta:
+        if fim_sent_delta or ec_sent_delta or aud_sent_delta or ids_sent_delta:
             with self._lock:
                 self._fim_events_sent += fim_sent_delta
+                self._native_eventchannel_sent += ec_sent_delta
+                self._linux_audit_sent += aud_sent_delta
+                self._ids_events_sent += ids_sent_delta
 
         with self._lock:
             active_agents = list(self._agents)
@@ -1639,6 +1741,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             sc_synced = self._syscollector_synced_agents
             sca_synced = self._sca_synced_agents
             fim_sent = self._fim_events_sent
+            ec_sent = self._native_eventchannel_sent
+            aud_sent = self._linux_audit_sent
+            ids_sent = self._ids_events_sent
         collector_info: dict[str, Any] | None = None
         if collector_name:
             col_ag = next((a for a in agents if a.creds.name == collector_name), None)
@@ -1668,6 +1773,11 @@ class WazuhAgentFleetSink(TelemetrySink):
             "syscollector_synced_agents": sc_synced,
             "sca_synced_agents": sca_synced,
             "fim_events_sent": fim_sent,
+            "native_formats_enabled": self.enable_native_formats,
+            "ids_sensor_enabled": self.enable_ids_sensor,
+            "native_eventchannel_sent": ec_sent,
+            "linux_audit_sent": aud_sent,
+            "ids_events_sent": ids_sent,
             "agents": [
                 {
                     "id": a.creds.agent_id,

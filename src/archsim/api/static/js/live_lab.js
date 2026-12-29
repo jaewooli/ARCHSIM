@@ -10,6 +10,8 @@
     let lastRulesPack = null;
     let activeRulesTab = 'wazuh';
     let fetchedLivePlan = false;
+    let missionsList = [];
+    let lastAarReport = null;
 
     function saveLivePrefs() {
       try {
@@ -27,6 +29,8 @@
           wa_scope: $('live-wa-scope').value,
           wa_groups: $('live-wa-groups').value,
           wa_modules: $('live-wa-modules').checked,
+          wa_native_formats: $('live-wa-native-formats').checked,
+          wa_ids_sensor: $('live-wa-ids-sensor').checked,
           wa_reset_start: $('live-wa-reset-start').checked,
           wa_api_port: $('live-wa-api-port').value,
           wa_api_user: $('live-wa-api-user').value,
@@ -75,6 +79,8 @@
         setVal('live-wa-scope', p.wa_scope);
         setVal('live-wa-groups', p.wa_groups);
         setChk('live-wa-modules', p.wa_modules);
+        setChk('live-wa-native-formats', p.wa_native_formats);
+        setChk('live-wa-ids-sensor', p.wa_ids_sensor);
         setChk('live-wa-reset-start', p.wa_reset_start);
         setVal('live-wa-api-port', p.wa_api_port);
         setVal('live-wa-api-user', p.wa_api_user);
@@ -165,6 +171,12 @@
         let sumTxt = `SIEM #000: ${siemServers.length} · Active Agents: ${va.active_count || va.enrolled_count}/${va.enrolled_count} · Agentless: ${va.agentless_count || 0}`;
         if (va.agent_modules_enabled) {
           sumTxt += ` · Syscollector: ${va.syscollector_synced_agents || 0} · SCA: ${va.sca_synced_agents || 0} · FIM: ${va.fim_events_sent || 0}`;
+        }
+        if (va.native_formats_enabled) {
+          sumTxt += ` · WinEC: ${va.native_eventchannel_sent || 0} · Audit: ${va.linux_audit_sent || 0}`;
+        }
+        if (va.ids_sensor_enabled) {
+          sumTxt += ` · IDS: ${va.ids_events_sent || 0}`;
         }
         sections.push(
           `<div class="muted mono" style="width:100%;font-size:11px;margin-bottom:6px;">${escapeHtml(sumTxt)}</div>`
@@ -594,6 +606,8 @@
         body.agent_scope = $('live-wa-scope').value || 'os_hosts';
         body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
         body.enable_agent_modules = $('live-wa-modules').checked;
+        body.enable_native_formats = $('live-wa-native-formats').checked;
+        body.enable_ids_sensor = $('live-wa-ids-sensor').checked;
         if ($('live-wa-reset-start').checked) {
           const apiPw = $('live-wa-api-pass').value;
           const idxPw = $('live-wa-idx-pass').value;
@@ -1145,6 +1159,148 @@
         renderPlanEditor(null, null);
         showLiveMsg(true, t('live.plan_cleared'));
       });
+      $('live-mission-select').addEventListener('change', renderSelectedMissionBriefing);
+      $('btn-live-mission-start').addEventListener('click', startSelectedMission);
+      $('btn-live-aar-gen').addEventListener('click', generateAarReport);
+      $('btn-live-aar-dl').addEventListener('click', () => {
+        if (lastAarReport && lastAarReport.markdown) {
+          const mid = lastAarReport.mission_id || 'session';
+          downloadTextFile(`archsim-aar-${mid}.md`, lastAarReport.markdown, 'text/markdown');
+        }
+      });
+    }
+
+    function renderSelectedMissionBriefing() {
+      const sel = $('live-mission-select');
+      const box = $('live-mission-briefing');
+      const badge = $('live-mission-badge');
+      if (!sel || !box) return;
+      const m = missionsList.find((item) => item.mission_id === sel.value) || missionsList[0];
+      if (!m) {
+        box.textContent = '-';
+        if (badge) badge.textContent = '-';
+        return;
+      }
+      if (badge) {
+        badge.textContent = `${m.difficulty.toUpperCase()} · ${m.stage_count} stages · target ${Math.round(m.target_mttr_seconds)}s`;
+      }
+      const syms = (m.ticket_symptoms || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
+      const objs = (m.objectives || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
+      box.innerHTML =
+        `<div style="font-weight:700;margin-bottom:4px;">${escapeHtml(m.title)} (${escapeHtml(m.industry)})</div>` +
+        `<div style="margin-bottom:6px;">${escapeHtml(m.briefing)}</div>` +
+        `<div class="muted" style="font-size:11px;font-weight:600;">Symptoms</div><ul style="margin:2px 0 6px 18px;">${syms}</ul>` +
+        `<div class="muted" style="font-size:11px;font-weight:600;">Objectives</div><ul style="margin:2px 0 0 18px;">${objs}</ul>`;
+    }
+
+    async function loadMissions() {
+      const sel = $('live-mission-select');
+      if (!sel) return;
+      try {
+        const res = await apiJson(`/api/v1/live/missions?lang=${encodeURIComponent(state.lang || 'en')}`);
+        const prev = sel.value;
+        missionsList = Array.isArray(res.missions) ? res.missions : [];
+        sel.innerHTML = missionsList
+          .map((m) => `<option value="${escapeHtml(m.mission_id)}">${escapeHtml(m.title)} [${escapeHtml(m.difficulty)}]</option>`)
+          .join('');
+        if (prev && missionsList.some((m) => m.mission_id === prev)) {
+          sel.value = prev;
+        }
+        renderSelectedMissionBriefing();
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
+    }
+
+    async function startSelectedMission() {
+      const sel = $('live-mission-select');
+      const missionId = sel ? sel.value : '';
+      if (!missionId) return;
+      const sinkType = $('live-sink-type').value || 'preview-only';
+      const body = {
+        mission_id: missionId,
+        sink_type: sinkType,
+        lang: state.lang || 'en',
+        use_llm: Boolean($('use-llm') ? $('use-llm').checked : true),
+        speed: parseFloat($('live-speed').value || '1') || 1.0,
+        max_duration_minutes: (() => {
+          const val = parseFloat($('live-max-duration').value || '60');
+          return Number.isNaN(val) ? 60 : Math.max(0, Math.min(1440, val));
+        })(),
+        export_format: $('live-export-format').value || 'wazuh',
+        line_format: $('live-wire-format').value || 'wazuh_raw',
+      };
+      if (sinkType === 'wazuh-agent') {
+        body.host = $('live-wa-host').value.trim();
+        body.port = parseInt($('live-wa-port').value || '1514', 10) || 1514;
+        body.auth_port = parseInt($('live-wa-auth-port').value || '1515', 10) || 1515;
+        body.max_agents = parseInt($('live-wa-max-agents').value || '150', 10) || 150;
+        body.agent_scope = $('live-wa-scope').value || 'os_hosts';
+        body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
+        body.enable_agent_modules = $('live-wa-modules').checked;
+        body.enable_native_formats = $('live-wa-native-formats').checked;
+        body.enable_ids_sensor = $('live-wa-ids-sensor').checked;
+        body.verify_tls = false;
+        const pw = $('live-wa-password').value;
+        if (pw) body.enrollment_password = pw;
+        if ($('live-wa-reset-start').checked && $('live-wa-api-pass').value) {
+          body.reset_before_start = true;
+          body.api_port = parseInt($('live-wa-api-port').value || '55000', 10) || 55000;
+          body.api_username = $('live-wa-api-user').value.trim() || 'wazuh-wui';
+          body.api_password = $('live-wa-api-pass').value;
+        }
+      } else if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
+        body.host = $('live-host').value.trim();
+        body.port = parseInt($('live-port').value || '514', 10) || 514;
+      } else if (sinkType === 'splunk-hec' || sinkType === 'opensearch') {
+        body.url = $('live-url').value.trim();
+        body.index = $('live-index').value.trim() || 'archsim-live';
+        const tok = $('live-token').value.trim();
+        if (tok) {
+          if (sinkType === 'splunk-hec') body.token = tok;
+          else body.api_key = tok;
+        }
+      }
+      try {
+        saveLivePrefs();
+        const res = await apiJson('/api/v1/live/missions/start', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        renderLiveStatus(res.status || res);
+        startPolling();
+        showLiveMsg(true, `Mission started: ${(res.mission && res.mission.title) || missionId}`);
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
+    }
+
+    async function generateAarReport() {
+      const box = $('live-aar-box');
+      const sum = $('live-aar-summary');
+      const md = $('live-aar-md');
+      const dlBtn = $('btn-live-aar-dl');
+      try {
+        const res = await apiJson(`/api/v1/live/aar?lang=${encodeURIComponent(state.lang || 'en')}`);
+        lastAarReport = res;
+        if (box) box.classList.remove('hidden');
+        if (dlBtn) dlBtn.disabled = !res.markdown;
+        if (sum) {
+          const mttrTxt = res.mttr_seconds !== null && res.mttr_seconds !== undefined ? `${res.mttr_seconds}s` : 'N/A';
+          const items = [
+            `Grade ${res.grade}`,
+            `Score ${res.score}/100`,
+            `Contained ${res.contained_injections}/${res.total_injections}`,
+            `MTTR ${mttrTxt}`,
+            `Crown Jewels ${res.crown_jewels_protected.length}/${res.crown_jewels_total}`,
+            `FP ${res.false_positive_actions.length}`,
+          ];
+          sum.innerHTML = items.map((x) => `<span class="pill mono" style="font-size:11px;">${escapeHtml(x)}</span>`).join('');
+        }
+        if (md) md.textContent = res.markdown || '';
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
     }
 
     function renderPlanSummary(summary) {
@@ -1221,6 +1377,7 @@
     function onViewActivated() {
       syncSinkFields();
       syncScenarioOptions();
+      loadMissions();
       pollLiveStatus().then(() => {
         if (lastStatus && lastStatus.running) startPolling();
       });
@@ -1231,6 +1388,7 @@
     }
 
     function refreshLanguage() {
+      loadMissions();
       if (lastStatus) {
         renderLiveStatus(lastStatus);
       }

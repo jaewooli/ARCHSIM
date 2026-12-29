@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from archsim.guardrails import sanitize_actor_identity, sanitize_event_details
-from archsim.models import LogSourceType, SecurityEvent
+from archsim.models import LogSourceType, SecurityEvent, Severity
 
 CVE_PACKAGE_MAP: dict[str, tuple[str, str, str, str, str, str]] = {
     "CVE-2021-44228": (
@@ -720,6 +720,25 @@ def _extract_fim_operation(event: SecurityEvent) -> str:
     return "modified"
 
 
+_MONITORED_FIM_PATHS = (
+    "/etc/",
+    "/usr/bin/",
+    "/usr/sbin/",
+    "/var/www/",
+    "/root/.ssh/",
+    "/boot/",
+    "windows\\system32",
+    "inetpub",
+    ".locked",
+    "authorized_keys",
+    "sudoers",
+    "crontab",
+    "passwd",
+    "shadow",
+    "webshell",
+)
+
+
 def build_fim_event_from_security_event(
     event: SecurityEvent,
     *,
@@ -754,6 +773,12 @@ def build_fim_event_from_security_event(
     dt = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=timezone.utc)
     ts = int(dt.astimezone(timezone.utc).timestamp())
     file_path = _extract_fim_path(event, safe_details, is_win)
+    path_low = file_path.lower()
+    is_security_relevant = event.severity in (Severity.MEDIUM, Severity.HIGH, Severity.CRITICAL) or bool(
+        event.labels.get("is_malicious")
+    )
+    if not is_security_relevant and not any(tok in path_low for tok in _MONITORED_FIM_PATHS):
+        return None
     fim_op = _extract_fim_operation(event)
 
     base_seed = f"{event.event_id}:{file_path}:{fim_op}"

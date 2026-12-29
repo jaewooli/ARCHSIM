@@ -202,7 +202,9 @@ class InjectedAttackRecord(BaseModel):
     status: Literal["running", "completed", "contained_by_soar"] = "running"
     total_steps: int = 0
     delivered_steps: int = 0
+    blocked_steps: int = 0
     blocked_by_action: str | None = None
+    contained_at: str | None = None
     attacker_ips: list[str] = Field(default_factory=list)
     compromised_users: list[str] = Field(default_factory=list)
     target_components: list[str] = Field(default_factory=list)
@@ -530,6 +532,9 @@ class LiveSessionManager:
         self._drill_blind: bool = True
         self._drill_steps: list[ScheduledDrillStep] = []
         self._drill_custom_map: dict[str, CustomAttackScenario] = {}
+        self._action_history: list[dict[str, Any]] = []
+        self._active_mission_id: str | None = None
+        self._mission_lang: str = "en"
 
         self._events_sent = 0
         self._failed_events = 0
@@ -717,6 +722,9 @@ class LiveSessionManager:
             self._drill_blind = True
             self._drill_steps.clear()
             self._drill_custom_map.clear()
+            self._action_history.clear()
+            self._active_mission_id = None
+            self._mission_lang = lang
 
             self._events_sent = 0
             self._failed_events = 0
@@ -884,6 +892,9 @@ class LiveSessionManager:
                     )
                     if mitigated:
                         ar_act = str(processed_ev.details.get("active_response_action") or "mitigated")
+                        rec.blocked_steps += 1
+                        if rec.contained_at is None:
+                            rec.contained_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                         rec.status = "contained_by_soar"
                         rec.blocked_by_action = ar_act
                         self._contained_injections.add(inj_id)
@@ -1271,7 +1282,61 @@ class LiveSessionManager:
         reason: str = "SIEM/SOAR Active Response",
     ) -> dict[str, Any]:
         rule = self._active_responses.apply_action(action_type, target, reason)
-        return rule.model_dump(mode="json")
+        rec_dict = rule.model_dump(mode="json")
+        with self._lock:
+            matched_ids: list[str] = []
+            for iid, inj in self._injections.items():
+                if (
+                    (action_type == "block_ip" and rule.target in inj.attacker_ips)
+                    or (action_type == "lock_user" and rule.target in inj.compromised_users)
+                    or (action_type == "isolate_host" and rule.target in inj.target_components)
+                ):
+                    matched_ids.append(iid)
+                    if inj.status == "running":
+                        inj.status = "contained_by_soar"
+                        inj.blocked_by_action = action_type
+                        if inj.contained_at is None:
+                            inj.contained_at = rule.applied_at
+                        self._contained_injections.add(iid)
+            self._action_history.append({**rec_dict, "matched_injection_ids": matched_ids})
+        return rec_dict
+
+    def set_mission(self, mission_id: str | None, *, lang: str = "en") -> None:
+        with self._lock:
+            self._active_mission_id = mission_id
+            self._mission_lang = lang
+
+    def schedule_mission_stages(self, mission_id: str, *, lang: str = "en") -> dict[str, Any]:
+        from archsim.missions import get_mission, serialize_mission_briefing
+
+        mission = get_mission(mission_id)
+        with self._lock:
+            if not self._running or self._spec is None:
+                raise RuntimeError("No active live session. Start a live session first.")
+            now_dt = datetime.now(timezone.utc)
+            now_mono = time.monotonic()
+            rng = random.Random(random.SystemRandom().randint(1000, 999_999))
+            steps: list[ScheduledDrillStep] = []
+            for idx, st in enumerate(mission.stages):
+                trig_dt = now_dt + timedelta(seconds=st.delay_seconds)
+                steps.append(
+                    ScheduledDrillStep(
+                        step_index=idx + 1,
+                        scenario_id=st.scenario_id,
+                        trigger_mono=now_mono + st.delay_seconds,
+                        trigger_at=trig_dt.isoformat().replace("+00:00", "Z"),
+                        time_scale=st.time_scale,
+                        seed=rng.randint(1000, 999_999),
+                    )
+                )
+            self._active_mission_id = mission.mission_id
+            self._mission_lang = lang
+            self._drill_id = f"mission-{mission.mission_id[:16]}-{uuid.uuid4().hex[:6]}"
+            self._drill_active = True
+            self._drill_blind = True
+            self._drill_steps = steps
+            self._drill_custom_map = dict(self._custom_scenarios)
+            return serialize_mission_briefing(mission, lang=lang)
 
     def revoke_action(self, action_type: ActiveResponseActionType, target: str) -> bool:
         return self._active_responses.revoke_action(action_type, target)
@@ -1408,6 +1473,11 @@ class LiveSessionManager:
             sink_obj = self._sink
             agent_summary_fn = getattr(sink_obj, "agent_summary", None) if sink_obj is not None else None
             virtual_agents = agent_summary_fn() if callable(agent_summary_fn) else None
+            mission_brief = None
+            if self._active_mission_id:
+                from archsim.missions import get_mission, serialize_mission_briefing
+
+                mission_brief = serialize_mission_briefing(get_mission(self._active_mission_id), lang=self._mission_lang)
             return {
                 "running": self._running,
                 "architecture_name": self._architecture_name,
@@ -1450,6 +1520,7 @@ class LiveSessionManager:
                 "active_responses": self._active_responses.snapshot(),
                 "injections": injections_list,
                 "drill": self._drill_snapshot_locked(mask_blind=True),
+                "mission": mission_brief,
                 "recent_events": recent_list,
                 "wazuh_setup": build_wazuh_setup_snippet(port=self._sink_port),
             }
@@ -1501,6 +1572,30 @@ class LiveSessionManager:
                 "drill": self._drill_snapshot_locked(mask_blind=False) if self._drill_id else None,
                 "injections": records,
             }
+
+    def after_action_report(self, *, lang: str = "en") -> dict[str, Any]:
+        from archsim.missions import compute_after_action_report, get_mission
+
+        with self._lock:
+            mission = get_mission(self._active_mission_id) if self._active_mission_id else None
+            records = [self._injections[iid].model_dump(mode="json") for iid in self._injection_order]
+            history = list(self._action_history)
+            cj_ids = (
+                [c.id for c in self._spec.components if c.criticality == "tier0_crown_jewel"]
+                if self._spec is not None
+                else []
+            )
+            started_iso = self._started_at.isoformat().replace("+00:00", "Z") if self._started_at else None
+            arch_name = self._architecture_name
+        return compute_after_action_report(
+            architecture_name=arch_name,
+            mission=mission,
+            started_at=started_iso,
+            injections=records,
+            action_history=history,
+            crown_jewel_ids=cj_ids,
+            lang=lang,
+        )
 
 
 LIVE_MANAGER = LiveSessionManager()

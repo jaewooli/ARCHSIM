@@ -459,13 +459,18 @@ def generate_baseline_event(
         failed = rng.random() < 0.04
         outcome = "failure" if failed else "success"
         severity = Severity.LOW if failed else Severity.INFO
-        if target_comp is not None and target_comp.type == AssetType.ACTIVE_DIRECTORY:
+        if (
+            target_comp is not None
+            and target_comp.type == AssetType.ACTIVE_DIRECTORY
+            and actor.category not in (ActorCategory.EXTERNAL_CUSTOMER, ActorCategory.EXTERNAL_ANONYMOUS)
+        ):
             event_type = "ad_authentication"
             action = "user_login"
+            logon_type = 10 if (actor.category == ActorCategory.PRIVILEGED_ADMIN and rng.random() < 0.15) else rng.choice((2, 3))
             details = {
                 "domain": domain_ctx.corporate_domain.upper(),
-                "auth_protocol": rng.choice(("Kerberos", "NTLM")),
-                "logon_type": rng.choice((2, 3, 10)),
+                "auth_protocol": "Kerberos",
+                "logon_type": logon_type,
                 "event_code": 4625 if failed else 4624,
                 "geo_country": actor.geo_country,
                 "failure_reason": "STATUS_LOGON_FAILURE" if failed else None,

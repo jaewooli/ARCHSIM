@@ -123,6 +123,7 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
             event_id = 4625
             task_msg = "An account failed to log on."
             event_data = {
+                "SubjectDomainName": domain,
                 "TargetUserName": str(safe_details.get("target_username") or safe_user),
                 "TargetDomainName": domain,
                 "LogonType": str(safe_details.get("logon_type") or 3),
@@ -134,6 +135,7 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
             event_id = 4624
             task_msg = "An account was successfully logged on."
             event_data = {
+                "SubjectDomainName": domain,
                 "TargetUserName": str(safe_details.get("target_username") or safe_user),
                 "TargetDomainName": domain,
                 "LogonType": str(safe_details.get("logon_type") or 3),
@@ -192,9 +194,30 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
             "User": f"{domain}\\{safe_user}",
         }
     elif event.log_source == LogSourceType.IAM_AUDIT:
-        event_id = 4728 if "group" in event.action.lower() else 4720
-        task_msg = "Directory / Account Change"
+        act_low = (event.action or "").lower()
+        ev_low = (event.event_type or "").lower()
+        if (
+            any(tok in act_low for tok in ("create_user", "add_user", "new_user", "enable_user", "user_create"))
+            or "create_account" in ev_low
+        ):
+            event_id = 4720
+            task_msg = "A user account was created."
+        elif any(tok in act_low for tok in ("delete_user", "remove_user", "disable_user")):
+            event_id = 4726
+            task_msg = "A user account was deleted."
+        elif any(tok in act_low for tok in ("group", "member")) and any(
+            v in act_low for v in ("add", "attach", "grant", "modify", "update", "assign", "elevat", "escalat")
+        ):
+            event_id = 4728
+            task_msg = "A member was added to a security-enabled global group."
+        elif "tgt" in act_low or "kerberos" in act_low:
+            event_id = 4768
+            task_msg = "A Kerberos authentication ticket (TGT) was requested."
+        else:
+            event_id = 4662
+            task_msg = "An operation was performed on an object."
         event_data = {
+            "SubjectDomainName": domain,
             "SubjectUserName": safe_user,
             "TargetUserName": str(safe_details.get("target_user") or safe_details.get("target_resource") or safe_user),
             "Action": event.action,

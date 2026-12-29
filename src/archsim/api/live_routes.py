@@ -68,6 +68,8 @@ class LiveStartRequest(BaseModel):
     agent_scope: WazuhAgentScope = "os_hosts"
     agent_protocol: Literal["tcp", "udp"] = "tcp"
     enable_agent_modules: bool = True
+    enable_native_formats: bool = True
+    enable_ids_sensor: bool = True
     reset_before_start: bool = False
     purge_logs_before_start: bool = False
     api_port: int = Field(default=55000, ge=1, le=65535)
@@ -175,6 +177,8 @@ def _build_live_sink(req: LiveStartRequest) -> TelemetrySink:
             verify_tls=req.verify_tls,
             timeout_seconds=req.timeout_seconds,
             enable_agent_modules=req.enable_agent_modules,
+            enable_native_formats=req.enable_native_formats,
+            enable_ids_sensor=req.enable_ids_sensor,
         )
     if req.sink_type in ("syslog-udp", "syslog-tcp"):
         if not req.host or not req.host.strip():
@@ -604,3 +608,42 @@ def api_live_drill_stop() -> dict[str, Any]:
 def api_live_answer_key() -> dict[str, Any]:
     """Return ground-truth IoCs and attack timelines for post-exercise debriefing."""
     return LIVE_MANAGER.answer_key()
+
+
+class LiveMissionStartRequest(LiveStartRequest):
+    mission_id: str = Field(..., min_length=1, max_length=128)
+
+
+@router.get("/api/v1/live/missions")
+def api_live_list_missions(lang: str = "en") -> dict[str, Any]:
+    from archsim.missions import list_missions
+
+    return {"missions": list_missions(lang=lang)}
+
+
+@router.post("/api/v1/live/missions/start")
+def api_live_start_mission(req: LiveMissionStartRequest) -> dict[str, Any]:
+    from archsim.missions import get_mission
+
+    try:
+        mission = get_mission(req.mission_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+    start_req = LiveStartRequest(
+        **{
+            **req.model_dump(exclude={"mission_id"}),
+            "content": mission.topology_yaml,
+            "format": "topology",
+            "strip_labels": True,
+            "scale": ScaleConfig(preset=mission.scale_preset),
+        }
+    )
+    res = api_live_start(start_req)
+    briefing = LIVE_MANAGER.schedule_mission_stages(mission.mission_id, lang=req.lang)
+    return {**res, "mission": briefing, "status": LIVE_MANAGER.status()}
+
+
+@router.get("/api/v1/live/aar")
+def api_live_aar(lang: str = "en") -> dict[str, Any]:
+    return LIVE_MANAGER.after_action_report(lang=lang)

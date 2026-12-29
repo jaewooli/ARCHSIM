@@ -405,6 +405,14 @@
                   <span data-i18n="live.wa_modules">Emit Agent Modules (Syscollector Inventory · FIM · SCA)</span>
                 </label>
                 <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                  <input id="live-wa-native-formats" type="checkbox" checked>
+                  <span data-i18n="live.wa_native_formats">Emit Native OS Formats (Windows EventChannel · Linux auditd/sudo/PAM)</span>
+                </label>
+                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                  <input id="live-wa-ids-sensor" type="checkbox" checked>
+                  <span data-i18n="live.wa_ids_sensor">Emit Virtual Network IDS (Suricata EVE · Zeek JSON)</span>
+                </label>
+                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
                   <input id="live-wa-reset-start" type="checkbox">
                   <span data-i18n="live.wa_reset_start">Reset existing agents (#001) &amp; clear old logs before starting</span>
                 </label>
@@ -461,6 +469,8 @@
                     <option value="cef">ArcSight CEF</option>
                     <option value="nginx">Nginx Combined</option>
                     <option value="firewall">Palo Alto Firewall</option>
+                    <option value="suricata">Suricata EVE JSON</option>
+                    <option value="zeek">Zeek JSON</option>
                   </select>
                 </div>
               </div>
@@ -483,6 +493,8 @@
                     <option value="wazuh" selected>Wazuh Manager JSON</option>
                     <option value="ocsf">OCSF v1.1</option>
                     <option value="windows_event">Windows Event / Sysmon</option>
+                    <option value="suricata">Suricata EVE JSON (IDS)</option>
+                    <option value="zeek">Zeek Network JSON (IDS)</option>
                     <option value="json">Raw ArchSim JSON</option>
                   </select>
                 </div>
@@ -593,6 +605,24 @@
               </div>
             </div>
             <pre id="live-rules-preview" class="code-box mono hidden" style="margin-top:10px;max-height:260px;overflow:auto;font-size:11px;white-space:pre;"></pre>
+          </section>
+
+          <section class="card" style="margin-top:14px;">
+            <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+              <h2 data-i18n="live.mission_title">Defense Mission Lab Packs &amp; After-Action Report (AAR)</h2>
+              <span id="live-mission-badge" class="pill mono muted">-</span>
+            </div>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <select id="live-mission-select" class="input" style="max-width:380px;"></select>
+              <button id="btn-live-mission-start" class="btn btn-primary btn-mini" type="button" data-i18n="live.mission_start">Start Mission</button>
+              <button id="btn-live-aar-gen" class="btn btn-secondary btn-mini" type="button" data-i18n="live.aar_gen">Generate AAR</button>
+              <button id="btn-live-aar-dl" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.aar_dl">Download AAR (.md)</button>
+            </div>
+            <div id="live-mission-briefing" class="code-box" style="margin-top:10px;font-size:12px;"></div>
+            <div id="live-aar-box" class="hidden" style="margin-top:10px;">
+              <div id="live-aar-summary" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;"></div>
+              <pre id="live-aar-md" class="code-box mono" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;"></pre>
+            </div>
           </section>
 
           <section class="card" style="margin-top:14px;">
@@ -1093,6 +1123,8 @@
                       <option value="windows_event">Windows Event / Sysmon JSON</option>
                       <option value="nginx">Nginx / Apache Combined Log</option>
                       <option value="firewall">Palo Alto PAN-OS Firewall Log</option>
+                      <option value="suricata">Suricata EVE JSON (IDS)</option>
+                      <option value="zeek">Zeek Network JSON (IDS)</option>
                       <option value="ocsf">OCSF v1.1</option>
                       <option value="cloudtrail">AWS CloudTrail</option>
                       <option value="okta">Okta System Log</option>
@@ -1326,6 +1358,8 @@
                 <option value="cef">ArcSight CEF</option>
                 <option value="nginx">Nginx Combined Log</option>
                 <option value="firewall">Palo Alto PAN-OS Firewall</option>
+            <option value="suricata">Suricata EVE JSON (IDS)</option>
+            <option value="zeek">Zeek Network JSON (IDS)</option>
               </select>
             </div>
             <div>
@@ -1361,6 +1395,8 @@
             <option value="windows_event">Windows Event / Sysmon JSON</option>
             <option value="nginx">Nginx Combined Log</option>
             <option value="firewall">Palo Alto PAN-OS Firewall</option>
+            <option value="suricata">Suricata EVE JSON (IDS)</option>
+            <option value="zeek">Zeek Network JSON (IDS)</option>
             <option value="json">Raw ArchSim JSON</option>
             <option value="ndjson">NDJSON</option>
             <option value="native">Vendor-Native (Auto)</option>
@@ -1392,6 +1428,8 @@
                 <option value="windows_event">Windows Event / Sysmon JSON</option>
                 <option value="nginx">Nginx Combined Log</option>
                 <option value="firewall">Palo Alto PAN-OS Firewall</option>
+            <option value="suricata">Suricata EVE JSON (IDS)</option>
+            <option value="zeek">Zeek Network JSON (IDS)</option>
                 <option value="json">Raw ArchSim JSON</option>
                 <option value="ndjson">NDJSON</option>
                 <option value="native">Vendor-Native (Auto)</option>

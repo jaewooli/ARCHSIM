@@ -361,6 +361,31 @@
       isMalicious = Boolean(gt.is_malicious);
       mitre = gt.mitre_technique || '';
       tactic = gt.mitre_tactic || '';
+    } else if (obj.event_type && (obj.dest_ip || obj.alert) && obj.in_iface) {
+      tsStr = obj.timestamp || '';
+      source = `suricata_${obj.event_type}`;
+      const asev = Number(obj.alert?.severity || 0);
+      severity = obj.event_type === 'alert' ? (asev <= 1 ? 'high' : 'medium') : 'info';
+      actor = obj.src_ip || '-';
+      action = obj.alert?.signature || obj.http?.url || obj.dns?.rrname || obj.event_type;
+      target = obj.dest_ip || obj.host || '-';
+      const gt = obj.archsim_ground_truth || {};
+      gtKnown = !labelsStripped || Boolean(obj.archsim_ground_truth);
+      isMalicious = Boolean(gt.is_malicious || obj.event_type === 'alert');
+      mitre = gt.mitre_technique || '';
+      tactic = gt.mitre_tactic || '';
+    } else if (obj.bro_engine && obj['id.orig_h']) {
+      tsStr = typeof obj.ts === 'number' ? new Date(obj.ts * 1000).toISOString() : '';
+      source = `zeek_${String(obj.bro_engine).toLowerCase()}`;
+      severity = 'info';
+      actor = obj['id.orig_h'] || '-';
+      action = obj.query || obj.server_name || obj.client || obj.conn_state || obj.bro_engine;
+      target = obj['id.resp_h'] || '-';
+      const gt = obj.archsim_ground_truth || {};
+      gtKnown = !labelsStripped || Boolean(obj.archsim_ground_truth);
+      isMalicious = Boolean(gt.is_malicious);
+      mitre = gt.mitre_technique || '';
+      tactic = gt.mitre_tactic || '';
     }
 
     const tsMs = tsStr ? Date.parse(tsStr) : NaN;
@@ -413,7 +438,7 @@
     if (typeof resp.raw_output === 'string' && resp.raw_output.trim()) {
       const lines = resp.raw_output.split(/\r?\n/).filter((l) => l.trim().length > 0);
       return lines.map((line) => {
-        if (fmt === 'ndjson' || fmt === 'native' || fmt === 'ocsf' || fmt === 'wazuh' || fmt === 'windows_event') {
+        if (fmt === 'ndjson' || fmt === 'native' || fmt === 'ocsf' || fmt === 'wazuh' || fmt === 'windows_event' || fmt === 'suricata' || fmt === 'zeek') {
           try {
             return extractEventMeta(JSON.parse(line), fmt, stripped);
           } catch (_) {

@@ -89,6 +89,8 @@
     windows_event: '.winevent.ndjson',
     nginx: '.nginx.log',
     firewall: '.firewall.log',
+    suricata: '.suricata.ndjson',
+    zeek: '.zeek.ndjson',
   };
 
   const state = {

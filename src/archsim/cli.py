@@ -280,7 +280,7 @@ def cmd_generate(
         "ndjson",
         "--format",
         "-f",
-        help="json|ndjson|ocsf|syslog|cef|wazuh|windows_event|nginx|firewall|cloudtrail|okta|crowdstrike|native",
+        help="json|ndjson|ocsf|syslog|cef|wazuh|windows_event|nginx|firewall|suricata|zeek|cloudtrail|okta|crowdstrike|native",
     ),
     strip_labels: bool = typer.Option(False, "--strip-labels", help="Omit ground-truth malicious/MITRE labels from exported logs."),
     chunk_size: int = typer.Option(10000, "--chunk-size", min=100, help="Max events buffered in RAM before external merge spill."),
@@ -633,6 +633,26 @@ def cmd_live(
         "--agent-modules/--no-agent-modules",
         help="Emit Wazuh agent deep modules (Syscollector inventory, FIM, SCA) for OS hosts.",
     ),
+    native_formats: bool = typer.Option(
+        True,
+        "--native-formats/--no-native-formats",
+        help="Emit native Windows EventChannel XML-in-JSON and Linux auditd/sudo/PAM logs for Wazuh built-in rules.",
+    ),
+    ids_sensor: bool = typer.Option(
+        True,
+        "--ids-sensor/--no-ids-sensor",
+        help="Emit paired Suricata EVE JSON and Zeek JSON virtual network IDS telemetry.",
+    ),
+    mission: str | None = typer.Option(
+        None,
+        "--mission",
+        help="Launch a built-in defense Mission Lab Pack (see 'archsim missions').",
+    ),
+    aar_out: Path | None = typer.Option(
+        None,
+        "--aar-out",
+        help="Write an After-Action Report (Markdown or .json) when the live session stops.",
+    ),
     reset_agents: bool = typer.Option(False, "--reset-agents", help="Delete all existing Wazuh agents and restart manager so IDs reset to 001."),
     api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port (for --reset-agents)."),
     api_username: str = typer.Option("wazuh-wui", "--api-username", help="Wazuh Manager API username."),
@@ -703,7 +723,19 @@ def cmd_live(
 
     from archsim.simulator.live_engine import LiveSessionManager, MemoryRingSink
 
-    spec = _load_spec(source, text, input_fmt, use_llm=use_llm, allow_fallback=not strict_llm)
+    mission_obj = None
+    if mission is not None:
+        from archsim.missions import get_mission
+
+        try:
+            mission_obj = get_mission(mission)
+        except ValueError as exc:
+            console.print(f"[bold red]Mission Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        spec = parse_architecture_text(mission_obj.topology_yaml, fmt="topology", use_llm=False)
+        scale = mission_obj.scale_preset
+    else:
+        spec = _load_spec(source, text, input_fmt, use_llm=use_llm, allow_fallback=not strict_llm)
     try:
         sink_client: TelemetrySink
         resolved_target = target or ("127.0.0.1:1514" if sink == "wazuh-agent" else "127.0.0.1:514")
@@ -754,6 +786,8 @@ def cmd_live(
                 strip_labels=strip_labels,
                 verify_tls=not insecure,
                 enable_agent_modules=agent_modules,
+                enable_native_formats=native_formats,
+                enable_ids_sensor=ids_sensor,
             )
         else:
             default_fmt: ExportFormat = "wazuh" if sink in ("syslog-udp", "syslog-tcp") else "ocsf"
@@ -811,6 +845,10 @@ def cmd_live(
         sink_client.close()
         console.print(f"[bold red]Sink Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
+    if mission_obj is not None:
+        brief = manager.schedule_mission_stages(mission_obj.mission_id)
+        console.print(f"[bold cyan]Mission started:[/bold cyan] {brief['title']} ({brief['stage_count']} blind stages)")
+
     console.print(
         f"[bold green]Live SIEM session started[/bold green] | arch={spec.name} "
         f"hosts={st['virtual_host_count']} sink={st['sink_type']} target={st['sink_target']} "
@@ -844,12 +882,46 @@ def cmd_live(
     except KeyboardInterrupt:
         console.print("\n[yellow]Stopping live session...[/yellow]")
     finally:
+        if aar_out is not None:
+            aar_data = manager.after_action_report()
+            aar_out.parent.mkdir(parents=True, exist_ok=True)
+            if aar_out.suffix.lower() == ".json":
+                aar_out.write_text(json.dumps(aar_data, indent=2, ensure_ascii=False), encoding="utf-8")
+            else:
+                aar_out.write_text(aar_data["markdown"], encoding="utf-8")
+            console.print(f"[bold cyan]AAR saved:[/bold cyan] {aar_out} (grade={aar_data['grade']} score={aar_data['score']})")
         final = manager.stop()
 
     console.print(
         f"[bold green]Live session stopped![/bold green] sent={final['events_sent']} "
         f"failed={final['failed_events']} bytes={final['bytes_sent']} hosts={final['virtual_host_count']}"
     )
+
+
+@app.command("missions")
+def cmd_missions(
+    lang: str = typer.Option("en", "--lang", help="Display language: en, ko, or ja."),
+) -> None:
+    """List built-in defense Mission Lab Packs for guided Wazuh/SIEM training."""
+    from archsim.missions import list_missions
+
+    table = Table(title="ArchSim Defense Mission Lab Packs")
+    table.add_column("Mission ID", style="cyan", no_wrap=True)
+    table.add_column("Difficulty")
+    table.add_column("Industry")
+    table.add_column("Stages", justify="right")
+    table.add_column("Target MTTR", justify="right")
+    table.add_column("Title")
+    for m in list_missions(lang=lang):
+        table.add_row(
+            m["mission_id"],
+            m["difficulty"],
+            m["industry"],
+            str(m["stage_count"]),
+            f"{m['target_mttr_seconds']:.0f}s",
+            m["title"],
+        )
+    console.print(table)
 
 
 @app.command("audit")

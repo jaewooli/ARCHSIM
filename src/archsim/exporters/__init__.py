@@ -5,6 +5,7 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import IO, Any, Literal
 
+from archsim.exporters.ids_native import to_suricata_eve_record, to_zeek_record
 from archsim.exporters.native import (
     to_cloudtrail_record,
     to_crowdstrike_record,
@@ -41,6 +42,8 @@ ExportFormat = Literal[
     "windows_event",
     "nginx",
     "firewall",
+    "suricata",
+    "zeek",
 ]
 _VALID_FORMATS = frozenset(
     {
@@ -57,6 +60,8 @@ _VALID_FORMATS = frozenset(
         "windows_event",
         "nginx",
         "firewall",
+        "suricata",
+        "zeek",
     }
 )
 
@@ -98,11 +103,15 @@ def event_to_record(
         return to_wazuh_record(event, strip_labels=strip_labels)
     if fmt == "windows_event":
         return to_windows_event_record(event, strip_labels=strip_labels)
+    if fmt == "suricata":
+        return to_suricata_eve_record(event, strip_labels=strip_labels)
+    if fmt == "zeek":
+        return to_zeek_record(event, strip_labels=strip_labels)
     raise ValueError(f"Format '{fmt}' does not produce structured JSON records.")
 
 
 def _format_line(event: SecurityEvent, fmt: ExportFormat, strip_labels: bool) -> str:
-    if fmt in ("ndjson", "ocsf", "cloudtrail", "okta", "crowdstrike", "native", "wazuh", "windows_event"):
+    if fmt in ("ndjson", "ocsf", "cloudtrail", "okta", "crowdstrike", "native", "wazuh", "windows_event", "suricata", "zeek"):
         return json.dumps(event_to_record(event, fmt=fmt, strip_labels=strip_labels), ensure_ascii=False)
     if fmt == "syslog":
         return to_syslog_line(event, strip_labels=strip_labels)
@@ -198,4 +207,6 @@ def export_extension(fmt: ExportFormat) -> str:
         "windows_event": ".winevent.ndjson",
         "nginx": ".nginx.log",
         "firewall": ".firewall.log",
+        "suricata": ".suricata.ndjson",
+        "zeek": ".zeek.ndjson",
     }[fmt]

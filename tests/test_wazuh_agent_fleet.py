@@ -354,7 +354,8 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
         assert any("#!-Microsoft Windows" in b and '#"_agent_ip":10.20.1.11' in b for _, b in bodies)
         assert any("#!-Darwin" in b and '#"_agent_ip":10.20.1.12' in b for _, b in bodies)
         assert any("1:/var/log/nginx/access.log:" in b for _, b in bodies)
-        assert any("1:/var/log/archsim-win.json:" in b for _, b in bodies)
+        assert any("f:EventChannel:" in b for _, b in bodies)
+        assert any("1:/var/log/suricata/eve.json:" in b for _, b in bodies)
         assert any("#!-agent shutdown" in b for _, b in bodies)
 
         auth_count_before = len(mgr.auth_requests)
@@ -1019,6 +1020,34 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
     )
     assert build_fim_event_from_security_event(passive_fim_scan, os_profile="linux") is None
 
+    benign_doc_edit = rw_ev.model_copy(
+        update={
+            "event_id": "ev-fim-benign-doc",
+            "log_source": LogSourceType.EDR_FILE,
+            "event_type": "file_modify",
+            "action": "write",
+            "outcome": "success",
+            "severity": Severity.INFO,
+            "details": {"file_path": r"C:\Users\k.novak4\Documents\Patient_Schedule.xlsx"},
+            "labels": {},
+        }
+    )
+    assert build_fim_event_from_security_event(benign_doc_edit, os_profile="windows") is None
+
+    etc_passwd_edit = rw_ev.model_copy(
+        update={
+            "event_id": "ev-fim-etc-passwd",
+            "log_source": LogSourceType.EDR_FILE,
+            "event_type": "file_modify",
+            "action": "write",
+            "outcome": "success",
+            "severity": Severity.INFO,
+            "details": {"file_path": "/etc/passwd"},
+            "labels": {},
+        }
+    )
+    assert build_fim_event_from_security_event(etc_passwd_edit, os_profile="linux") is not None
+
 
 def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
     cert_path, key_path = _write_self_signed_cert(tmp_path)
@@ -1188,12 +1217,19 @@ def test_wazuh_fleet_sink_coalesced_tcp_batch_order(tmp_path: Path) -> None:
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             with mgr._lock:
-                http_msgs = [(g, loc, b) for _, g, loc, b in mgr.received if b"/items/" in b]
+                http_msgs = [
+                    (g, loc, b)
+                    for _, g, loc, b in mgr.received
+                    if b.startswith(b"1:/var/log/nginx/access.log:") and b"/items/" in b
+                ]
             if len(http_msgs) >= 50:
                 break
             time.sleep(0.05)
 
         assert len(http_msgs) == 50
+        with mgr._lock:
+            ids_msgs = [b for _, _, _, b in mgr.received if b.startswith(b"1:/var/log/suricata/eve.json:")]
+        assert len(ids_msgs) == 50
         counters = [(g, loc) for g, loc, _ in http_msgs]
         assert counters == sorted(counters)
         assert len(set(counters)) == 50
