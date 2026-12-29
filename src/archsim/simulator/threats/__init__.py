@@ -1,5 +1,3 @@
-"""MITRE ATT&CK multi-step threat chain telemetry generators."""
-
 from __future__ import annotations
 
 import random
@@ -134,22 +132,22 @@ def generate_threat_chain(
     elif scenario == "dynamic_graph_intrusion":
         events.extend(
             generate_dynamic_graph_chain(
-                rng, actor, start_ts, topo, plan, domain, corr_id, _next_step, scenario_id=scenario
+                rng, actor, start_ts, topo, plan, corr_id, _next_step, scenario_id=scenario
             )
         )
 
     else:
         if not run_external_chain(
-            scenario, rng, spec, actor, start_ts, topo, plan, domain, corr_id, events, _next_step
+            scenario, rng, actor, start_ts, topo, plan, domain, corr_id, events, _next_step
         ):
             run_internal_chain(
-                scenario, rng, spec, actor, start_ts, topo, plan, domain, corr_id, events, _next_step
+                scenario, rng, actor, start_ts, topo, plan, domain, corr_id, events, _next_step
             )
 
     if not events:
         events.extend(
             generate_dynamic_graph_chain(
-                rng, actor, start_ts, topo, plan, domain, corr_id, _next_step, scenario_id=scenario
+                rng, actor, start_ts, topo, plan, corr_id, _next_step, scenario_id=scenario
             )
         )
 

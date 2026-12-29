@@ -1,5 +1,3 @@
-"""LLM-backed and deterministic multi-step work episode generator for baseline sessions."""
-
 from __future__ import annotations
 
 import json
@@ -460,7 +458,6 @@ def sanitize_episodes(
             )
             if not has_usable:
                 continue
-            # If LLM didn't provide an "any" episode for this category, retain fallback coverage for uncovered OSes
             if any(ep.os_filter == "any" for ep in valid_eps):
                 result[cat.value] = valid_eps
             else:

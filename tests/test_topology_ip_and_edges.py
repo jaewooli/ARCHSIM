@@ -1,5 +1,3 @@
-"""Tests for WBS 2.2: deterministic component IP/FQDN assignment and edge/env/tag simulation."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -80,8 +78,6 @@ def test_simulation_fixed_component_ip_edges_envs_and_tags():
         ScaleConfig(preset=ScalePreset.TINY, total_actors=30, threat_ratio=0.15, events_per_actor=4.0, seed=11),
     )
 
-    # Every internal event targeting a known component must use that component's exact fixed IP
-    # (excluding outbound external internet traffic such as EDR_NETWORK or external C2/exfil).
     for ev in sim.events:
         if ev.log_source in (LogSourceType.EDR_NETWORK, LogSourceType.EDR_PROCESS, LogSourceType.EDR_FILE):
             continue
@@ -93,7 +89,6 @@ def test_simulation_fixed_component_ip_edges_envs_and_tags():
             if comp.tags:
                 assert ev.details.get("component_tags") == comp.tags
 
-    # Multi-hop edge correlation events exist for baseline traffic
     hop_events = [e for e in sim.events if "upstream_component" in e.details]
     assert len(hop_events) > 0
     for hop in hop_events:
@@ -102,13 +97,11 @@ def test_simulation_fixed_component_ip_edges_envs_and_tags():
         upstream_comp = by_id[hop.details["upstream_component"]]
         assert hop.src_ip == upstream_comp.ip_address
         assert hop.details["edge_protocol"] in ("https/mtls", "tcp/5432")
-        # Matching upstream event shares the same correlation_id
         matching_upstream = [
             e for e in sim.events if e.correlation_id == hop.correlation_id and e.event_id != hop.event_id
         ]
         assert len(matching_upstream) >= 1
 
-    # OCSF dst_endpoint carries dst_fqdn
     ocsf = to_ocsf_record(hop_events[0])
     assert ocsf["dst_endpoint"]["hostname"] == hop_events[0].details["dst_fqdn"]
 

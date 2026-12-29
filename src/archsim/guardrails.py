@@ -1,22 +1,8 @@
-"""Shared security, protocol, OS, and anti-leak guardrails across archsim."""
-
 from __future__ import annotations
 
 import re
 from collections.abc import Mapping
 from typing import Any
-
-THREAT_LEAK_MARKERS: tuple[str, ...] = (
-    "-hijacked-",
-    "threat_ext_",
-    "threat_actor",
-    "insider_threat",
-    "malicious",
-    "attacker",
-    "hijacked",
-    "compromised",
-    "-ins-",
-)
 
 _LEAK_MARKER_RE = re.compile(
     r"(?:^|[^a-z0-9])ins_|_comp(?:[^a-z0-9]|$)|-hijacked-|threat_ext_|threat_actor|insider_threat|malicious|attacker|hijacked|compromised|-ins-",

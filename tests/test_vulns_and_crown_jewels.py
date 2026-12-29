@@ -1,5 +1,3 @@
-"""Tests for V2 #6: Asset misconfiguration/vulnerability causality and Tier-0 Crown Jewel impact."""
-
 from __future__ import annotations
 
 from archsim.models import ScaleConfig, ScalePreset, Severity
@@ -8,7 +6,6 @@ from archsim.simulator import simulate_telemetry
 
 
 def test_criticality_auto_classification_and_imds_hardening_vs_vuln() -> None:
-    """IMDSv2 hardening deterministically blocks SSRF; imds_v1 vulnerability lets SSRF breach Crown Jewel S3."""
     hardened_yaml = """
 name: Hardened Cloud
 components:
@@ -68,7 +65,6 @@ edges:
 
 
 def test_mfa_enforced_vs_mfa_disabled_causality() -> None:
-    """Enforced MFA deterministically blocks impossible travel; mfa_disabled lets it succeed."""
     enforced_yaml = """
 name: MFA Enforced Org
 components:

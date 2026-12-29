@@ -1,5 +1,3 @@
-"""Tests for WBS 3.2: enhanced Kubernetes parser (Service/RBAC/securityContext) and Docker Compose parser."""
-
 from __future__ import annotations
 
 from pathlib import Path
@@ -19,7 +17,6 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
 def test_k8s_service_exposure_ingress_routing_order_independence_and_classification():
-    # Ingress appears BEFORE Service and Deployments (2-pass order independence)
     manifests = """
 apiVersion: networking.k8s.io/v1
 kind: Ingress
@@ -135,7 +132,6 @@ spec:
     by_id = {c.id: c for c in spec.components}
     all_ids = set(by_id)
 
-    # ClusterIP must NOT become a LOAD_BALANCER, while LoadBalancer & NodePort must
     assert "k8s_svc_prod_web_internal" not in by_id
     lb = by_id["k8s_svc_prod_grpc_lb"]
     np = by_id["k8s_svc_prod_debug_nodeport"]
@@ -144,7 +140,6 @@ spec:
     assert np.tags.get("exposure_risk") == "nodeport"
     assert np.tags.get("external_ips") == "true"
 
-    # Exact-token classification: dashboard != DATABASE, audit-builder != WEB_APP, postgres image -> DATABASE
     dash = by_id["k8s_deployment_prod_admin_dashboard"]
     builder = by_id["k8s_deployment_staging_audit_builder"]
     billing = by_id["k8s_deployment_prod_billing_svc"]
@@ -154,18 +149,15 @@ spec:
     assert db.type == AssetType.DATABASE and db.exposure == "restricted"
     assert "prod" in spec.environments or "production" in spec.environments
 
-    # Ingress -> ClusterIP -> admin-dashboard (NOT to postgres or staging worker!)
     ing = by_id["k8s_ingress_prod_edge_gw"]
     assert any(e.source == ing.id and e.target == dash.id for e in spec.edges)
     assert not any(e.source == ing.id and e.target in (db.id, builder.id) for e in spec.edges)
     assert any(e.source == lb.id and e.target == billing.id for e in spec.edges)
 
-    # No dangling or self edges anywhere
     assert all(e.source != e.target and e.source in all_ids and e.target in all_ids for e in spec.edges)
 
 
 def test_k8s_examples_namespace_isolation_and_list_resilience():
-    # Minimal example k8s_workloads.yaml: Ingress in production must route only to payments-api (not data DB / security EDR)
     ex_spec = parse_architecture_path(EXAMPLES / "k8s_workloads.yaml")
     ing = next(c for c in ex_spec.components if c.metadata.get("k8s_kind") == "Ingress")
     db = next(c for c in ex_spec.components if c.type == AssetType.DATABASE)
@@ -174,7 +166,6 @@ def test_k8s_examples_namespace_isolation_and_list_resilience():
     assert any(e.source == ing.id and e.target == api.id for e in ex_spec.edges)
     assert not any(e.source == ing.id and e.target in (db.id, edr.id) for e in ex_spec.edges)
 
-    # kind: List unwrapping, null metadata/spec resilience, and cross-namespace same-name Deployments
     list_yaml = """
 apiVersion: v1
 kind: List
@@ -214,7 +205,6 @@ items:
 
 
 def test_k8s_rbac_overprivilege_and_least_privilege_separation():
-    # Binding declared BEFORE custom ClusterRole to test 2-pass RBAC resolution
     rbac_yaml = """
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -315,7 +305,6 @@ spec:
     assert any(e.source == ops_runner.id and e.target == rbac_comp.id for e in spec.edges)
     assert not any(e.source == safe_worker.id and e.target == rbac_comp.id for e in spec.edges)
 
-    # Least-privilege RBAC standalone must NOT trigger overprivileged flags
     least_priv_only = """
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -450,9 +439,7 @@ services:
       - "/var/run/docker.sock:/var/run/docker.sock"
   stub_cache:
 """
-    # Content auto-detection without filename
     assert detect_format(compose_yaml) == "docker_compose"
-    # Directory resolution prioritizes docker-compose.yml
     compose_file = tmp_path / "docker-compose.yml"
     compose_file.write_text(compose_yaml, encoding="utf-8")
     spec = parse_architecture_path(tmp_path)
@@ -460,45 +447,37 @@ services:
 
     by_id = {c.id: c for c in spec.components}
     assert by_id["compose_proxy"].type == AssetType.LOAD_BALANCER and by_id["compose_proxy"].exposure == "public"
-    # nginx frontend with no depends_on & frontend name stays WEB_APP and internal without published ports
     assert by_id["compose_frontend"].type == AssetType.WEB_APP and by_id["compose_frontend"].exposure == "internal"
     assert by_id["compose_api"].type == AssetType.MICROSERVICE and by_id["compose_api"].exposure == "public"
     assert by_id["compose_api"].tags.get("env") == "staging"
     assert "staging" in spec.environments
 
-    # Loopback-bound Postgres and IPv6-loopback Redis remain non-public
     assert by_id["compose_postgres"].type == AssetType.DATABASE
     assert by_id["compose_postgres"].exposure == "restricted"
     assert by_id["compose_redis"].type == AssetType.CACHE
     assert by_id["compose_redis"].exposure == "internal"
 
-    # Publicly exposed Mongo flags exposed_port_risk
     mongo = by_id["compose_exposed_mongo"]
     assert mongo.type == AssetType.DATABASE and mongo.exposure == "public"
     assert mongo.tags.get("exposed_port_risk") == "true"
 
-    # IdP, Secrets Manager, and stub null service handled cleanly
     assert by_id["compose_auth"].type == AssetType.IDP_SSO
     assert by_id["compose_vault"].type == AssetType.SECRETS_MANAGER
     assert "compose_stub_cache" in by_id
 
-    # Container security risks flagged
     dind = by_id["compose_dind_runner"]
     assert dind.tags.get("privileged") == "true"
     assert {"privileged", "host_network", "docker_sock"}.issubset(set(dind.metadata["security_risks"]))
 
-    # Edges from list & dict depends_on
     assert any(e.source == "compose_proxy" and e.target == "compose_api" for e in spec.edges)
     assert any(e.source == "compose_api" and e.target == "compose_postgres" for e in spec.edges)
     assert any(e.source == "compose_api" and e.target == "compose_redis" for e in spec.edges)
 
-    # E2E prediction & simulation
     pred = predict_actors(spec, ScaleConfig(preset=ScalePreset.TINY, total_actors=25, seed=7))
     assert pred.total_actors == 25
     sim = simulate_telemetry(spec, ScaleConfig(preset=ScalePreset.TINY, total_actors=15, duration_minutes=10, seed=7))
     assert len(sim.events) > 0
 
-    # Adversarial cases: empty services, dangling depends_on, invalid YAML via API
     empty_spec = parse_docker_compose_text("services: {}\n")
     assert empty_spec.components == []
     assert any("no services" in w.lower() for w in empty_spec.warnings)

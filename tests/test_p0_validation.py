@@ -1,5 +1,3 @@
-"""P0 validation tests for WBS 2.1: overrides, total_actors conservation, parser edge cases, and API 422 errors."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -15,7 +13,6 @@ from archsim.predictor import predict_actors
 
 
 def test_non_matched_baseline_override_is_honored():
-    # Architecture only has workstation + edr; third_party_partner would not auto-match
     spec = parse_architecture_text("components:\n  - id: ws\n    type: workstation\n  - id: edr\n    type: edr\n", fmt="topology")
     cfg = ScaleConfig(
         preset=ScalePreset.CUSTOM,
@@ -140,7 +137,6 @@ def test_api_broken_yaml_returns_422_and_raw_architecture_is_enriched():
         resp = client.post(endpoint, json={"content": broken_yaml, "format": "topology"})
         assert resp.status_code == 422
 
-    # Un-enriched architecture passed directly to /api/v1/predict and /api/v1/simulate must still be enriched
     raw_arch = {
         "name": "RawAPI",
         "components": [{"id": "edge_waf", "name": "WAF", "type": "waf", "zone": "dmz"}],
@@ -184,7 +180,6 @@ def test_syslog_rfc5424_header_and_sd_param_escaping():
     line = to_syslog_line(ev)
     header_part, sd_rest = line.split(" [archsim@32473 ", 1)
     header_tokens = header_part.split(" ")
-    # Header must have 7 space-delimited RFC5424 fields: PRI+VER TS HOST APP PROCID MSGID
     assert len(header_tokens) == 6
     assert header_tokens[2] == "web_host_01"
     assert header_tokens[3] == "custom_vendor"

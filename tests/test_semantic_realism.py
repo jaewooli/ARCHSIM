@@ -1,5 +1,3 @@
-"""Semantic-realism invariant tests ensuring zero label leakage, accurate target matching, and consistent subnets."""
-
 from __future__ import annotations
 
 from pathlib import Path

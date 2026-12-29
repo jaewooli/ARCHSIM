@@ -1,5 +1,3 @@
-"""V2 #8 API routes: AI/Rule Refine (topology & scenario), compatibility check & auto-remap, export format preview."""
-
 from __future__ import annotations
 
 import json
@@ -292,7 +290,6 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
     low = instruction.lower()
     clauses = [c.strip() for c in _CLAUSE_SPLIT_RE.split(instruction) if c.strip()] or [instruction]
 
-    # 1. Remove components (ONLY within clauses containing remove verbs)
     to_remove: set[str] = set()
     for clause in clauses:
         cl_low = clause.lower()
@@ -314,7 +311,6 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
         spec.components = [c for c in spec.components if c.id not in to_remove]
         spec.edges = [e for e in spec.edges if e.source not in to_remove and e.target not in to_remove]
 
-    # 2. Add components (ONLY within clauses containing add verbs and NOT remove verbs)
     existing_ids = {c.id for c in spec.components}
     for clause in clauses:
         cl_low = clause.lower()
@@ -323,7 +319,6 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
         for keywords, atype, zone, exposure, vendor, ports in _ASSET_RULE_ALIASES:
             if not any(kw in cl_low for kw in keywords):
                 continue
-            # Skip if an asset of this type already exists unless duplicate explicitly requested
             if any(c.type == atype for c in spec.components) and not any(
                 w in cl_low for w in ("new ", "another ", "새 ", "신규")
             ):
@@ -343,7 +338,6 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
             spec.components.append(comp)
             _wire_new_component(spec, comp, ports)
 
-    # 3. Port restrictions on edges (scoped per clause so rules never bleed onto unrelated assets)
     for clause in clauses:
         cl_low = clause.lower()
         ports_found: list[int] = []
@@ -375,7 +369,6 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
                 if e.target in target_ids:
                     e.allowed_ports = list(valid_ports)
 
-    # 4. Hardening / Vulnerabilities / Crown Jewels
     if "imdsv2" in low.replace("_", "").replace("-", "").replace(" ", ""):
         for c in spec.components:
             if c.type in (AssetType.KUBERNETES, AssetType.VM_SERVER, AssetType.WEB_APP, AssetType.MICROSERVICE):
@@ -677,7 +670,6 @@ def _pick_compatible_component(
         if not public_pool:
             public_pool = [c for c in spec.components if c.zone == NetworkZone.DMZ]
         if public_pool:
-            # Prefer non-WAF? Actually prefer WAF/ALB/API_GW/WEB_APP matching source first
             picked = _select_from(public_pool)
             if picked is not None:
                 return picked
@@ -719,7 +711,6 @@ def _refine_scenarios_rules(
     primary = updated[0]
     changes: list[str] = []
 
-    # 1. Remove explicit step number
     has_remove = any(v in low for v in _REMOVE_VERBS)
     step_matches = [int(m.group(1) or m.group(2)) for m in _STEP_NUM_RE.finditer(instruction)]
     if has_remove and step_matches and len(primary.steps) > 1:
@@ -728,7 +719,6 @@ def _refine_scenarios_rules(
             removed_ev = primary.steps.pop(idx)
             changes.append(f"단계 #{idx + 1}({removed_ev.event_type}) 제거" if is_ko else f"Removed step #{idx + 1} ({removed_ev.event_type})")
 
-    # Helper to insert non-terminal steps BEFORE the first terminal (Exfiltration/Impact) step
     orig_last_idx = len(primary.steps) - 1 if primary.steps else None
     pending_terminal: list[tuple[CustomScenarioStep, bool]] = []
 
@@ -749,7 +739,6 @@ def _refine_scenarios_rules(
         else:
             primary.steps.append(step)
 
-    # 2. EDR Defense Evasion step
     if any(k in low for k in ("edr", "evasion", "탐지 회피", "회피", "impair")):
         ev_sources: tuple[LogSourceType, ...]
         if primary.actor_category == ActorCategory.EXTERNAL_ATTACKER:
@@ -760,7 +749,6 @@ def _refine_scenarios_rules(
             ev_sources = (LogSourceType.EDR_PROCESS, LogSourceType.SSH_AUTH, LogSourceType.K8S_AUDIT)
         comp = _pick_component_for_types(spec, ev_types, LogSourceType.EDR_PROCESS)
         if primary.actor_category == ActorCategory.EXTERNAL_ATTACKER and comp and comp.zone == NetworkZone.CORPORATE:
-            # Prefer reachable workload/edge component over isolated corporate EDR endpoint
             alt = _pick_component_for_types(
                 spec,
                 [AssetType.KUBERNETES, AssetType.VM_SERVER, AssetType.WEB_APP, AssetType.API_GATEWAY],
@@ -788,7 +776,6 @@ def _refine_scenarios_rules(
         _insert_step(step, replace_last=False)
         changes.append("EDR 탐지 회피(T1562.001) 단계 추가" if is_ko else "Added Defense Evasion (T1562.001)")
 
-    # 3. S3 / Storage Exfiltration step
     if any(k in low for k in ("s3", "bucket", "storage", "버킷", "유출", "exfil")):
         comp = _pick_component_for_types(
             spec,
@@ -814,7 +801,6 @@ def _refine_scenarios_rules(
         _insert_step(step, replace_last=replace_tail)
         changes.append("S3/스토리지 유출(T1537) 단계 반영" if is_ko else "Updated Exfiltration step (T1537)")
 
-    # 4. DNS Tunneling step
     if any(k in low for k in ("dns", "tunnel", "터널")):
         comp = _pick_component_for_types(spec, [AssetType.DNS, AssetType.WORKSTATION, AssetType.VM_SERVER], LogSourceType.DNS_QUERY)
         src = _pick_log_source(spec, (LogSourceType.DNS_QUERY, LogSourceType.EDR_DNS, LogSourceType.FIREWALL), comp)
@@ -835,7 +821,6 @@ def _refine_scenarios_rules(
         _insert_step(step, replace_last=False)
         changes.append("DNS 터널링(T1048.003) 단계 추가" if is_ko else "Added DNS Tunneling (T1048.003)")
 
-    # 5. Ransomware / Impact step
     if any(k in low for k in ("ransomware", "랜섬웨어", "암호화", "encrypt")):
         comp = _pick_component_for_types(spec, [AssetType.VM_SERVER, AssetType.DATABASE, AssetType.WORKSTATION], LogSourceType.EDR_FILE)
         src = _pick_log_source(spec, (LogSourceType.EDR_FILE, LogSourceType.EDR_PROCESS, LogSourceType.DB_AUDIT), comp)
@@ -856,7 +841,6 @@ def _refine_scenarios_rules(
         _insert_step(step, replace_last=False)
         changes.append("랜섬웨어 암호화(T1486) 단계 추가" if is_ko else "Added Ransomware Impact (T1486)")
 
-    # 6. Credential / Lateral Movement step
     if any(k in low for k in ("credential", "자격증명", "계정 탈취", "lateral", "측면 이동")):
         is_lat = any(k in low for k in ("lateral", "측면 이동"))
         comp = _pick_component_for_types(
@@ -890,7 +874,6 @@ def _refine_scenarios_rules(
             else f"Added {'Lateral Movement (T1021)' if is_lat else 'Credential Access (T1078)'}"
         )
 
-    # Apply terminal steps (Exfiltration / Impact) at the end of the kill-chain
     for term_step, replace_last in pending_terminal:
         if replace_last and primary.steps:
             term_idx = next(
@@ -908,7 +891,6 @@ def _refine_scenarios_rules(
         else:
             primary.steps.append(term_step)
 
-    # 7. Stealth / Speed pacing
     if any(k in low for k in ("stealth", "은밀", "느리게", "slow")):
         for sc in updated:
             for st in sc.steps:
@@ -920,7 +902,6 @@ def _refine_scenarios_rules(
                 st.delay_seconds = max(5, st.delay_seconds // 2)
         changes.append("단계 간 지연 단축(고속화)" if is_ko else "Halved step delays (fast pacing)")
 
-    # Re-validate all scenarios strictly
     validated = [CustomAttackScenario.model_validate(sc.model_dump(mode="json")) for sc in updated]
     if not changes:
         summary = "일치하는 규칙 패치가 없어 기존 시나리오를 유지했습니다." if is_ko else "No rule patch matched; scenario unchanged."
@@ -1189,7 +1170,6 @@ def api_scenario_compatibility(req: ScenarioCompatibilityRequest) -> dict[str, A
             sort_keys=False,
             allow_unicode=True,
         )
-        # Verify the remapped YAML strictly round-trips
         load_custom_scenarios_yaml(cand_yaml)
         auto_remapped_yaml = cand_yaml
 
@@ -1213,7 +1193,6 @@ def _select_diverse_samples(events: list[SecurityEvent], count: int) -> list[Sec
     used_idx: set[int] = set()
     used_sources: set[str] = set()
 
-    # 1. Prefer at least one malicious/alert event to showcase ground-truth/strip_labels behavior
     for i, ev in enumerate(events):
         if ev.labels.get("is_malicious") or ev.outcome in ("alert", "blocked"):
             chosen.append(ev)
@@ -1221,7 +1200,6 @@ def _select_diverse_samples(events: list[SecurityEvent], count: int) -> list[Sec
             used_sources.add(ev.log_source.value)
             break
 
-    # 2. Pick events from distinct log sources
     for i, ev in enumerate(events):
         if len(chosen) >= count:
             break
@@ -1231,7 +1209,6 @@ def _select_diverse_samples(events: list[SecurityEvent], count: int) -> list[Sec
         used_idx.add(i)
         used_sources.add(ev.log_source.value)
 
-    # 3. Fill any remaining slots sequentially
     for i, ev in enumerate(events):
         if len(chosen) >= count:
             break

@@ -1,5 +1,3 @@
-"""Unified entry point for parsing YAML/JSON topologies, Terraform, Kubernetes, and natural language."""
-
 from __future__ import annotations
 
 import json
@@ -40,11 +38,11 @@ def _is_valid_tf_json_config_mapping(obj: dict[str, Any]) -> bool:
 def detect_format(text: str, filename: str | None = None) -> InputFormat:
     if filename:
         lower = Path(filename).name.lower()
-        if lower.endswith(".tf") or lower.endswith(".hcl") or lower.endswith(".tf.json"):
+        if lower.endswith((".tf", ".hcl", ".tf.json")):
             return "terraform"
         if re.fullmatch(r"(?:docker-)?compose(?:\.[a-z0-9_-]+)?\.ya?ml", lower):
             return "docker_compose"
-        if lower.endswith(".txt") or lower.endswith(".md"):
+        if lower.endswith((".txt", ".md")):
             return "natural_language"
 
     stripped = text.strip()

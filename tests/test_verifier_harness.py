@@ -1,5 +1,3 @@
-"""Tests for formal LLM generation & invariant verification harness."""
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
@@ -41,7 +39,6 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
 class _MockLLMClient:
-    """Deterministic mock LLM client returning queued JSON payloads."""
 
     def __init__(self, responses: list[dict[str, Any]]) -> None:
         self._responses = list(responses)
@@ -63,7 +60,6 @@ def _base_enterprise_spec() -> ArchitectureSpec:
 
 
 def test_topology_invariants_and_deterministic_repair():
-    # 1. Forbidden edge (WAF -> DATABASE), negation violation, and intentional public DB warning
     spec = ArchitectureSpec(
         name="TestBrokenArch",
         components=[
@@ -84,21 +80,16 @@ def test_topology_invariants_and_deterministic_repair():
 
     repaired, repairs = repair_topology_deterministic(spec, user_prompt=prompt)
     assert repairs
-    # Negated WAF was removed
     assert all(c.type != AssetType.WAF for c in repaired.components)
-    # Forbidden WAF -> DB edge removed, while valid ALB -> EKS -> DB inferred
     assert all(e.source != "edge_waf" for e in repaired.edges)
-    # T-INV-4: intentional public database MUST NOT be deleted/hidden automatically
     prod_db = next(c for c in repaired.components if c.id == "prod_db")
     assert prod_db.exposure == "public"
-    # Vendor mismatch normalized
     assert prod_db.vendor == "postgresql"
 
     final_rep = verify_topology(repaired, user_prompt=prompt)
     assert final_rep.passed is True
     assert any(w.code == "T-INV-4" for w in final_rep.warnings)
 
-    # 2. Vague Korean prompt triggers archetype completion without WAF when excluded
     vague_spec, vague_rep = generate_topology_with_harness(
         "중소 쇼핑몰 만들어줘 WAF 없이",
         use_llm=False,
@@ -112,7 +103,6 @@ def test_attack_chain_state_machine_invariants():
     spec = _base_enterprise_spec()
     t0 = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
-    # 1. Reject external attacker teleporting straight to restricted DB
     sc_teleport = CustomAttackScenario(
         id="bad_teleport",
         name="Direct DB Teleport",
@@ -135,7 +125,6 @@ def test_attack_chain_state_machine_invariants():
     assert rep_tp.passed is False
     assert {"S-INV-2", "S-INV-3"}.issubset({e.code for e in rep_tp.errors})
 
-    # 2. Reject continuing inward to restricted EKS right after a BLOCKED WAF step
     sc_blocked_prop = CustomAttackScenario(
         id="bad_blocked_prop",
         name="Blocked WAF Then Restricted EKS",
@@ -169,7 +158,6 @@ def test_attack_chain_state_machine_invariants():
     assert rep_bp.passed is False
     assert any(e.code == "S-INV-3" for e in rep_bp.errors)
 
-    # 3. Accept blocked WAF -> pivoting to alternate public SSO (corp_okta) -> IAM -> S3
     sc_valid_pivot = CustomAttackScenario(
         id="valid_cred_pivot",
         name="WAF Blocked Then SSO Cred Pivot to S3",
@@ -224,7 +212,6 @@ def test_attack_chain_state_machine_invariants():
     rep_ok = verify_custom_scenario(sc_valid_pivot, spec)
     assert rep_ok.passed is True, rep_ok.errors
 
-    # 4. Reject Exfiltration without prior non-blocked foothold in raw event sequence
     exfil_first_ev = SecurityEvent(
         event_id="ev-exfil-01",
         timestamp=t0 + timedelta(seconds=10),
@@ -248,7 +235,6 @@ def test_attack_chain_state_machine_invariants():
 
 
 def test_one_shot_llm_repair_and_deterministic_fallback_harness():
-    # 1. Topology LLM repair: Call 1 violates negation ("WAF 없이") & forbidden edge, Call 2 fixes it
     bad_topo_json = {
         "name": "ShopNet",
         "components": [
@@ -281,7 +267,6 @@ def test_one_shot_llm_repair_and_deterministic_fallback_harness():
     assert topo_rep.repair_attempts == 1
     assert all(c.type != AssetType.WAF for c in spec.components)
 
-    # 2. Scenario LLM repair: Call 1 teleports external_attacker -> prod_rds, Call 2 fixes via WAF+ALB -> RDS
     ent = _base_enterprise_spec()
     bad_sc_json = {
         "id": "llm_bad_sc",
@@ -343,7 +328,6 @@ def test_one_shot_llm_repair_and_deterministic_fallback_harness():
     assert sc_rep.passed is True
     assert sc_rep.repair_attempts == 1
 
-    # 3. Double-invalid mock LLM falls back deterministically to a verified chain
     double_bad_mock = _MockLLMClient([bad_sc_json, bad_sc_json])
     fb_sc, fb_rep = generate_scenario_with_harness(
         "외부 공격자가 S3 데이터를 유출하는 시나리오",

@@ -105,7 +105,6 @@ body {
   line-height: 1.45;
 }
 
-/* ARTEX 2-Column App Shell */
 .artex-shell {
   min-height: 100vh;
   display: grid;
@@ -309,7 +308,6 @@ body {
   color: var(--accent);
 }
 
-/* Main Viewport & Top Command Bar */
 .main-viewport {
   min-width: 0;
   display: flex;
@@ -509,7 +507,6 @@ kbd {
   color: var(--text);
 }
 
-/* KPI Strip */
 .kpi-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(140px, 1fr));
@@ -543,7 +540,6 @@ kbd {
   color: var(--text-muted);
 }
 
-/* Severity Distribution */
 .severity-strip {
   display: flex;
   flex-direction: column;
@@ -573,7 +569,6 @@ kbd {
   color: var(--text-secondary);
 }
 
-/* Dashboard Split: Live Terminal Feed + Charts */
 .dashboard-split {
   display: grid;
   grid-template-columns: 1.35fr 1fr;

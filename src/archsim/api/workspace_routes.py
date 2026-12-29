@@ -1,5 +1,3 @@
-"""Persistent disk-backed workspace store for user topologies and custom attack scenarios."""
-
 from __future__ import annotations
 
 import json

@@ -1,5 +1,3 @@
-"""Cross-architecture SOC realism & domain-consistency invariant tests."""
-
 from __future__ import annotations
 
 import re
@@ -101,10 +99,8 @@ def test_cross_architecture_soc_realism_and_zero_phantom_assets():
             parent = d.get("parent_process", "")
             cmd = d.get("command_line", "")
 
-            # 1. Zero mangled executable names from whitespace splits
             assert proc not in ("Program", "Google", "Microsoft"), f"{label}: mangled process {ev.details}"
 
-            # 2. Machine security agents never launch Office apps
             if ev.actor_category == ActorCategory.SECURITY_AGENT and ev.log_source in (
                 LogSourceType.EDR_PROCESS,
                 LogSourceType.EDR_NETWORK,
@@ -119,7 +115,6 @@ def test_cross_architecture_soc_realism_and_zero_phantom_assets():
                     "Microsoft Outlook",
                 ), f"{label}: security_agent ran office proc {proc}"
 
-            # 3. Override coherence & clean anomaly labels
             if ev.log_source == LogSourceType.EDR_PROCESS and d.get("session_type"):
                 assert not (parent == "services.exe" and proc != "svchost.exe"), f"{label}: bogus services.exe parent"
                 assert not ("Outlook" in parent and "Slack" in proc), f"{label}: bogus Outlook->Slack parent"
@@ -127,31 +122,25 @@ def test_cross_architecture_soc_realism_and_zero_phantom_assets():
                     assert "Quarterly_Report.xlsx" not in cmd
                     assert "Slack" not in cmd
 
-            # 4. Non-SaaS corporate_domain must replace auto-generated .corp.example.com dst_fqdn
             fqdn = d.get("dst_fqdn", "")
             if expected_domain and expected_domain != "corp.example.com" and fqdn:
                 assert fqdn.endswith(f".{expected_domain}"), f"{label}: dst_fqdn domain mismatch {fqdn}"
 
-            # 5. Zero trailing # <domain> shell comments in baseline commands
             assert f"# {expected_domain}" not in cmd, f"{label}: synthetic shell comment in {cmd}"
 
-            # 6. Clean logical DB names (no parser ID prefixes)
             dbn = d.get("database", "")
             if dbn:
                 assert not dbn.startswith(("aws_db_instance_", "k8s_statefulset_", "compose_")), f"{label}: raw ID db_name {dbn}"
 
-            # 7. All malicious events target actual components in the topology
             if ev.labels.get("is_malicious"):
                 assert ev.dst_component in comp_ids, f"{label}: phantom threat dst_component={ev.dst_component} ({ev.vendor})"
                 chains_by_id[ev.correlation_id].append(ev)
 
-            # 8. Universal RFC 1035 DNS label & length check across DNS_QUERY & EDR_DNS
             if ev.log_source in (LogSourceType.DNS_QUERY, LogSourceType.EDR_DNS):
                 qname = str(d.get("query_name", ""))
                 assert 1 <= len(qname) <= 253, f"{label}: invalid DNS FQDN length {qname}"
                 assert all(_RFC1035_LABEL_RE.fullmatch(lbl) for lbl in qname.split(".")), f"{label}: non-RFC1035 query {qname}"
 
-            # 9. Universal OS-to-path/binary consistency across ALL EDR events (baseline + malicious)
             if ev.log_source.value.startswith("edr_") and d.get("os_type"):
                 ev_os = d["os_type"]
                 if ev_os in ("macos", "linux"):
@@ -160,11 +149,9 @@ def test_cross_architecture_soc_realism_and_zero_phantom_assets():
                     fpath = str(d.get("file_path", ""))
                     assert "c:\\" not in fpath.lower() and "\\" not in fpath, f"{label}: backslash path on {ev_os}: {fpath}"
 
-            # 10. Impossible Travel alerts must show genuinely distinct countries
             if ev.event_type == "impossible_travel_login":
                 assert d.get("geo_country") != d.get("previous_geo_country"), f"{label}: same-country impossible travel {d}"
 
-        # 8. Every attack chain starts at kill_chain_step=1 and stays strictly contiguous
         for corr_id, cevs in chains_by_id.items():
             steps = sorted(e.labels["kill_chain_step"] for e in cevs)
             assert steps == list(range(1, len(steps) + 1)), f"{label} {corr_id}: broken steps {steps}"
@@ -244,7 +231,6 @@ def test_impossible_travel_dns_tunnel_correlation_endpoint_bg_and_short_window()
     )
     start = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
 
-    # 1. Impossible travel uses real distinct corporate usernames & accurate country distances
     sim_it = simulate_telemetry(
         spec,
         ScaleConfig(
@@ -269,7 +255,6 @@ def test_impossible_travel_dns_tunnel_correlation_endpoint_bg_and_short_window()
         assert ev.details["distance_km"] == _ANOMALY_GEO_INFO[geo][1]
         assert ev.details["implied_speed_kmh"] == int(round(_ANOMALY_GEO_INFO[geo][1] / (120.0 / 3600.0)))
 
-    # 2. DNS tunneling chunk queries match identically between EDR_DNS and DNS_QUERY
     sim_dns = simulate_telemetry(
         spec,
         ScaleConfig(
@@ -306,7 +291,6 @@ def test_impossible_travel_dns_tunnel_correlation_endpoint_bg_and_short_window()
             assert all(s.timestamp >= e.timestamp for e, s in zip(edr_q, srv_q, strict=True))
     assert breached_dns >= 1
 
-    # 3. Compromised endpoints never emit storage_access as background normal noise & 2m window spreads starts
     sim_ep = simulate_telemetry(
         spec,
         ScaleConfig(

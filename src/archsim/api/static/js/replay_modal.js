@@ -1,4 +1,3 @@
-/* ArchSim SIEM Real-Time / Burst Replay Modal (Syslog UDP/TCP, Splunk HEC, OpenSearch). */
 (function (global) {
   'use strict';
 
@@ -33,7 +32,6 @@
         prevEl.classList.add('hidden');
         prevEl.textContent = '';
       }
-      // Populate safe example placeholders dynamically (keeps index.html free of literal http(s)://)
       const splunkUrlEl = $('replay-splunk-url');
       if (splunkUrlEl && !splunkUrlEl.placeholder) {
         splunkUrlEl.placeholder = ['https:', '//splunk.local:8088/services/collector/event'].join('');

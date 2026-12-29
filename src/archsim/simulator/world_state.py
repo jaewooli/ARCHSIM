@@ -1,12 +1,3 @@
-"""Session fingerprinting (session_id / TLS JA3) and causal World State ripple engine.
-
-1. Assigns consistent ``session_id`` and realistic ``tls_ja3`` fingerprints per actor/client
-   profile across auth, proxy, HTTP, and network telemetry (preserved when ``strip_labels=True``).
-2. Tracks confirmed impactful security incidents (ransomware encryption, account brute-force /
-   takeover, CI/CD or container compromise) and emits realistic downstream operational fallout
-   (HTTP 503 outages, legitimate user account-lockout failures, K8s CrashLoopBackOff restarts).
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -32,22 +23,21 @@ from archsim.simulator.context import TopologyContext
 if TYPE_CHECKING:
     from archsim.llm_content import TelemetryPlan
 
-# Realistic JA3 MD5 fingerprints by client family
 _BROWSER_JA3_POOL: tuple[str, ...] = (
-    "cd08e31494f9531f560d64c695473da9",  # Chrome / Chromium
-    "b32309a26951912be7dba376398abc3b",  # Firefox
-    "773906b0efdefa24a7f2b8eb6985bf37",  # Safari / WebKit
-    "d8f5d6b5e4c2a1b0987654321fedcba0",  # Edge
+    "cd08e31494f9531f560d64c695473da9",
+    "b32309a26951912be7dba376398abc3b",
+    "773906b0efdefa24a7f2b8eb6985bf37",
+    "d8f5d6b5e4c2a1b0987654321fedcba0",
 )
 _AUTOMATION_JA3_POOL: tuple[str, ...] = (
-    "3b5074b1b5d032e5620f69f9f700ff0e",  # python-requests
-    "456523fc94726331a4d5a2e1d40b2cd7",  # curl / libcurl
-    "9a3e5b2c1d4f6a8b7c9e0d1f2a3b4c5d",  # Go-http-client (internal service)
+    "3b5074b1b5d032e5620f69f9f700ff0e",
+    "456523fc94726331a4d5a2e1d40b2cd7",
+    "9a3e5b2c1d4f6a8b7c9e0d1f2a3b4c5d",
 )
 _OFFENSIVE_JA3_POOL: tuple[str, ...] = (
-    "72a589da586844d7f0818ce684948eea",  # Cobalt Strike / C2 Beacon
-    "e7d705a3286e19ea42f587b344ee6865",  # Offensive Go / Scanner
-    "a0e9f5d64349fb13191bc781f81f42e1",  # Metasploit / sqlmap / exploit client
+    "72a589da586844d7f0818ce684948eea",
+    "e7d705a3286e19ea42f587b344ee6865",
+    "a0e9f5d64349fb13191bc781f81f42e1",
 )
 
 _TLS_LOG_SOURCES: frozenset[LogSourceType] = frozenset(
@@ -113,7 +103,6 @@ def attach_session_fingerprints(events: list[SecurityEvent], actor: MockActor) -
             ev.details["session_id"] = compute_session_id(actor.actor_id, ev.correlation_id)
         if ev.log_source in _TLS_LOG_SOURCES and "tls_ja3" not in ev.details:
             ua = str(ev.details.get("user_agent") or "")
-            # For impossible travel / hijacked sessions, use offensive JA3 to contrast with victim browser JA3
             if ev.event_type in ("impossible_travel_login", "session_hijack"):
                 idx = int(hashlib.sha256(f"hijack:{ev.event_id}".encode()).hexdigest()[:4], 16) % len(_OFFENSIVE_JA3_POOL)
                 ev.details["tls_ja3"] = _OFFENSIVE_JA3_POOL[idx]
@@ -125,7 +114,7 @@ def attach_session_fingerprints(events: list[SecurityEvent], actor: MockActor) -
 class WorldIncident:
     """Recorded impactful incident that causes downstream operational fallout."""
 
-    kind: str  # "ransomware_outage" | "account_lockout" | "workload_instability"
+    kind: str
     timestamp: datetime
     component_id: str
     username: str
@@ -147,7 +136,6 @@ class WorldStateTracker:
         sc_id = str(ev.labels.get("scenario_id") or "")
         ev_type = ev.event_type.lower()
 
-        # 1. Ransomware encryption (only if not blocked)
         if ev.outcome != "blocked" and (
             sc_id == "ransomware_encryption_chain"
             or "encrypt" in ev_type
@@ -168,7 +156,6 @@ class WorldStateTracker:
                 )
             return
 
-        # 2. Brute-force / credential stuffing / impossible travel -> account lockout ripple
         if (
             any(tok in ev_type for tok in ("brute_force", "credential_stuffing", "password_spray", "impossible_travel"))
             and ev.username
@@ -189,7 +176,6 @@ class WorldStateTracker:
                 )
             return
 
-        # 3. CI/CD supply-chain or container escape -> K8s / service workload instability
         if ev.outcome != "blocked" and (
             sc_id in ("cicd_supply_chain_compromise", "container_escape_host_takeover")
             or any(tok in ev_type for tok in ("container_escape", "malicious_deployment", "supply_chain"))
@@ -267,7 +253,6 @@ def iter_world_state_ripple_events(
     ripple_seq = 0
     for inc in tracker.incidents[:6]:
         if inc.kind == "ransomware_outage":
-            # Downstream HTTP 503 Service Unavailable cascade on Web / LB / API GW
             web_target = _pick_component(
                 spec,
                 (AssetType.WEB_APP, AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, AssetType.WAF),
@@ -323,7 +308,6 @@ def iter_world_state_ripple_events(
                         )
 
         elif inc.kind == "account_lockout":
-            # Original legitimate user fails login due to lockout triggered by prior brute-force/takeover
             auth_target = _pick_component(
                 spec,
                 (AssetType.IDP_SSO, AssetType.VPN, AssetType.ACTIVE_DIRECTORY),
@@ -374,7 +358,6 @@ def iter_world_state_ripple_events(
                     )
 
         elif inc.kind == "workload_instability":
-            # K8s pod CrashLoopBackOff / restart cascade after CI/CD or container compromise
             k8s_target = _pick_component(
                 spec,
                 (AssetType.KUBERNETES, AssetType.MICROSERVICE, AssetType.WEB_APP),

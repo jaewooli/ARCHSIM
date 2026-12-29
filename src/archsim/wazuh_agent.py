@@ -1,18 +1,3 @@
-"""Native Wazuh 4.x Virtual Agent protocol & fleet sink (1515/tcp authd + 1514/tcp|udp remoted).
-
-Allows ArchSim virtual hosts to enroll as real Active Agents inside Wazuh Manager's
-``Endpoints`` tab, maintain OS-authentic keep-alives, and deliver AES-256-CBC encrypted
-telemetry directly into ``ossec-analysisd`` with zero agent containers or VMs.
-
-Wire protocol verified against ``wazuh/wazuh v4.9.2``:
-- ``src/os_auth/auth.c`` (``w_auth_parse_data``)
-- ``src/os_crypto/shared/keys.c`` (``OS_AddKey``)
-- ``src/os_crypto/aes/aes_op.c`` (``OS_AES_Str`` / ``EVP_aes_256_cbc``)
-- ``src/os_crypto/shared/msgs.c`` (``CreateSecMSG`` / ``ReadSecMSG``)
-- ``src/os_net/os_net.c`` (``OS_SendSecureTCP`` / ``wnet_order``)
-- ``src/headers/rc.h`` & ``src/client-agent/notify.c``
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -83,7 +68,6 @@ WAZUH_AGENT_OS_TYPES: frozenset[str] = frozenset(
         "cicd",
     }
 )
-# Managed PaaS / SaaS vendors where you cannot install an OS-level Wazuh agent (collect via API/CloudTrail/collector)
 MANAGED_AGENTLESS_VENDORS: frozenset[str] = frozenset(
     {
         "aws_rds",
@@ -126,11 +110,6 @@ def classify_wazuh_collection_role(asset_type: str, vendor: str | None = None) -
 
 
 def derive_wazuh_aes_key(raw_key: str) -> bytes:
-    """Derive the 32-byte AES-256-CBC key used by Wazuh ``OS_AddKey`` / ``EVP_aes_256_cbc``.
-
-    ``OS_AddKey`` builds ``filesum2(md5(raw_key), 32 ASCII hex bytes) + filesum1[:15]``,
-    and ``EVP_aes_256_cbc`` consumes the first 32 bytes directly.
-    """
     return hashlib.md5(raw_key.encode("utf-8")).hexdigest().encode("ascii")
 
 
@@ -228,7 +207,6 @@ def read_sec_msg(creds: WazuhAgentCredentials, packet: bytes) -> tuple[int, int,
     if calc_md5 != recvd_md5:
         raise ValueError("Wazuh message MD5 checksum mismatch.")
 
-    # Header: <rand5><global10>:<local4>:
     global_count = int(inner[5:15].decode("ascii"))
     if inner[15:16] != b":":
         raise ValueError("Missing ':' separator after global counter.")
@@ -313,7 +291,12 @@ def enroll_wazuh_agent(
         raise SinkError(f"Wazuh authd enrollment failed ({host}:{auth_port}): {exc}") from exc
 
     if response.startswith("ERROR:") or not response:
-        raise SinkError(f"Wazuh authd rejected agent '{clean_name}': {response or 'empty response'}")
+        cleaned_err = " / ".join(line.strip() for line in response.splitlines() if line.strip())
+        if not cleaned_err:
+            cleaned_err = "empty response"
+        elif "Duplicate agent name" in cleaned_err:
+            cleaned_err += " (enable reset_before_start or clear duplicate agents in Wazuh Manager)"
+        raise SinkError(f"Wazuh authd rejected agent '{clean_name}': {cleaned_err}")
 
     match = _ENROLL_RESP_RE.search(response)
     if not match:
@@ -783,7 +766,6 @@ def purge_wazuh_logs(
 
 
 def _extract_execd_srcip(payload: str) -> str | None:
-    """Extract attacker srcip from a Wazuh ``#!-execd`` active-response payload."""
     brace = payload.find("{")
     if brace != -1:
         try:
@@ -997,7 +979,6 @@ class VirtualWazuhAgent:
             except OSError:
                 return
             if not chunk:
-                # Peer closed TCP connection (e.g. remoted dropped unknown key before keyupdate reload)
                 self._close_socket_unlocked()
                 self.active = False
                 return
@@ -1028,7 +1009,6 @@ class VirtualWazuhAgent:
                             )
                         except Exception:
                             pass
-            # After processing first response burst, keep draining non-blockingly only
             deadline = time.monotonic()
 
     def connect_and_startup(self) -> int:
@@ -1173,7 +1153,6 @@ class WazuhAgentFleetSink(TelemetrySink):
         self.enrollment_password = enrollment_password
         self.agent_groups = agent_groups
         self.agent_version = agent_version
-        # max_agents=0 means "auto-enroll all eligible hosts up to MAX_WAZUH_VIRTUAL_AGENTS"
         if max_agents <= 0:
             self.max_agents = 0
         else:
@@ -1237,7 +1216,6 @@ class WazuhAgentFleetSink(TelemetrySink):
             needs_collector = bool(agentless_hosts)
             os_budget = max(0, cap - 1) if (needs_collector and cap > 1) else cap
             if len(os_hosts) > os_budget:
-                # Keep all OS infrastructure servers first, then stratified-sample PCs round-robin by dept
                 servers = [h for h in os_hosts if not str(h.get("type") or "").lower().startswith("endpoint:")]
                 endpoints = [h for h in os_hosts if str(h.get("type") or "").lower().startswith("endpoint:")]
                 selected = list(servers[:os_budget])
@@ -1271,7 +1249,6 @@ class WazuhAgentFleetSink(TelemetrySink):
                     "type": "vm_server",
                     "collection_role": "collector",
                 }
-                # Reuse configured agent_groups so real wazuh-authd never rejects an uncreated group
                 base_grp = (self.agent_groups or "").strip()
                 collector_groups = base_grp or None
                 selected.append(collector_meta)
@@ -1298,7 +1275,6 @@ class WazuhAgentFleetSink(TelemetrySink):
         enrolled_new = False
 
         try:
-            # Phase 1a: split cached vs uncached hosts (deduplicated by sanitized name)
             for host_meta in selected:
                 raw_name = (
                     host_meta.get("instance_id")
@@ -1340,7 +1316,6 @@ class WazuhAgentFleetSink(TelemetrySink):
                     prepared.append((host_meta, raw_name, clean_name, placeholder, role_label))
                     to_enroll.append((idx, clean_name, groups))
 
-            # Phase 1b: enroll uncached hosts concurrently via authd (1515/tcp TLS)
             if to_enroll:
                 workers = min(12, len(to_enroll))
                 with ThreadPoolExecutor(max_workers=workers) as pool:
@@ -1368,12 +1343,10 @@ class WazuhAgentFleetSink(TelemetrySink):
                         prepared[idx] = (host_meta, raw_name, c_name, creds, old_role)
                 enrolled_new = True
 
-            # Give real wazuh-remoted time to reload client.keys once after enrolling new agents
             if enrolled_new and self.enrollment_sync_delay > 0.0:
                 self._keystore.save()
                 time.sleep(self.enrollment_sync_delay)
 
-            # Phase 2: connect all agents to remoted (1514) concurrently and send startup + keepalive (+ deep modules)
             def _connect_one(
                 item: tuple[dict[str, Any], str, str, WazuhAgentCredentials, str],
             ) -> tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool]:
@@ -1391,8 +1364,6 @@ class WazuhAgentFleetSink(TelemetrySink):
                 sca_ok = False
                 try:
                     agent.connect_and_startup()
-                    # If newly enrolled agent's TCP socket was closed by remoted before keyupdate_interval reloaded
-                    # client.keys, retry up to 3 times so it gets a clean accepted startup handshake.
                     if enrolled_new and self.protocol == "tcp":
                         for _ in range(3):
                             if agent._sock is not None:
@@ -1493,7 +1464,6 @@ class WazuhAgentFleetSink(TelemetrySink):
                         by_key[alias] = agent
 
             provisioned = ordered_agents
-            # Route all agentless sources (WAF, ALB, firewall, S3, Okta, etc.) through the dedicated collector agent
             if collector_agent is not None:
                 for al_meta in enrolled_agentless:
                     for alias in (
@@ -1561,7 +1531,6 @@ class WazuhAgentFleetSink(TelemetrySink):
             ):
                 if cand and cand in self._by_key:
                     return self._by_key[cand]
-            # OS- & endpoint-aware fallback when max_agents caps total enrolled hosts
             is_endpoint_ev = (
                 ev.log_source in (LogSourceType.EDR_PROCESS, LogSourceType.EDR_FILE, LogSourceType.EDR_DNS, LogSourceType.EDR_NETWORK)
                 or ev.dst_component in ("endpoint", "corporate_workstations")
@@ -1640,7 +1609,6 @@ class WazuhAgentFleetSink(TelemetrySink):
             with self._lock:
                 self._fim_events_sent += fim_sent_delta
 
-        # Single select() across all active TCP sockets instead of N syscalls
         with self._lock:
             active_agents = list(self._agents)
         sock_to_agent: dict[socket.socket, VirtualWazuhAgent] = {}

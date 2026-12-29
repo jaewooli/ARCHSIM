@@ -1,4 +1,3 @@
-/* ArchSim MITRE ATT&CK tactic/technique heatmap & plain-language detail panel. */
 (function (global) {
   'use strict';
 
@@ -187,8 +186,6 @@
       });
     });
   }
-
-  /* Game-Style Interactive Spotlight Help Tour */
 
     return {
       getTacticLabel,

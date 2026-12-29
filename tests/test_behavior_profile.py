@@ -1,5 +1,3 @@
-"""Tests for WBS 2.3-2: privilege_level and typical_actions enforcement in baseline telemetry."""
-
 from __future__ import annotations
 
 import random
@@ -142,5 +140,4 @@ def test_weighted_log_source_favors_typical_actions():
     sources = [LogSourceType.CLOUD_AUDIT, LogSourceType.HTTP_ACCESS, LogSourceType.FIREWALL]
     picks = [select_weighted_log_source(rng, actor, sources) for _ in range(300)]
     cloud_ratio = picks.count(LogSourceType.CLOUD_AUDIT) / len(picks)
-    # 3 / (3 + 1 + 1) = 0.60 expected vs 0.33 uniform
     assert cloud_ratio > 0.48

@@ -1,5 +1,3 @@
-"""Tests for WBS 2.3-3: stateful baseline session sequences."""
-
 from __future__ import annotations
 
 from collections import defaultdict

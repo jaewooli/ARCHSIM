@@ -1,5 +1,3 @@
-"""Tests for WBS 2.4-1: OS-aware baseline EDR processes, file paths, os_version, and mac_address."""
-
 from __future__ import annotations
 
 import random
@@ -124,10 +122,8 @@ def test_phishing_chain_dynamic_pid_tree_and_os_branching():
     procs_w1 = [e for e in chain_w1 if e.log_source == LogSourceType.EDR_PROCESS]
     procs_w2 = [e for e in chain_w2 if e.log_source == LogSourceType.EDR_PROCESS]
     assert len(procs_w1) == 3 and len(procs_w2) == 3
-    # No hardcoded static PIDs (8412, 4120, 8590) and distinct PIDs across actors
     assert procs_w1[0].details["pid"] != procs_w2[0].details["pid"]
     assert procs_w1[0].details["pid"] != 8412
-    # Linked PID/PPID tree within chain
     assert procs_w1[1].details["ppid"] == procs_w1[0].details["pid"]
     assert procs_w1[2].details["ppid"] == procs_w1[0].details["pid"]
 

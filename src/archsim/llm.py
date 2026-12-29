@@ -1,5 +1,3 @@
-"""OpenAI-compatible multi-provider LLM client for structured JSON outputs."""
-
 from __future__ import annotations
 
 import json
@@ -23,7 +21,6 @@ def _is_truthy(val: str | None) -> bool:
 
 
 def _read_dotenv_file(dotenv_path: Path | None = None) -> dict[str, str]:
-    """Read key=value pairs from a .env file without mutating os.environ."""
     target = dotenv_path or (Path.cwd() / ".env")
     if not target.is_file():
         return {}
@@ -178,7 +175,6 @@ class LLMClient(Protocol):
 
 
 def _strip_markdown_fences(raw: str) -> str:
-    """Remove optional ```json ... ``` wrappers around JSON text."""
     text = raw.strip()
     match = re.match(r"^```(?:json)?\s*\n?(.*?)\n?```$", text, re.DOTALL | re.IGNORECASE)
     if match:

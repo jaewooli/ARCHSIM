@@ -237,4 +237,4 @@ export ARCHSIM_LLM_DISABLED=1
 ## Verification & Quality Gates
 
 - **CI Pipeline**: `.github/workflows/ci.yml` enforces `ruff check src tests`, `mypy src`, `node --check` across `app.js` and `js/*.js`, and Python `3.10`/`3.11`/`3.12` matrix `pytest --cov=archsim --cov-fail-under=80`.
-- **Docs**: [docs/V2_ROADMAP.md](docs/V2_ROADMAP.md), [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), [docs/WAZUH_LAB_GUIDE.md](docs/WAZUH_LAB_GUIDE.md), and [docs/WBS.md](docs/WBS.md).
+- **Docs**: [docs/V2_ROADMAP.md](docs/V2_ROADMAP.md), [docs/RELEASE_NOTES.md](docs/RELEASE_NOTES.md), and [docs/WAZUH_LAB_GUIDE.md](docs/WAZUH_LAB_GUIDE.md).

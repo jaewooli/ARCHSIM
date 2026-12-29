@@ -1,5 +1,3 @@
-"""Tests for WBS 3.3-1: LLM DomainContext, Per-Component TelemetryPlan, guardrails, and offline fallback."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -96,19 +94,16 @@ def test_mock_llm_one_shot_telemetry_plan_domain_consistency_and_seed_reproducib
     assert client.calls == 1
     assert len(sim1.events) >= 200
 
-    # Seed reproducibility across identical LLM plan & seed
     client2 = _CountingMockLLM(response=mock_payload)
     sim2 = simulate_telemetry(spec, cfg, llm_client=client2, use_llm=True)
     assert [e.event_id for e in sim1.events] == [e.event_id for e in sim2.events]
 
-    # Actor identities adopt LLM healthcare domain without threat-label leakage
     internal_emails = [a.email for a in sim1.prediction.actors if a.email and a.category != ActorCategory.EXTERNAL_CUSTOMER]
     assert len(internal_emails) > 0
     assert all(email.endswith("@seoulmed.example.com") for email in internal_emails)
     svc_users = [a.username for a in sim1.prediction.actors if a.category in (ActorCategory.SERVICE_ACCOUNT, ActorCategory.COMPROMISED_SERVICE)]
     assert any("ehr-api" in u or "dicom-router" in u for u in svc_users)
 
-    # DB_AUDIT hits clinical_ehr / patients, STORAGE_ACCESS hits dicom-archive, K8S_AUDIT hits clinical/fhir
     db_events = [e for e in sim1.events if e.log_source == LogSourceType.DB_AUDIT and not e.labels.get("is_malicious") and e.dst_component == "patient_db"]
     assert len(db_events) > 0
     assert all(
@@ -125,12 +120,10 @@ def test_mock_llm_one_shot_telemetry_plan_domain_consistency_and_seed_reproducib
     assert len(k8s_events) > 0
     assert all(e.details["namespace"] in ("clinical", "fhir") for e in k8s_events)
 
-    # Redis CACHE invariant still holds under LLM TelemetryPlan
     cache_events = [e for e in sim1.events if e.log_source == LogSourceType.DB_AUDIT and e.dst_component == "cache_redis"]
     assert len(cache_events) > 0
     assert all(e.details.get("cache_engine") == "redis" and "sql_statement" not in e.details for e in cache_events)
 
-    # Downstream Syslog/OCSF contracts remain intact
     assert "sql_statement=" in to_syslog_line(db_events[0])
     ocsf = to_ocsf_record(db_events[0])
     assert ocsf["type_uid"] == ocsf["class_uid"] * 100 + ocsf["activity_id"]
@@ -177,23 +170,19 @@ def test_adversarial_llm_telemetry_plan_guardrails():
     plan = generate_telemetry_plan(spec, llm_client=client, use_llm=True)
 
     assert plan.source == "llm"
-    # Unsafe domains rejected -> fallback clean domains used
     assert plan.domain.corporate_domain == "medhealth.example.org"
     assert plan.domain.customer_email_domain == "patient.medhealth.net"
     assert plan.domain.benign_domains == ["fhir.hospital.org"]
     assert "ghost_comp" not in plan.components
 
-    # Public paths strictly GET-only and exclude /orders & /profile; dict tuples accepted
     waf_plan = plan.components["edge_waf"]
     assert waf_plan.http_public_paths == [("GET", "/api/v1/public-info", 200)]
     assert waf_plan.http_auth_paths == [("GET", "/api/v1/chart", 200)]
 
-    # Unsafe SQL (DELETE, semicolon injection, DROP, --) rejected; valid dict SELECT kept; unsafe write fell back
     db_plan = plan.components["patient_db"]
     assert db_plan.db_read_queries == [("SELECT", "vitals", "SELECT v_id, bpm FROM vitals LIMIT 10")]
     assert all(op in ("INSERT", "UPDATE") for op, _, _ in db_plan.db_write_queries)
 
-    # Simulate with anonymous actors & confirm public GET invariant still holds
     sim = simulate_telemetry(
         spec,
         ScaleConfig(
@@ -227,21 +216,18 @@ def test_offline_domain_fallback_and_strict_llm_error_handling():
     assert fb_plan.components["ledger_db"].db_name == "ledger_db"
     assert fb_plan.components["kyc_bucket"].storage_bucket == "kyc-bucket"
 
-    # Without configured LLM: allow_fallback=True works, allow_fallback=False raises LLMError
     plan_off = generate_telemetry_plan(fintech_spec, use_llm=True, allow_fallback=True)
     assert plan_off.source == "fallback"
 
     with pytest.raises(LLMError):
         generate_telemetry_plan(fintech_spec, use_llm=True, allow_fallback=False)
 
-    # Failing LLM client falls back when allow_fallback=True and raises when False
     failing = _CountingMockLLM(fail=LLMError("HTTP 503"))
     recovered = generate_telemetry_plan(fintech_spec, llm_client=failing, use_llm=True, allow_fallback=True)
     assert recovered.source == "fallback"
     with pytest.raises(LLMError):
         generate_telemetry_plan(fintech_spec, llm_client=failing, use_llm=True, allow_fallback=False)
 
-    # API /api/v1/simulate & /api/v1/predict return 502 when strict_llm=True and LLM disabled
 
     client = TestClient(app)
     for endpoint in ("/api/v1/predict", "/api/v1/simulate"):
@@ -288,7 +274,7 @@ def test_llm_business_context_actor_multipliers_and_expanded_payloads():
                 "actor_weight_multipliers": {
                     "internal_employee": 2.8,
                     "external_customer": 0.3,
-                    "external_attacker": 9.9,  # must be ignored (threat category)
+                    "external_attacker": 9.9,
                 },
             },
             "components": {
@@ -316,7 +302,6 @@ def test_llm_business_context_actor_multipliers_and_expanded_payloads():
     assert plan.components["corp_dlp"].dlp_policy_names == ["KR-TaxID-Receipt-Guard"]
     assert plan.attack_payloads.ransomware_target_files == ["VAT_Settlement_2026.xlsx"]
 
-    # Verify actor_weight_multipliers visibly shift internal vs external cohort proportions
     pred_default = predict_actors(spec, ScaleConfig(total_actors=100, threat_ratio=0.0, seed=42), use_llm=False)
     pred_llm = predict_actors(
         spec,
@@ -332,7 +317,6 @@ def test_llm_business_context_actor_multipliers_and_expanded_payloads():
 
 
 def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
-    """Verify OS processes & cloud ops sanitization and POST /api/v1/telemetry-plan/generate."""
     from fastapi.testclient import TestClient
 
     from archsim.api.app import app
@@ -341,9 +325,9 @@ def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
     clean_win = _sanitize_process_tuples(
         [
             ["explorer.exe", "tax-pos.exe", r"C:\Program Files\Hanbit\tax-pos.exe --emit"],
-            ["pwsh.exe", "mimikatz.exe", "mimikatz sekurlsa::logonpasswords"],  # must be blocked
-            ["cmd.exe", "evil.exe", "powershell -EncodedCommand ABC"],  # must be blocked
-            ["attacker_node", "bad.exe", "bad.exe"],  # leak marker blocked
+            ["pwsh.exe", "mimikatz.exe", "mimikatz sekurlsa::logonpasswords"],
+            ["cmd.exe", "evil.exe", "powershell -EncodedCommand ABC"],
+            ["attacker_node", "bad.exe", "bad.exe"],
         ],
         fallback=[],
         is_win=True,
@@ -353,8 +337,8 @@ def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
     clean_unix = _sanitize_process_tuples(
         [
             ["systemd", "erp-worker", "/opt/hanbit/erp-worker --prod"],
-            ["bash", "wiper", "rm -rf /"],  # must be blocked
-            ["cmd.exe", "win.exe", r"C:\Windows\win.exe"],  # windows path blocked on unix
+            ["bash", "wiper", "rm -rf /"],
+            ["cmd.exe", "win.exe", r"C:\Windows\win.exe"],
         ],
         fallback=[],
         is_win=False,
@@ -364,7 +348,7 @@ def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
     clean_cloud = _sanitize_cloud_ops(
         [
             ["kms:Sign", "arn:aws:kms:ap-northeast-2:123456789012:key/tax-signer"],
-            ["s3:GetObject", "arn:aws:s3:::attacker-leak/file"],  # leak marker blocked
+            ["s3:GetObject", "arn:aws:s3:::attacker-leak/file"],
         ],
         fallback=[],
     )

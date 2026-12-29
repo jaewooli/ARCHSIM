@@ -1,5 +1,3 @@
-"""Tests for WBS 4.2: vendor-native exporters, SIEM sinks, and real-time/accelerated replay."""
-
 from __future__ import annotations
 
 import json
@@ -77,12 +75,10 @@ def test_vendor_native_exporters_and_all_nine_formats_strip_labels():
     assert "ImageFileName" in cs and "CommandLine" in cs
     assert "archsim_ground_truth" not in to_crowdstrike_record(edr_proc, strip_labels=True)
 
-    # Auto-routing via to_native_record
     assert "eventVersion" in to_native_record(cloud_ev)
     assert "eventType" in to_native_record(idp_ev)
     assert "event_simpleName" in to_native_record(edr_proc)
 
-    # Verify strip_labels across ALL 9 supported export formats
     subset = sim.events[:25]
     for fmt in ("json", "ndjson", "ocsf", "syslog", "cef", "cloudtrail", "okta", "crowdstrike", "native"):
         rendered = export_events(subset, fmt=fmt, strip_labels=True)
@@ -102,7 +98,6 @@ def test_syslog_sink_udp_and_tcp_loopback_delivery():
         use_llm=False,
     ).events[:6]
 
-    # UDP loopback receiver
     udp_srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_srv.bind(("127.0.0.1", 0))
     udp_port = udp_srv.getsockname()[1]
@@ -132,7 +127,6 @@ def test_syslog_sink_udp_and_tcp_loopback_delivery():
     assert len(udp_received) == len(events)
     assert all(line.startswith("<") and "[archsim@32473 " in line for line in udp_received)
 
-    # TCP loopback receiver (testing CEF mode)
     tcp_srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     tcp_srv.bind(("127.0.0.1", 0))
     tcp_srv.listen(1)
@@ -180,7 +174,6 @@ def test_splunk_hec_and_opensearch_sinks_retries_errors_and_secret_scrubbing():
         use_llm=False,
     ).events[:5]
 
-    # 1. Splunk HEC: 429 retry -> 200 OK
     splunk_calls = {"n": 0, "headers": {}, "body": ""}
 
     def _splunk_handler(request: httpx.Request) -> httpx.Response:
@@ -206,7 +199,6 @@ def test_splunk_hec_and_opensearch_sinks_retries_errors_and_secret_scrubbing():
     first_hec = json.loads(splunk_calls["body"].splitlines()[0])
     assert first_hec["index"] == "secops" and "class_uid" in first_hec["event"]
 
-    # 401 failure scrubs secret token cleanly
     bad_splunk = SplunkHECSink(
         "https://splunk.local:8088/services/collector/event",
         token="super-secret-hec-token",
@@ -217,7 +209,6 @@ def test_splunk_hec_and_opensearch_sinks_retries_errors_and_secret_scrubbing():
         replay_events(events[:1], bad_splunk, speed=0.0)
     assert "super-secret-hec-token" not in str(exc_info.value)
 
-    # 2. OpenSearch _bulk: partial bulk item error counting + 503 retry recovery
     os_calls = {"n": 0, "url": "", "body": "", "auth": ""}
 
     def _os_handler(request: httpx.Request) -> httpx.Response:
@@ -251,7 +242,7 @@ def test_splunk_hec_and_opensearch_sinks_retries_errors_and_secret_scrubbing():
     assert os_calls["url"].endswith("/_bulk")
     assert os_calls["auth"] == "ApiKey os-api-key-secret"
     bulk_lines = os_calls["body"].splitlines()
-    assert len(bulk_lines) == 4  # 2 action lines + 2 document lines
+    assert len(bulk_lines) == 4
     assert report_os.events_sent == 1
     assert report_os.failed_events == 1
     assert len(report_os.errors) == 1
@@ -300,12 +291,10 @@ def test_accelerated_replay_pacing_with_streaming_pipeline():
         max_sleep_seconds=2.5,
         sleep_fn=recorded_sleeps.append,
     )
-    # t=0->10 at 10x = 1.0s; t=10->100 at 10x = 9.0s capped to max_sleep=2.5s
     assert recorded_sleeps == [1.0, 2.5]
     assert sink.batches == [1, 1, 1]
     assert report.events_sent == 3
 
-    # Integration with stream_telemetry
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml")
     stream = stream_telemetry(
         spec,
@@ -339,7 +328,6 @@ def test_cli_replay_and_api_native_formats(tmp_path: Path):
     assert native_file.exists()
     assert len(native_file.read_text(encoding="utf-8").splitlines()) > 0
 
-    # CLI replay against local UDP listener
     udp_srv = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_srv.bind(("127.0.0.1", 0))
     port = udp_srv.getsockname()[1]
@@ -381,7 +369,6 @@ def test_cli_replay_and_api_native_formats(tmp_path: Path):
     assert "Replay complete!" in r_rep.output
     assert len(got) > 0
 
-    # Invalid port -> clean Sink Error exit(1)
     r_bad = runner.invoke(
         cli_app,
         [
@@ -397,7 +384,6 @@ def test_cli_replay_and_api_native_formats(tmp_path: Path):
     assert r_bad.exit_code == 1
     assert "Sink Error" in r_bad.output
 
-    # FastAPI native & cloudtrail format endpoints
     client = TestClient(app)
     r_api = client.post(
         "/api/v1/simulate",
@@ -428,11 +414,10 @@ def test_cli_replay_and_api_native_formats(tmp_path: Path):
 
 
 def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
-    # 1. Non-UTC (+09:00 KST) and naive datetimes convert cleanly to UTC across all exporters
     kst = timezone(timedelta(hours=9))
     ev_kst = SecurityEvent(
         event_id="ev-kst",
-        timestamp=datetime(2026, 12, 9, 21, 0, 0, tzinfo=kst),  # == 12:00:00Z
+        timestamp=datetime(2026, 12, 9, 21, 0, 0, tzinfo=kst),
         log_source=LogSourceType.STORAGE_ACCESS,
         vendor="aws_s3",
         event_type="s3_object",
@@ -456,8 +441,6 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     assert to_crowdstrike_record(ev_kst)["timestamp"] == to_crowdstrike_record(ev_naive)["timestamp"]
     assert to_ocsf_record(ev_kst)["time"] == to_ocsf_record(ev_naive)["time"]
 
-    # 2. K8s audit forced to CloudTrail keeps eks.amazonaws.com, VPN stays OCSF in native router,
-    # and Okta anonymous external attacker displays target username prefix instead of 'anonymous'
     k8s_ev = ev_kst.model_copy(
         update={
             "log_source": LogSourceType.K8S_AUDIT,
@@ -486,7 +469,6 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     assert okta_rec["actor"]["alternateId"] == "j.kim@corp.example.com"
     assert okta_rec["actor"]["displayName"] == "j.kim"
 
-    # 3. Syslog & CEF sanitize CR/LF in event_type/details/mitre_technique, and UDP 64KB truncation stays valid UTF-8
     inj_ev = SecurityEvent(
         event_id="ev-inj",
         timestamp=_FIXED_TIME,
@@ -509,9 +491,8 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     udp_sink = SyslogSink("127.0.0.1", port=5514, protocol="udp", line_format="syslog")
     udp_payload = udp_sink._format_event(inj_ev)
     assert len(udp_payload) <= 64000
-    assert udp_payload.decode("utf-8")  # Must decode cleanly without truncated UTF-8 sequence
+    assert udp_payload.decode("utf-8")
 
-    # 4. Splunk HEC HTTP 200 code != 0 raises SinkError & query params preserved
     sp_bad = SplunkHECSink(
         "https://splunk.local:8088/?channel=123",
         token="secret-tok",
@@ -525,7 +506,6 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     with pytest.raises(SinkError, match="index"):
         SplunkHECSink("https://splunk.local:8088", token="t", index="   ")
 
-    # 5. OpenSearch index validation, half/conflicting auth validation, and query param preservation
     with pytest.raises(SinkError, match="index"):
         OpenSearchSink("https://os.local:9200", index="Invalid Upper/Index")
     with pytest.raises(SinkError, match="Basic auth"):
@@ -539,13 +519,11 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     assert os_q.url == "https://os.local:9200/prefix/_bulk?refresh=true"
     os_q.close()
 
-    # 6. replay_events rejects NaN / inf speed and max_sleep_seconds
     with pytest.raises(ValueError, match="speed"):
         replay_events([], udp_sink, speed=math.nan)
     with pytest.raises(ValueError, match="max_sleep_seconds"):
         replay_events([], udp_sink, max_sleep_seconds=math.inf)
 
-    # 7. IPv6 parsing & CLI syslog format guard
     assert _parse_host_port("[::1]:5514") == ("::1", 5514)
     assert _parse_host_port("[::1]") == ("::1", 514)
     with pytest.raises(SinkError, match="brackets"):
@@ -569,7 +547,6 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
     assert bad_fmt.exit_code == 1
     assert "Sink Error" in bad_fmt.output
 
-    # IPv6 UDP loopback smoke test when supported by kernel
     try:
         ipv6_srv = socket.socket(socket.AF_INET6, socket.SOCK_DGRAM)
     except OSError:
@@ -598,7 +575,6 @@ def test_audit_regressions_timestamps_routing_crlf_and_sink_validation():
 
 
 def test_wazuh_windows_nginx_firewall_exporters_and_sinks() -> None:
-    """Verify Wazuh, Windows Event/Sysmon, Nginx Combined, and Palo Alto Firewall exporters + SyslogSink."""
     from archsim.exporters import event_to_record, export_events, export_extension
     from archsim.exporters.siem_native import to_wazuh_syslog_line
 
@@ -689,21 +665,18 @@ def test_wazuh_windows_nginx_firewall_exporters_and_sinks() -> None:
         labels={"is_malicious": True, "mitre_technique": "T1110"},
     )
 
-    # 1. Nginx Combined format
     nginx_line = export_events([http_ev], fmt="nginx", strip_labels=True)
     assert '198.51.100.77 - - [' in nginx_line
     assert '"POST /api/v1/login HTTP/1.1" 403 512 "-" "sqlmap/1.7"' in nginx_line
     assert "T1190" not in nginx_line and "is_malicious" not in nginx_line
     assert export_extension("nginx") == ".nginx.log"
 
-    # 2. Palo Alto PAN-OS CSV format
     fw_line = export_events([fw_ev], fmt="firewall", strip_labels=True)
     assert "1,2026/" in fw_line and ",TRAFFIC," in fw_line
     assert ",198.51.100.77,10.0.2.15," in fw_line
     assert ",deny," in fw_line and "T1046" not in fw_line
     assert export_extension("firewall") == ".firewall.log"
 
-    # 3. Windows Event / Sysmon JSON format
     win_proc = event_to_record(edr_ev, fmt="windows_event", strip_labels=True)
     assert win_proc["win"]["system"]["channel"] == "Microsoft-Windows-Sysmon/Operational"
     assert win_proc["win"]["system"]["eventID"] == "1"
@@ -716,7 +689,6 @@ def test_wazuh_windows_nginx_firewall_exporters_and_sinks() -> None:
     assert win_auth["win"]["eventdata"]["TargetUserName"] == "j.kim"
     assert export_extension("windows_event") == ".winevent.ndjson"
 
-    # 4. Wazuh Manager JSON (alerts/archives) + strip_labels zero-leak check
     wz_labeled = event_to_record(http_ev, fmt="wazuh", strip_labels=False)
     assert wz_labeled["agent"]["name"] == "web-gateway-01.prod.internal"
     assert wz_labeled["decoder"]["name"] == "web-accesslog"
@@ -731,7 +703,6 @@ def test_wazuh_windows_nginx_firewall_exporters_and_sinks() -> None:
     assert "external_attacker" not in dumped_stripped
     assert export_extension("wazuh") == ".wazuh.ndjson"
 
-    # 5. Wazuh-decoder-native raw syslog line + UDP SyslogSink delivery
     raw_http = to_wazuh_syslog_line(http_ev, strip_labels=True)
     assert '"POST /api/v1/login HTTP/1.1" 403' in raw_http
     raw_fw = to_wazuh_syslog_line(fw_ev, strip_labels=True)

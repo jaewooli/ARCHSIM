@@ -1,5 +1,3 @@
-"""Comprehensive tests for archsim parsers, predictor, simulator, exporters, and FastAPI."""
-
 from __future__ import annotations
 
 import json
@@ -23,7 +21,6 @@ def test_parse_yaml_topology_and_edr_inference():
     assert AssetType.WAF in types
     assert AssetType.KUBERNETES in types
     assert AssetType.EDR in types
-    # Workstation fleet should be inferred from EDR presence
     assert AssetType.WORKSTATION in types
     assert LogSourceType.EDR_PROCESS in spec.detected_log_sources
     assert LogSourceType.K8S_AUDIT in spec.detected_log_sources
@@ -67,12 +64,10 @@ def test_actor_prediction_scaling_and_overrides():
     pred1 = predict_actors(spec, cfg)
     pred2 = predict_actors(spec, cfg)
 
-    # Deterministic output with identical seed
     assert [a.actor_id for a in pred1.actors] == [a.actor_id for a in pred2.actors]
     assert pred1.threat_actors >= 4
     emp_actors = [a for a in pred1.actors if a.category == ActorCategory.INTERNAL_EMPLOYEE]
     assert len(emp_actors) == 40
-    # Every corporate employee should have an EDR endpoint profile
     assert all(a.endpoint is not None and a.endpoint.edr_vendor == "crowdstrike_falcon" for a in emp_actors)
 
 
@@ -90,25 +85,20 @@ def test_telemetry_simulation_and_all_exporters():
     assert sim.summary.total_events == len(sim.events)
     assert sim.summary.malicious_events > 0
     assert sim.summary.benign_events > 0
-    # Events must be sorted chronologically
     timestamps = [e.timestamp for e in sim.events]
     assert timestamps == sorted(timestamps)
 
-    # Correlated MITRE attack chains exist
     malicious_events = [e for e in sim.events if e.labels.get("is_malicious")]
     assert any(e.log_source == LogSourceType.EDR_PROCESS and e.labels.get("mitre_technique") == "T1059.001" for e in malicious_events)
     assert all(e.correlation_id is not None for e in malicious_events)
 
-    # Export OCSF and verify schema
     ocsf_text = export_events(sim.events[:10], fmt="ocsf", strip_labels=False)
     first_ocsf = json.loads(ocsf_text.splitlines()[0])
     assert "class_uid" in first_ocsf and "metadata" in first_ocsf and "actor" in first_ocsf
 
-    # Export with strip_labels removes ground-truth enrichment
     ocsf_stripped = export_events(malicious_events[:3], fmt="ocsf", strip_labels=True)
     assert "archsim_ground_truth" not in ocsf_stripped
 
-    # Export Syslog & CEF
     syslog_text = export_events(sim.events[:5], fmt="syslog")
     assert all(line.startswith("<") and "[archsim@32473 " in line for line in syslog_text.splitlines())
 

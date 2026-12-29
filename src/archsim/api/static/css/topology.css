@@ -1,6 +1,3 @@
-/* ArchSim Asset Topology Graph, Device Roles, Fleet Badges & Playback HUD */
-
-/* Dot-Grid Asset Topology */
 .topology-grid {
   display: grid;
   grid-template-columns: 1fr 310px;
@@ -84,7 +81,6 @@
   display: block;
 }
 
-/* Floating ARTEX/React Flow overlays */
 .topo-legend {
   position: absolute;
   top: 12px;
@@ -119,12 +115,7 @@
   display: inline-block;
 }
 
-.chip-dmz { background: var(--amber); }
-.chip-app { background: var(--accent); }
 .chip-data { background: var(--violet); }
-.chip-corp { background: var(--emerald); }
-.chip-mgmt { background: #14b8a6; }
-.chip-cloud { background: #6366f1; }
 .chip-atk { background: var(--rose); }
 
 .topo-controls {
@@ -194,7 +185,6 @@
   stroke-width: 1.4;
 }
 
-/* Edges & Nodes */
 .topo-lane-bg {
   fill: var(--lane-fill);
   stroke: var(--lane-stroke);
@@ -381,8 +371,6 @@
   color: var(--text-muted);
 }
 
-
-/* Asset Graph Replay Button & Live Packet Animations */
 .btn-replay {
   border-color: var(--accent-border);
   color: var(--accent);
@@ -439,8 +427,6 @@
   }
 }
 
-
-/* Chronological Attack-Chain Playback on Asset Graph */
 .topo-playback-hud {
   position: absolute;
   left: 50%;
@@ -598,8 +584,6 @@
   filter: drop-shadow(0 0 10px rgba(220, 38, 38, 0.45));
 }
 
-
-/* Device-Role Legend Chips & Appliance / Fleet Node Styles */
 .chip-net { background: #f59e0b; border: 1.5px dashed #b45309; }
 .chip-srv { background: #3b82f6; }
 .chip-end { background: #10b981; }

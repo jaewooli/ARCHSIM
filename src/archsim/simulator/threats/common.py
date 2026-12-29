@@ -1,5 +1,3 @@
-"""Correlated multi-step MITRE ATT&CK threat scenario generators."""
-
 from __future__ import annotations
 
 import hashlib
@@ -49,7 +47,6 @@ _CORPORATE_VICTIMS: tuple[str, ...] = (
 
 
 def _rfc1035_chunk_query(rng: random.Random, idx: int, base_domain: str) -> str:
-    """Build a valid RFC 1035 domain query simulating base32-style DNS tunneling chunks."""
     alphabet = "abcdefghijklmnopqrstuvwxyz234567"
     lbl1 = "".join(rng.choice(alphabet) for _ in range(24))
     lbl2 = f"c{idx:02d}" + "".join(rng.choice(alphabet) for _ in range(12))
@@ -241,7 +238,6 @@ def _emit_blind_probe(
     corp_domain: str,
     plan: TelemetryPlan,
 ) -> list[SecurityEvent]:
-    """Emit realistic 404/403/AccessDenied probe targeting an actually present component."""
     order = (
         ("http", "waf", "dns", "generic")
         if actor.category == ActorCategory.EXTERNAL_ATTACKER

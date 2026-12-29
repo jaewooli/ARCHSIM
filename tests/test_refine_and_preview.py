@@ -1,5 +1,3 @@
-"""Tests for V2 #8: AI/Rule Refine (topology & scenario), compatibility check & auto-remap, export format preview."""
-
 from __future__ import annotations
 
 import importlib
@@ -115,7 +113,6 @@ scenarios:
 def test_topology_refine_offline_rules_add_port_harden_remove():
     client = TestClient(app_mod.app)
 
-    # 1. Add Redis cache + restrict DB port 5432 + harden IMDSv2 + Crown Jewel + CVE
     r_add = client.post(
         "/api/v1/topology/refine",
         json={
@@ -137,14 +134,12 @@ def test_topology_refine_offline_rules_add_port_harden_remove():
     assert "CVE-2024-1234" in comps["prod-db"]["vulnerabilities"]
     db_edges = [e for e in d["architecture"]["edges"] if e["target"] == "prod-db"]
     assert db_edges and db_edges[0]["allowed_ports"] == [5432]
-    # Regression: DB port rule must NOT bleed onto newly added Redis cache edge
     redis_edges = [e for e in d["architecture"]["edges"] if "redis" in e["target"]]
     assert redis_edges and redis_edges[0]["allowed_ports"] == [6379]
     assert d["diff"]["added_components"]
     assert "components:" in d["yaml"]
     assert d["verification"]["checks_total"] >= 1
 
-    # 1b. Simultaneous Remove + Add in one Korean sentence must NOT re-add removed WAF
     r_combo = client.post(
         "/api/v1/topology/refine",
         json={
@@ -160,7 +155,6 @@ def test_topology_refine_offline_rules_add_port_harden_remove():
     assert combo_diff["removed_components"] == ["edge-waf"]
     assert combo_diff["added_components"] == ["redis-cache"]
 
-    # 1c. Multi-port list restriction
     r_multi = client.post(
         "/api/v1/topology/refine",
         json={
@@ -175,7 +169,6 @@ def test_topology_refine_offline_rules_add_port_harden_remove():
     m_db_edges = [e for e in r_multi.json()["architecture"]["edges"] if e["target"] == "prod-db"]
     assert m_db_edges and m_db_edges[0]["allowed_ports"] == [5432, 5433]
 
-    # 2. Remove component & cascading edge cleanup
     r_rem = client.post(
         "/api/v1/topology/refine",
         json={
@@ -191,7 +184,6 @@ def test_topology_refine_offline_rules_add_port_harden_remove():
     assert "edge-waf" in rem_d["diff"]["removed_components"]
     assert all(e["source"] != "edge-waf" and e["target"] != "edge-waf" for e in rem_d["architecture"]["edges"])
 
-    # 3. Disable MFA & IMDSv1 regression
     r_mfa = client.post(
         "/api/v1/topology/refine",
         json={
@@ -267,7 +259,6 @@ def test_topology_refine_llm_mock_and_strict_fallback(monkeypatch: pytest.Monkey
 def test_scenarios_refine_offline_and_llm(monkeypatch: pytest.MonkeyPatch):
     client = TestClient(app_mod.app)
 
-    # 1. Offline rule refine: EDR evasion + S3 exfil + stealth pacing
     r_edr = client.post(
         "/api/v1/scenarios/refine",
         json={
@@ -287,10 +278,8 @@ def test_scenarios_refine_offline_and_llm(monkeypatch: pytest.MonkeyPatch):
     techs = [s["mitre_technique"] for s in sc["steps"]]
     assert "T1562.001" in techs
     assert "T1537" in techs
-    # Round-trip valid YAML
     assert load_custom_scenarios_yaml(d["yaml"])
 
-    # 2. Remove step + add DNS tunnel + ransomware + lateral movement
     r_more = client.post(
         "/api/v1/scenarios/refine",
         json={
@@ -307,7 +296,6 @@ def test_scenarios_refine_offline_and_llm(monkeypatch: pytest.MonkeyPatch):
     assert "T1190" not in techs_more
     assert {"T1048.003", "T1486", "T1021"} <= set(techs_more)
 
-    # 3. Mocked LLM scenario refine
     fake_cfg = LLMConfig(api_key="test-key", base_url="http://localhost:9999/v1", model="fake-model")
     monkeypatch.setattr(refine_mod.LLMConfig, "from_env", classmethod(lambda cls: fake_cfg))
 
@@ -353,7 +341,6 @@ def test_scenarios_refine_offline_and_llm(monkeypatch: pytest.MonkeyPatch):
 def test_scenario_compatibility_and_auto_remap():
     client = TestClient(app_mod.app)
 
-    # Compatible with matching topology
     r_ok = client.post(
         "/api/v1/scenarios/compatibility",
         json={"yaml_content": BASE_SCENARIO_YAML, "content": BASE_TOPO, "format": "topology", "lang": "ko"},
@@ -363,7 +350,6 @@ def test_scenario_compatibility_and_auto_remap():
     assert r_ok.json()["score"] == 100
     assert r_ok.json()["auto_remapped_yaml"] is None
 
-    # Mismatched minimal topology (different component IDs & no database)
     minimal_topo = """\
 name: MinimalWebOnly
 components:
@@ -388,11 +374,9 @@ components:
     assert "prod-db" in mis["missing_components"]
     assert "db_audit" in mis["missing_log_sources"]
     assert mis["auto_remapped_yaml"]
-    # Must parse strictly
     remapped = load_custom_scenarios_yaml(mis["auto_remapped_yaml"])
     assert remapped
 
-    # Re-check remapped YAML → 100% compatible!
     r_recheck = client.post(
         "/api/v1/scenarios/compatibility",
         json={"yaml_content": mis["auto_remapped_yaml"], "content": minimal_topo, "format": "topology", "lang": "ko"},
@@ -428,7 +412,6 @@ def test_export_preview_all_formats_and_zero_leak(fmt: str):
     assert d["preview_text"].strip()
     assert d["extension"].startswith(".")
 
-    # Ensure JSON-capable formats parse cleanly and contain no ground-truth leaks
     if fmt in ("json", "wazuh", "windows_event", "ocsf"):
         for s in d["samples"]:
             parsed = json.loads(s)
@@ -439,7 +422,6 @@ def test_export_preview_all_formats_and_zero_leak(fmt: str):
 
 
 def test_auto_adapted_scenario_simulates_and_passes_verifier_on_k8s():
-    """Regression: refine keeps Defense Evasion before Exfiltration and auto-adapt passes S-INV-2/S-INV-3 on K8s."""
     from pathlib import Path
 
     examples_dir = Path(__file__).resolve().parent.parent / "examples"

@@ -1,5 +1,3 @@
-"""Vendor-native security telemetry exporters (AWS CloudTrail, Okta System Log, CrowdStrike Falcon FDR)."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -224,9 +222,7 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
         os_type = str(raw_os).lower()
     elif ".exe" in cmd_low or "c:\\" in cmd_low or "c:\\" in fpath_str.lower():
         os_type = "windows"
-    elif fpath_str.startswith("/") or cmd_low.startswith("/"):
-        os_type = "linux"
-    elif event.hostname is None:
+    elif fpath_str.startswith("/") or cmd_low.startswith("/") or event.hostname is None:
         os_type = "linux"
     else:
         os_type = "windows"

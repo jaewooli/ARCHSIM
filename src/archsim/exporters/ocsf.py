@@ -1,5 +1,3 @@
-"""OCSF (Open Cybersecurity Schema Framework v1.1) event exporter."""
-
 from __future__ import annotations
 
 import copy
@@ -56,23 +54,23 @@ def _compact(mapping: dict[str, Any]) -> dict[str, Any]:
 
 def _resolve_activity(class_uid: int, event: SecurityEvent) -> tuple[int, str]:
     action_lower = event.action.lower()
-    if class_uid == 1007:  # Process Activity
+    if class_uid == 1007:
         if action_lower == "process_start":
             return 1, "Launch"
         if action_lower == "process_access":
             return 2, "Open"
         return 99, "Other"
-    if class_uid == 1001:  # File System Activity
+    if class_uid == 1001:
         if action_lower == "file_read":
             return 2, "Read"
         if action_lower == "file_write":
             return 3, "Update"
         return 99, "Other"
-    if class_uid == 4001:  # Network Activity
+    if class_uid == 4001:
         if action_lower in ("block", "deny"):
             return 5, "Refuse"
         return 1, "Open"
-    if class_uid == 4002:  # HTTP Activity
+    if class_uid == 4002:
         method = str(event.details.get("http_method") or action_lower).upper()
         http_map = {
             "CONNECT": (1, "Connect"),
@@ -85,15 +83,15 @@ def _resolve_activity(class_uid: int, event: SecurityEvent) -> tuple[int, str]:
             "PATCH": (99, "Other"),
         }
         return http_map.get(method, (99, "Other"))
-    if class_uid == 4003:  # DNS Activity
+    if class_uid == 4003:
         return 1, "Query"
-    if class_uid == 4009:  # Email Activity
+    if class_uid == 4009:
         return 2, "Receive"
-    if class_uid == 3002:  # Authentication
+    if class_uid == 3002:
         if action_lower == "vpn_disconnect":
             return 2, "Logoff"
         return 1, "Logon"
-    if class_uid == 3001:  # Account Change
+    if class_uid == 3001:
         parts = action_lower.split(":", 1)
         verb = parts[0] if parts[0] in ("create", "delete", "put", "add", "remove") else parts[-1]
         if "attachpolicy" in verb or "attachuserpolicy" in verb:
@@ -103,7 +101,7 @@ def _resolve_activity(class_uid: int, event: SecurityEvent) -> tuple[int, str]:
         if verb.startswith(("delete", "detach", "remove", "disable")):
             return 4, "Delete"
         return 99, "Other"
-    if class_uid == 6003:  # API Activity
+    if class_uid == 6003:
         parts = action_lower.split(":", 1)
         k8s_verbs = {"create", "insert", "put", "select", "get", "list", "watch", "describe", "update", "patch", "analyze", "delete"}
         verb = parts[0] if parts[0] in k8s_verbs else parts[-1]

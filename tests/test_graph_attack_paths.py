@@ -1,5 +1,3 @@
-"""Tests for V2 #5: Graph-traversal dynamic attack paths & Terraform SG / K8s NetworkPolicy allowed_ports."""
-
 from __future__ import annotations
 
 from archsim.models import ScaleConfig, ScalePreset
@@ -10,7 +8,6 @@ from archsim.simulator.threats.graph_path import find_attack_paths
 
 
 def test_terraform_sg_and_k8s_network_policy_extract_allowed_ports() -> None:
-    """Terraform aws_security_group and Kubernetes NetworkPolicy populate InfraEdge.allowed_ports."""
     tf_hcl = """
 resource "aws_security_group" "db_sg" {
   name = "db-sg"
@@ -87,7 +84,6 @@ spec:
 
 
 def test_dynamic_graph_intrusion_follows_edges_and_enforces_allowed_ports() -> None:
-    """dynamic_graph_intrusion discovers topology path, probes disallowed port, and pivots over allowed_ports."""
     topo_yaml = """
 name: Segmented 4-Tier
 components:
@@ -140,7 +136,6 @@ edges:
     )
     dyn_events = [e for e in sim.events if e.labels.get("scenario_id") == "dynamic_graph_intrusion"]
     assert len(dyn_events) >= 4
-    # Must contain SG/NetworkPolicy port block event AND successful pivot over allowed ports
     assert any(e.event_type == "sg_netpol_port_blocked" and e.outcome == "blocked" for e in dyn_events)
     assert any(e.dst_component == "jump_bastion" and e.details.get("dst_port") == 2222 and e.outcome == "success" for e in dyn_events)
     assert any(e.dst_component == "core_db" and e.details.get("dst_port") == 5432 for e in dyn_events)

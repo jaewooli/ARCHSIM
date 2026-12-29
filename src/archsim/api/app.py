@@ -1,5 +1,3 @@
-"""FastAPI REST API for archsim."""
-
 from __future__ import annotations
 
 import os
@@ -398,7 +396,6 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
     except (ValueError, yaml.YAMLError) as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
-    # Clean internal prompt hints out of description and enforce onprem_3tier pattern deterministically
     if spec.description:
         spec.description = re.sub(
             r"\s*\[(Target Organization Scale|Architecture Pattern|Cloud / Hosting Environment|Detail Level|Required Solutions / Vendors|Business & Service Context|Output Language)[^\]]*\][^\n]*",
@@ -659,7 +656,6 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     )
     topo_verify = verify_topology(spec)
 
-    # Cap multi-candidate execution on large or high-noise runs to keep latency responsive
     est_actors = int((req.scale.total_actors or SCALE_PRESET_TOTALS.get(req.scale.preset, 250)) * req.scale.scale_multiplier)
     is_heavy_vol = getattr(req.scale, "volume_profile", None) in ("high_noise",) or (
         getattr(req.scale, "volume_profile", None) == "realistic" and (est_actors > 150 or req.scale.duration_minutes > 120)
@@ -674,7 +670,6 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
 
     evaluated: list[dict[str, Any]] = []
     try:
-        # Generate LLM telemetry plan once for the shared topology (instead of repeating per candidate)
         shared_plan = (
             req.telemetry_plan
             if req.telemetry_plan is not None
@@ -831,7 +826,6 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
 
 
 def _iter_limited(events: Iterable[SecurityEvent], limit: int | None) -> Iterator[SecurityEvent]:
-    """Yield up to `limit` events (or all if None) while closing the underlying iterator cleanly."""
     it = iter(events)
     close_source = getattr(events, "close", None)
     try:

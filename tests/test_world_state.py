@@ -1,5 +1,3 @@
-"""Tests for V2 #4: Session fingerprints (session_id / TLS JA3) and causal World State ripples."""
-
 from __future__ import annotations
 
 import json
@@ -17,7 +15,6 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
 def test_session_id_and_ja3_fingerprints_consistent_and_preserved_on_strip() -> None:
-    """Actors emit consistent session_id & realistic tls_ja3 across TLS/auth logs, preserved under strip_labels=True."""
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     cfg = ScaleConfig(
         preset=ScalePreset.TINY,
@@ -34,13 +31,11 @@ def test_session_id_and_ja3_fingerprints_consistent_and_preserved_on_strip() -> 
     assert all(isinstance(e.details.get("tls_ja3"), str) and len(e.details["tls_ja3"]) == 32 for e in tls_events)
     assert all(isinstance(e.details.get("session_id"), str) and e.details["session_id"].startswith("sess-") for e in tls_events)
 
-    # Benign browser users vs external attackers use distinct JA3 pools
     benign_ja3s = {e.details["tls_ja3"] for e in tls_events if not e.labels.get("is_malicious") and e.actor_category.value == "external_customer"}
     threat_ja3s = {e.details["tls_ja3"] for e in tls_events if e.labels.get("is_malicious") and e.actor_category.value == "external_attacker"}
     assert benign_ja3s and benign_ja3s.issubset(set(_BROWSER_JA3_POOL))
     assert threat_ja3s and threat_ja3s.issubset(set(_OFFENSIVE_JA3_POOL))
 
-    # strip_labels=True preserves session_id & tls_ja3 in Wazuh JSON while stripping ground truth
     wazuh_out = export_events(tls_events[:30], fmt="wazuh", strip_labels=True)
     assert "tls_ja3" in wazuh_out and "session_id" in wazuh_out
     assert "is_malicious" not in wazuh_out and not has_leak_marker(wazuh_out)
@@ -49,10 +44,8 @@ def test_session_id_and_ja3_fingerprints_consistent_and_preserved_on_strip() -> 
 
 
 def test_world_state_causal_ripples_for_ransomware_lockout_and_workload() -> None:
-    """Ransomware -> HTTP 503 outage, impossible travel -> user lockout, container escape -> K8s CrashLoopBackOff."""
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
 
-    # 1. Ransomware -> service_outage_503 after encryption
     sim_rw = simulate_telemetry(
         spec,
         ScaleConfig(
@@ -71,7 +64,6 @@ def test_world_state_causal_ripples_for_ransomware_lockout_and_workload() -> Non
     assert all(r.labels.get("is_malicious") is False for r in rw_ripples)
     assert min(r.timestamp for r in rw_ripples) >= min(a.timestamp for a in rw_attacks)
 
-    # 2. Impossible travel -> legit_user_login_locked after takeover
     sim_it = simulate_telemetry(
         spec,
         ScaleConfig(
@@ -87,7 +79,6 @@ def test_world_state_causal_ripples_for_ransomware_lockout_and_workload() -> Non
     assert len(lock_ripples) >= 1
     assert all(r.event_type == "legit_user_login_locked" and r.details.get("failure_reason") == "account_locked_out" for r in lock_ripples)
 
-    # 3. Container escape -> pod_crashloop_restart after compromise + exact stream parity
     cfg_ce = ScaleConfig(
         preset=ScalePreset.TINY,
         duration_minutes=30,

@@ -1,5 +1,3 @@
-"""Tests for WBS 3.4-2: YAML & LLM Custom Attack Scenario DSL, guardrails, CLI, and FastAPI."""
-
 from __future__ import annotations
 
 import json
@@ -90,7 +88,6 @@ def test_load_example_yaml_custom_scenario_and_simulate_with_placeholders():
         use_llm=False,
         custom_scenarios=custom_map,
     )
-    # Global built-in catalog must stay unmutated
     assert len(ATTACK_SCENARIOS) == initial_builtin_count
 
     custom_events = [
@@ -131,21 +128,13 @@ steps:
     loaded = load_custom_scenarios_yaml(single_yaml)
     assert list(loaded.keys()) == ["db_privilege_dump"]
 
-    # Adversarial cases must all raise ValueError cleanly
     bad_cases = [
-        # Invalid MITRE ID
         "id: bad_mitre\nname: Bad\nactor_category: insider_threat\nsteps:\n  - log_source: db_audit\n    mitre_tactic: Collection\n    mitre_technique: INVALID_99\n    event_type: bad_ev\n    action: select\n",
-        # Non-threat actor category
         "id: bad_cat\nname: Bad\nactor_category: internal_employee\nsteps:\n  - log_source: db_audit\n    mitre_tactic: Collection\n    mitre_technique: T1530\n    event_type: bad_ev\n    action: select\n",
-        # Windows .exe inside os_filter=linux step
         "id: bad_os\nname: Bad\nactor_category: compromised_endpoint\nsteps:\n  - log_source: edr_process\n    mitre_tactic: Execution\n    mitre_technique: T1059.004\n    event_type: bad_proc\n    action: process_start\n    os_filter: linux\n    details:\n      command_line: 'C:\\Windows\\evil.exe --run'\n",
-        # Windows .exe inside os_filter=any (default) must also be rejected
         "id: bad_os_any\nname: Bad\nactor_category: compromised_endpoint\nsteps:\n  - log_source: edr_process\n    mitre_tactic: Execution\n    mitre_technique: T1059.001\n    event_type: bad_proc\n    action: process_start\n    details:\n      command_line: 'powershell.exe -c whoami'\n",
-        # Invalid RFC 1035 DNS query
         "id: bad_dns\nname: Bad\nactor_category: compromised_endpoint\nsteps:\n  - log_source: dns_query\n    mitre_tactic: Command and Control\n    mitre_technique: T1071.004\n    event_type: bad_dns\n    action: resolve\n    details:\n      query_name: 'not a valid dns!'\n",
-        # Empty steps
         "id: empty_steps\nname: Bad\nactor_category: external_attacker\nsteps: []\n",
-        # Malformed YAML
         "id: [unclosed",
     ]
     for bad in bad_cases:
@@ -160,7 +149,6 @@ def test_llm_custom_scenario_compilation_guardrails_and_strict_fallback():
         "name": "LLM Compiled K8s to S3 Pivot",
         "actor_category": "compromised_service",
         "steps": [
-            # Valid step
             {
                 "log_source": "k8s_audit",
                 "mitre_tactic": "Credential Access",
@@ -169,7 +157,6 @@ def test_llm_custom_scenario_compilation_guardrails_and_strict_fallback():
                 "action": "list:secrets",
                 "details": {"namespace": "{namespace}", "verb": "list"},
             },
-            # Adversarial/invalid step (bad MITRE technique) should be stripped cleanly
             {
                 "log_source": "cloud_audit",
                 "mitre_tactic": "Impact",
@@ -177,7 +164,6 @@ def test_llm_custom_scenario_compilation_guardrails_and_strict_fallback():
                 "event_type": "bad_step",
                 "action": "noop",
             },
-            # Valid step
             {
                 "log_source": "storage_access",
                 "mitre_tactic": "Collection",
@@ -199,14 +185,12 @@ def test_llm_custom_scenario_compilation_guardrails_and_strict_fallback():
     assert compiled.id == "llm_k8s_s3_pivot"
     assert len(compiled.steps) == 2
 
-    # strict_llm=True raises LLMError when LLM disabled/failing
     with pytest.raises(LLMError):
         generate_custom_scenario_from_prompt("Test prompt", spec, use_llm=True, allow_fallback=False)
     failing = _MockScenarioLLM(fail=LLMError("upstream 503"))
     with pytest.raises(LLMError):
         generate_custom_scenario_from_prompt("Test prompt", spec, llm_client=failing, use_llm=True, allow_fallback=False)
 
-    # Korean offline prompt builds grounded scenario using detected assets
     ko_fallback = build_fallback_custom_scenario("내부자가 KMS 키 비활성화 후 S3 버킷 유출", spec)
     assert len(ko_fallback.steps) >= 2
     assert all(st.log_source in set(spec.detected_log_sources) for st in ko_fallback.steps)
@@ -237,7 +221,6 @@ def test_custom_scenario_never_emits_phantom_components_on_mismatched_topology()
 
 
 def test_cli_and_fastapi_custom_scenario_endpoints(tmp_path: Path):
-    # CLI generate with --custom-scenario
     runner = CliRunner()
     out_dir = tmp_path / "cli_out"
     res = runner.invoke(
@@ -264,7 +247,6 @@ def test_cli_and_fastapi_custom_scenario_endpoints(tmp_path: Path):
     ndjson_lines = (out_dir / "events.ndjson").read_text(encoding="utf-8").splitlines()
     assert any("kms_key_disable_and_s3_exfil" in line for line in ndjson_lines)
 
-    # FastAPI endpoints: /api/v1/scenarios/compile, /api/v1/predict, /api/v1/simulate
     client = TestClient(app)
     yaml_text = (EXAMPLES / "custom_scenario.yaml").read_text(encoding="utf-8")
 
@@ -276,21 +258,18 @@ def test_cli_and_fastapi_custom_scenario_endpoints(tmp_path: Path):
     assert r_comp.json()["count"] == 1
     assert r_comp.json()["scenarios"][0]["id"] == "kms_key_disable_and_s3_exfil"
 
-    # Bad YAML -> 422
     r_bad = client.post(
         "/api/v1/scenarios/compile",
         json={"yaml_content": "id: x\nsteps: []\n"},
     )
     assert r_bad.status_code == 422
 
-    # strict_llm=True with prompt while LLM disabled -> 502
     r_strict = client.post(
         "/api/v1/scenarios/compile",
         json={"prompt": "KMS attack", "strict_llm": True},
     )
     assert r_strict.status_code == 502
 
-    # /api/v1/simulate with prompt + offline fallback (use_llm=False)
     arch_yaml = "name: FinBank Ops\ncomponents:\n  - id: db\n    type: database\n  - id: s3\n    type: object_storage\n"
     r_sim = client.post(
         "/api/v1/simulate",

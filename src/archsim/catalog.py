@@ -1,5 +1,3 @@
-"""Domain knowledge catalog: asset-to-log mappings, actor archetypes, scale presets, and MITRE scenarios."""
-
 from __future__ import annotations
 
 from dataclasses import dataclass, field
@@ -24,7 +22,6 @@ class AssetMetadata:
 
 
 ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
-    # Perimeter & Network
     AssetType.WAF: AssetMetadata(
         NetworkZone.DMZ, "public", "aws_waf", (LogSourceType.WAF, LogSourceType.HTTP_ACCESS)
     ),
@@ -49,7 +46,6 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
     AssetType.DNS: AssetMetadata(
         NetworkZone.CORPORATE, "internal", "route53", (LogSourceType.DNS_QUERY,)
     ),
-    # Compute & Workloads
     AssetType.KUBERNETES: AssetMetadata(
         NetworkZone.PRIVATE_APP, "internal", "aws_eks", (LogSourceType.K8S_AUDIT, LogSourceType.CLOUD_AUDIT)
     ),
@@ -65,7 +61,6 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
     AssetType.MICROSERVICE: AssetMetadata(
         NetworkZone.PRIVATE_APP, "internal", "grpc_svc", (LogSourceType.HTTP_ACCESS,)
     ),
-    # Identity & Access
     AssetType.IDP_SSO: AssetMetadata(
         NetworkZone.CLOUD_CONTROL_PLANE, "public", "okta", (LogSourceType.IDP_AUTH,)
     ),
@@ -78,7 +73,6 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
     AssetType.SECRETS_MANAGER: AssetMetadata(
         NetworkZone.MANAGEMENT, "restricted", "hashicorp_vault", (LogSourceType.IAM_AUDIT, LogSourceType.CLOUD_AUDIT)
     ),
-    # Corporate Endpoints & Security Stack
     AssetType.WORKSTATION: AssetMetadata(
         NetworkZone.CORPORATE,
         "internal",
@@ -100,7 +94,6 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
     AssetType.EMAIL_GATEWAY: AssetMetadata(
         NetworkZone.DMZ, "public", "proofpoint", (LogSourceType.EMAIL_SECURITY,)
     ),
-    # Data & Storage
     AssetType.DATABASE: AssetMetadata(
         NetworkZone.DATA, "restricted", "postgresql", (LogSourceType.DB_AUDIT,)
     ),
@@ -113,7 +106,6 @@ ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
     AssetType.CACHE: AssetMetadata(
         NetworkZone.DATA, "internal", "redis", (LogSourceType.DB_AUDIT,)
     ),
-    # DevOps & CI/CD
     AssetType.CICD: AssetMetadata(
         NetworkZone.MANAGEMENT, "restricted", "github_actions", (LogSourceType.CICD_AUDIT, LogSourceType.CLOUD_AUDIT)
     ),

@@ -1,5 +1,3 @@
-"""Tests for WBS 5.1: 5,000-actor scale benchmark, extreme boundaries, and full regression."""
-
 from __future__ import annotations
 
 import json
@@ -52,7 +50,6 @@ def test_5000_actor_enterprise_benchmark_uniqueness_memory_and_determinism(tmp_p
     assert pred.total_actors == 5000
     assert len(pred.actors) == 5000
 
-    # Global uniqueness guarantees at 5,000-actor scale
     actor_ids = [a.actor_id for a in pred.actors]
     assert len(set(actor_ids)) == 5000
 
@@ -66,9 +63,6 @@ def test_5000_actor_enterprise_benchmark_uniqueness_memory_and_determinism(tmp_p
     internal_ips = [a.source_ip for a in pred.actors if a.category in _INTERNAL_CATEGORIES]
     assert len(set(internal_ips)) == len(internal_ips)
 
-    # Sorted external-merge streaming benchmark + tracemalloc budget
-    # Note: tracemalloc + coverage.py branch tracing on Python 3.12 causes severe overhead on 35k+ events,
-    # so only enable tracemalloc when running without coverage instrumentation.
     is_cov = "coverage" in sys.modules or sys.gettrace() is not None
     out_ndjson = tmp_path / "events_5k.ndjson"
     if not is_cov:
@@ -108,7 +102,6 @@ def test_5000_actor_enterprise_benchmark_uniqueness_memory_and_determinism(tmp_p
             seen_event_ids.add(obj["event_id"])
     assert len(seen_event_ids) == count
 
-    # Unsorted O(1) stream matches event total cleanly
     stream_unsorted = stream_telemetry(spec, cfg, prediction=pred, use_llm=False, sort_events=False)
     assert sum(1 for _ in stream_unsorted) == count
 
@@ -116,7 +109,6 @@ def test_5000_actor_enterprise_benchmark_uniqueness_memory_and_determinism(tmp_p
 def test_extreme_scale_boundaries_and_seed_determinism():
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
 
-    # Minimum bounds: 1 actor, 0% threat, 1-minute window, 1 event/actor
     min_cfg = ScaleConfig(
         preset=ScalePreset.CUSTOM,
         total_actors=1,
@@ -133,7 +125,6 @@ def test_extreme_scale_boundaries_and_seed_determinism():
     end_1m = datetime(2026, 12, 10, 12, 1, tzinfo=timezone.utc)
     assert all(_FIXED_TIME <= ev.timestamp <= end_1m for ev in sim_min.events)
 
-    # Maximum threat ratio (50%) & maximum 7-day window (10,080 min)
     max_cfg = ScaleConfig(
         preset=ScalePreset.CUSTOM,
         total_actors=20,
@@ -148,7 +139,6 @@ def test_extreme_scale_boundaries_and_seed_determinism():
     end_7d = datetime(2026, 12, 17, 12, 0, tzinfo=timezone.utc)
     assert all(_FIXED_TIME <= ev.timestamp <= end_7d for ev in sim_max.events)
 
-    # Byte-identical reproducibility for identical seed & start_time
     det_cfg = ScaleConfig(
         preset=ScalePreset.TINY,
         threat_ratio=0.2,
@@ -203,7 +193,6 @@ services:
             if fmt != "json":
                 assert all("\r" not in ln for ln in rendered.splitlines())
 
-    # Invalid boundary rejections
     with pytest.raises(ValidationError):
         ScaleConfig(total_actors=0)
     with pytest.raises(ValidationError):

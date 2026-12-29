@@ -1,5 +1,3 @@
-"""Tests for Shift-Left CI/CD architecture security gate (`archsim audit`, API & SARIF)."""
-
 from __future__ import annotations
 
 import json

@@ -1,4 +1,3 @@
-/* ArchSim Persistent Workspace Store (Disk-backed Topologies & Custom Scenarios + Auto-Draft). */
 (function (global) {
   'use strict';
 
@@ -41,7 +40,6 @@
           localStorage.setItem(DRAFT_KEY, JSON.stringify(draft));
         }
       } catch (_) {
-        // ignore storage quota errors
       }
     }
 
@@ -123,12 +121,10 @@
       try {
         localStorage.setItem(SIM_CACHE_KEY, JSON.stringify(base));
       } catch (_) {
-        // Fallback: drop raw events array if localStorage quota is tight
         try {
           base.resp.events = [];
           localStorage.setItem(SIM_CACHE_KEY, JSON.stringify(base));
         } catch (__) {
-          // ignore
         }
       }
     }

@@ -1,5 +1,3 @@
-"""Stateful baseline session sequence generators executing diverse OS-aware EpisodeTemplates."""
-
 from __future__ import annotations
 
 import hashlib

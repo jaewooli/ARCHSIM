@@ -1,5 +1,3 @@
-"""Command-line interface for archsim."""
-
 from __future__ import annotations
 
 import json
@@ -74,7 +72,14 @@ def _load_spec(
                 path_exists = False
             if path_exists:
                 return parse_architecture_path(p, fmt=fmt, use_llm=use_llm, allow_fallback=allow_fallback)
-            # Treat non-existent source string as inline natural language description
+            _looks_like_path = (
+                source.startswith(("./", "../", "~", "/"))
+                or "\\" in source
+                or ("/" in source and " " not in source.strip())
+                or p.suffix.lower() in {".yaml", ".yml", ".json", ".tf", ".hcl", ".txt", ".md"}
+            )
+            if fmt != "natural_language" and _looks_like_path:
+                raise FileNotFoundError(f"Architecture file or directory not found: {source}")
             return parse_architecture_text(source, fmt=fmt, use_llm=use_llm, allow_fallback=allow_fallback)
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")

@@ -1,5 +1,3 @@
-"""Rule engine that predicts security actor cohorts and scales them from an ArchitectureSpec."""
-
 from __future__ import annotations
 
 from collections.abc import Mapping
@@ -203,20 +201,17 @@ def _apportion_counts(weights: dict[ActorCategory, float], total: int) -> dict[A
     raw = {k: (w / weight_sum) * total for k, w in weights.items()}
     counts = {k: int(v) for k, v in raw.items()}
 
-    # Ensure every active cohort gets at least 1 actor when total allows it
     if total >= len(weights):
         for k in counts:
             if counts[k] == 0:
                 counts[k] = 1
 
-    # Adjust difference using largest remainders
     diff = total - sum(counts.values())
     if diff > 0:
         remainders = sorted(weights.keys(), key=lambda k: raw[k] - counts[k], reverse=True)
         for idx in range(diff):
             counts[remainders[idx % len(remainders)]] += 1
     elif diff < 0:
-        # Trim from the largest cohorts while keeping >= 1 where possible
         for _ in range(-diff):
             candidate = max(counts.keys(), key=lambda k: counts[k])
             if counts[candidate] > 1:
@@ -275,7 +270,6 @@ def predict_cohorts(
     for comp in spec.components:
         by_type.setdefault(comp.type, []).append(comp.id)
 
-    # 1. Match baseline cohorts
     rule_by_category = {rule.category: rule for rule in BASELINE_RULES}
     matched_baseline: dict[ActorCategory, tuple[BaselineCohortRule, list[str]]] = {}
     for rule in BASELINE_RULES:
@@ -285,18 +279,15 @@ def predict_cohorts(
         if triggers:
             matched_baseline[rule.category] = (rule, triggers)
 
-    # Ensure explicit overrides for baseline categories not auto-matched are still materialized
     fallback_comp_ids = [c.id for c in spec.components[:3]] or ["core_infra"]
     for cat, override_count in scale.category_overrides.items():
         if override_count > 0 and cat in rule_by_category and cat not in matched_baseline:
             matched_baseline[cat] = (rule_by_category[cat], list(fallback_comp_ids))
 
-    # Fallback if architecture was very minimal/empty
     if not matched_baseline:
-        fallback_rule = BASELINE_RULES[2]  # internal_employee
+        fallback_rule = BASELINE_RULES[2]
         matched_baseline[fallback_rule.category] = (fallback_rule, [c.id for c in spec.components] or ["core_infra"])
 
-    # 2. Match threat cohorts (preserving multiple scenarios per category); always validate explicit scenarios
     selected_scenarios = select_attack_scenarios(spec, scale, custom_scenarios=custom_scenarios)
     active_scenarios = selected_scenarios if scale.threat_ratio > 0 else []
     threat_by_category: dict[ActorCategory, list[AttackScenarioSpec]] = {}
@@ -305,7 +296,6 @@ def predict_cohorts(
         if sc not in bucket:
             bucket.append(sc)
 
-    # Also allow explicit threat category overrides even when threat_ratio == 0
     for cat, override_count in scale.category_overrides.items():
         if override_count > 0 and ACTOR_DISPLAY_NAMES[cat][1].value == "threat":
             if cat not in threat_by_category:
@@ -322,7 +312,6 @@ def predict_cohorts(
                             threat_by_category[cat] = [sc]
                             break
 
-    # 3. Determine total scale with exact total_actors conservation
     base_total = scale.total_actors if scale.total_actors is not None else SCALE_PRESET_TOTALS[scale.preset]
     scaled_total = max(1, int(round(base_total * scale.scale_multiplier)))
 
@@ -389,7 +378,6 @@ def predict_cohorts(
         if cat in overrides:
             threat_counts[cat] = overrides[cat]
 
-    # Build final cohort list
     grand_total = sum(v for v in baseline_counts.values() if v > 0) + sum(
         v for v in threat_counts.values() if v > 0
     )

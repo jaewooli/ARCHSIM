@@ -1,5 +1,3 @@
-"""Tests for WBS 3.3-2: LLM-backed & offline EpisodeGenerator with OS/privilege guardrails."""
-
 from __future__ import annotations
 
 from collections import defaultdict
@@ -57,7 +55,6 @@ def test_offline_episode_diversity_os_isolation_and_prelogin_guard():
             sessions_by_id[ev.correlation_id].append(ev)
             session_types_by_cat[ev.actor_category].add(ev.details["session_type"])
 
-            # Verify strict OS isolation on all session EDR_PROCESS commands
             if ev.log_source == LogSourceType.EDR_PROCESS:
                 actor = actor_map[ev.actor_id]
                 cmd = str(ev.details.get("command_line", "")).lower()
@@ -66,14 +63,12 @@ def test_offline_episode_diversity_os_isolation_and_prelogin_guard():
                 elif actor.endpoint and actor.endpoint.os_type == "windows":
                     assert "/applications/" not in cmd and "zsh " not in cmd
 
-    # Multiple diverse work episodes appear per category
     assert len(session_types_by_cat[ActorCategory.INTERNAL_EMPLOYEE]) >= 2
     assert len(session_types_by_cat[ActorCategory.INTERNAL_DEVELOPER]) >= 2
     assert len(session_types_by_cat[ActorCategory.PRIVILEGED_ADMIN]) >= 2
     assert len(session_types_by_cat[ActorCategory.EXTERNAL_CUSTOMER]) >= 2
     assert len(session_types_by_cat[ActorCategory.SERVICE_ACCOUNT]) >= 2
 
-    # Across ALL customer episodes, checkout NEVER happens before IDP_AUTH
     for sess_evs in sessions_by_id.values():
         sess_evs.sort(key=lambda e: e.details["session_step"])
         if sess_evs[0].actor_category != ActorCategory.EXTERNAL_CUSTOMER:
@@ -171,7 +166,6 @@ def test_one_shot_llm_custom_episodes_and_seed_reproducibility():
     assert len(cust_post_login) > 0
     assert all(e.details["uri_path"] == "/api/v1/my-chart" for e in cust_post_login)
 
-    # Syslog first-5 keys and OCSF validity preserved when episode_note & command_override are present
     edr_sess = next(e for e in emp_sessions if e.log_source == LogSourceType.EDR_PROCESS)
     syslog_line = to_syslog_line(edr_sess)
     assert "command_line=" in syslog_line
@@ -182,7 +176,6 @@ def test_one_shot_llm_custom_episodes_and_seed_reproducibility():
 def test_adversarial_episode_guardrails_strip_unsafe_overrides_and_threats():
     fallback = build_fallback_episodes()
     malicious_raw = {
-        # Threat category MUST be dropped
         "compromised_endpoint": [
             {
                 "name": "evil_payload",
@@ -194,13 +187,11 @@ def test_adversarial_episode_guardrails_strip_unsafe_overrides_and_threats():
             }
         ],
         "internal_employee": [
-            # Threat leak name rejected
             {
                 "name": "evil_comp_episode",
                 "os_filter": "any",
                 "steps": [{"log_source": "idp_auth"}, {"log_source": "edr_process"}],
             },
-            # "any" os_filter MUST strip command_override; invalid log_source dropped; <2 valid remaining -> dropped? wait: 2 valid steps remain here
             {
                 "name": "safe_any_but_bad_cmd",
                 "os_filter": "any",
@@ -210,7 +201,6 @@ def test_adversarial_episode_guardrails_strip_unsafe_overrides_and_threats():
                     {"log_source": "edr_process", "command_override": "powershell.exe -EncodedCommand AAA"},
                 ],
             },
-            # macOS episode with Windows command MUST strip command_override
             {
                 "name": "mac_bad_cmd",
                 "os_filter": "macos",
@@ -219,7 +209,6 @@ def test_adversarial_episode_guardrails_strip_unsafe_overrides_and_threats():
                     {"log_source": "edr_process", "command_override": r"C:\Windows\System32\cmd.exe /c whoami"},
                 ],
             },
-            # Windows episode with Unix rm -rf MUST strip command_override
             {
                 "name": "win_bad_cmd",
                 "os_filter": "windows",
@@ -228,7 +217,6 @@ def test_adversarial_episode_guardrails_strip_unsafe_overrides_and_threats():
                     {"log_source": "edr_process", "command_override": "/bin/bash -c 'rm -rf /'"},
                 ],
             },
-            # Only 1 valid step -> dropped
             {
                 "name": "too_short",
                 "os_filter": "linux",

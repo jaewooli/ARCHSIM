@@ -1,5 +1,3 @@
-"""Pytest fixtures to isolate tests from live external LLM APIs by default."""
-
 from __future__ import annotations
 
 import pytest

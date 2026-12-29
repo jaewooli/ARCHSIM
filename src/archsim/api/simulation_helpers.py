@@ -1,5 +1,3 @@
-"""Fleet sizing and campaign storyboard builders for the ArchSim API."""
-
 from __future__ import annotations
 
 from collections import Counter, defaultdict
@@ -301,7 +299,6 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
                 }
                 for gname, gcnt in group_counts.most_common()
             ]
-            # Keep sum(classifications[].count) exact even when enterprise fleet count exceeds IP pool cap (64)
             overflow = count - sum(int(c["count"]) for c in classifications)
             if overflow > 0 and classifications:
                 classifications[0]["count"] = int(classifications[0]["count"]) + overflow
@@ -610,10 +607,9 @@ def build_candidate_strategies(
         strat_id, label_en, label_ko, preferred = _STRATEGY_PROFILES[idx % len(_STRATEGY_PROFILES)]
         if preferred:
             matched = [sid for sid in preferred if sid in eligible_ids]
-            # Fall back to a distinct slice of eligible scenarios if this topology lacks the subgroup
             chosen = matched if matched else eligible_ids[idx % max(1, len(eligible_ids)) :]
         else:
-            chosen = []  # auto-assign full topology mix
+            chosen = []
 
         run_scale = base_scale.model_copy(
             update={"seed": run_seed, "attack_scenarios": chosen}

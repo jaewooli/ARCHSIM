@@ -1,5 +1,3 @@
-"""Tests for WBS 4.4: Interactive Web Dashboard & API Contract."""
-
 from __future__ import annotations
 
 import importlib
@@ -54,17 +52,14 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
         js_chunks.append(r_mod.text)
     js = "\n".join(js_chunks)
 
-    # No external CDN references (100% offline/air-gapped ready)
     assert "https://" not in html and "http://" not in html
     assert "escapeHtml" in js
 
-    # Every DOM ID queried via $('...') in app.js MUST exist in index.html
     html_ids = set(re.findall(r'id="([^"]+)"', html))
     js_ids = set(re.findall(r"\$\(\s*'([^']+)'\s*\)", js))
     missing_ids = js_ids - html_ids
     assert missing_ids == set(), f"app.js references missing HTML IDs: {missing_ids}"
 
-    # Every API route called by app.js MUST be registered in FastAPI app
     registered_paths = set(app_mod.app.openapi()["paths"].keys()) | {
         getattr(r, "path", "") for r in app_mod.app.routes
     }
@@ -72,7 +67,6 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     missing_routes = js_paths - registered_paths
     assert missing_routes == set(), f"app.js calls unregistered API routes: {missing_routes}"
 
-    # Every <option value> inside #input-format and #export-format must match backend Literals
     input_sel = re.search(r'<select id="input-format"[^>]*>(.*?)</select>', html, re.S)
     assert input_sel is not None
     input_opts = set(re.findall(r'<option value="([^"]+)"', input_sel.group(1)))
@@ -83,24 +77,20 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     export_opts = set(re.findall(r'<option value="([^"]+)"', export_sel.group(1)))
     assert export_opts == set(get_args(ExportFormat))
 
-    # InfraComponent field contract check: prevent schema drift (e.g. zone vs network_zone)
     comp_attrs = set(re.findall(r"\b(?:comp|c)\.(zone|network_zone|exposure|internet_exposed|subnet_cidr|ip_address|fqdn|vendor|type|log_sources|id|name)\b", js))
     assert comp_attrs <= set(InfraComponent.model_fields.keys()), (
         f"app.js accesses invalid InfraComponent attributes: {comp_attrs - set(InfraComponent.model_fields.keys())}"
     )
 
-    # #total-actors must not hardcode value=... so scale presets remain active
     total_actors_tag = re.search(r'<input[^>]*id="total-actors"[^>]*>', html)
     assert total_actors_tag is not None
     assert "value=" not in total_actors_tag.group(0)
 
-    # ARTEX Console navigation views & interactive tools present
     for expected_id in ("activity-feed", "severity-strip", "zone-filter-pills", "cmd-palette-modal", "btn-theme-toggle"):
         assert expected_id in html_ids
     for view_name in ("dashboard", "live", "graph", "events", "mitre", "audit", "scope"):
         assert f'data-view="{view_name}"' in html and f'id="view-{view_name}"' in html
 
-    # i18n completeness guard: every key referenced in HTML or JS must exist in en, ko, and ja
     i18n_src = (STATIC_DIR / "js" / "i18n.js").read_text(encoding="utf-8")
     en_sec = i18n_src.split("ko: {")[0]
     ko_sec = i18n_src.split("ko: {")[1].split("ja: {")[0]
@@ -123,7 +113,6 @@ def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, mo
     ids = {ex["id"] for ex in data["examples"]}
     assert ids == {"enterprise_saas", "aws_infra", "k8s_workloads", "korean_nl"}
 
-    # When examples/ directory does not exist (wheel install), embedded fallbacks still work
     monkeypatch.setattr(app_mod, "EXAMPLES_DIR", tmp_path / "missing_examples")
     resp_fb = client.get("/api/v1/examples")
     assert resp_fb.status_code == 200
@@ -131,7 +120,6 @@ def test_examples_endpoint_and_fallback_when_directory_absent(tmp_path: Path, mo
     assert len(fb_data["examples"]) == 4
     assert all(ex["content"].strip() for ex in fb_data["examples"])
 
-    # Docker /app/examples layout resolution check via cwd
     docker_ex = tmp_path / "examples"
     docker_ex.mkdir()
     (docker_ex / "enterprise_saas.yaml").write_text("name: DockerMounted\ncomponents:\n  - id: waf\n    type: waf\n", encoding="utf-8")
@@ -145,7 +133,6 @@ def test_dashboard_e2e_api_workflow_across_formats():
     examples = client.get("/api/v1/examples").json()
     ent = next(ex for ex in examples["examples"] if ex["id"] == "enterprise_saas")
 
-    # 1. Backward compatibility: include_architecture defaults False
     r_default = client.post(
         "/api/v1/simulate",
         json={
@@ -158,7 +145,6 @@ def test_dashboard_e2e_api_workflow_across_formats():
     assert r_default.status_code == 200
     assert "architecture" not in r_default.json()
 
-    # 1b. Every example from /api/v1/examples must parse & simulate cleanly with its declared format
     for ex in examples["examples"]:
         r_ex = client.post(
             "/api/v1/simulate",
@@ -173,7 +159,6 @@ def test_dashboard_e2e_api_workflow_across_formats():
         assert r_ex.status_code == 200, f"Example {ex['id']} failed: {r_ex.text}"
         assert len(r_ex.json()["architecture"]["components"]) > 0
 
-    # 2. Dashboard mode: include_architecture=True populates topology + events across JSON/OCSF/Syslog
     for fmt in ("json", "ocsf", "syslog"):
         r_dash = client.post(
             "/api/v1/simulate",
@@ -301,7 +286,6 @@ def test_best_of_n_scenario_and_simulation_scoring():
     examples = client.get("/api/v1/examples").json()
     ent = next(ex for ex in examples["examples"] if ex["id"] == "enterprise_saas")
 
-    # 1. Best-of-3 scenario generation & ranking
     r_sc = client.post(
         "/api/v1/scenarios/compile",
         json={
@@ -319,7 +303,6 @@ def test_best_of_n_scenario_and_simulation_scoring():
     assert d_sc["candidates"][0]["score"]["total"] >= d_sc["candidates"][1]["score"]["total"]
     assert 0.0 <= d_sc["best_score"]["total"] <= 100.0
 
-    # 2. Best-of-3 simulation scoring & selection
     r_sim = client.post(
         "/api/v1/simulate",
         json={
@@ -344,7 +327,6 @@ def test_best_of_n_scenario_and_simulation_scoring():
     assert len(d_sim["score"]["metrics"]) == 4
     assert all(0.0 <= m["raw_ratio"] <= 1.0 and m["explanation"] for m in d_sim["score"]["metrics"])
 
-    # 3. Hard Gate disqualification & Stage 3 LLM-as-a-Judge hybrid blending
     from archsim.parsers import parse_architecture_text
     from archsim.scoring import apply_llm_judge_to_scores, score_scenario_candidate
     from archsim.simulator.dsl import build_fallback_custom_scenario
@@ -394,7 +376,6 @@ def test_api_replay_syslog_udp_and_validation():
     client = TestClient(app_mod.app)
     ent = next(ex for ex in client.get("/api/v1/examples").json()["examples"] if ex["id"] == "enterprise_saas")
 
-    # 1) Validation errors when required sink fields are missing
     r_bad_syslog = client.post(
         "/api/v1/replay",
         json={"content": ent["content"], "format": ent["format"], "sink_type": "syslog-udp", "host": ""},
@@ -413,7 +394,6 @@ def test_api_replay_syslog_udp_and_validation():
     )
     assert r_bad_splunk.status_code == 422
 
-    # 2) Live loopback UDP Syslog delivery
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", 0))
     sock.settimeout(2.0)
@@ -444,7 +424,6 @@ def test_api_replay_syslog_udp_and_validation():
         assert rep["failed_events"] == 0
         assert rep["bytes_sent"] > 0
 
-        # Verify at least one real RFC 5424 syslog datagram arrived
         pkt, _ = sock.recvfrom(65535)
         assert pkt.startswith(b"<") and b"archsim" in pkt.lower()
     finally:
@@ -455,13 +434,11 @@ def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
     monkeypatch.setenv("ARCHSIM_WORKSPACE_DIR", str(tmp_path))
     client = TestClient(app_mod.app)
 
-    # Empty initially
     r0 = client.get("/api/v1/workspace")
     assert r0.status_code == 200
     assert r0.json()["topologies"] == []
     assert r0.json()["scenarios"] == []
 
-    # Save topology
     r_save_t = client.post(
         "/api/v1/workspace/topologies",
         json={"name": "My Fintech", "format": "topology", "content": "name: MyFintech\ncomponents:\n  - id: waf\n    type: waf\n"},
@@ -469,7 +446,6 @@ def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
     assert r_save_t.status_code == 200
     topo_id = r_save_t.json()["item"]["id"]
 
-    # Save custom scenario with topology_name
     r_save_s = client.post(
         "/api/v1/workspace/scenarios",
         json={
@@ -483,11 +459,9 @@ def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
     assert r_save_s.status_code == 200
     sc_id = r_save_s.json()["item"]["id"]
 
-    # Rename both via PATCH
     assert client.patch(f"/api/v1/workspace/topologies/{topo_id}", json={"name": "Renamed Fintech"}).status_code == 200
     assert client.patch(f"/api/v1/workspace/scenarios/{sc_id}", json={"name": "Renamed SSRF"}).status_code == 200
 
-    # Reload workspace and verify both persisted to disk with new names
     r1 = client.get("/api/v1/workspace")
     assert len(r1.json()["topologies"]) == 1
     assert r1.json()["topologies"][0]["name"] == "Renamed Fintech"
@@ -495,7 +469,6 @@ def test_workspace_persistence_crud(tmp_path: Path, monkeypatch):
     assert r1.json()["scenarios"][0]["name"] == "Renamed SSRF"
     assert r1.json()["scenarios"][0]["topology_name"] == "My Fintech"
 
-    # Delete both
     assert client.delete(f"/api/v1/workspace/topologies/{topo_id}").status_code == 200
     assert client.delete(f"/api/v1/workspace/scenarios/{sc_id}").status_code == 200
     r2 = client.get("/api/v1/workspace")
@@ -509,7 +482,6 @@ def test_auto_workstation_inference_vlans_and_fleet_classifications():
     from archsim.parsers.base import enrich_architecture
     from archsim.predictor import predict_actors
 
-    # 1. VPN/SSO topology without explicit EDR or workstation auto-infers corporate_workstations
     vpn_spec = ArchitectureSpec(
         name="VPN Only Office",
         components=[
@@ -521,7 +493,6 @@ def test_auto_workstation_inference_vlans_and_fleet_classifications():
     assert any(c.type == AssetType.WORKSTATION for c in enriched.components)
     assert any(e.source == "corporate_workstations" and e.target == "office_vpn" for e in enriched.edges)
 
-    # 2. infer_workstation=False skips auto-insertion when explicitly excluded
     minimal_spec = ArchitectureSpec(
         name="No PC Office",
         components=[
@@ -531,12 +502,10 @@ def test_auto_workstation_inference_vlans_and_fleet_classifications():
     enriched_no_ws = enrich_architecture(minimal_spec, infer_workstation=False)
     assert not any(c.type == AssetType.WORKSTATION for c in enriched_no_ws.components)
 
-    # 3. enterprise_saas.yaml at 320 actors produces dept-aligned VLANs & enriched fleet classifications
     ent_path = Path(__file__).resolve().parent.parent / "examples" / "enterprise_saas.yaml"
     ent_spec = parse_architecture_text(ent_path.read_text(encoding="utf-8"), fmt="topology")
     pred = predict_actors(ent_spec, ScaleConfig(total_actors=320, seed=42), use_llm=False)
 
-    # Privileged admin & developer PCs sit on deterministic /24 VLANs (.10 and .20)
     admin_eps = [a.endpoint for a in pred.actors if a.category == ActorCategory.PRIVILEGED_ADMIN and a.endpoint]
     dev_eps = [a.endpoint for a in pred.actors if a.category == ActorCategory.INTERNAL_DEVELOPER and a.endpoint]
     assert admin_eps and all(ep.local_ip.startswith("10.50.10.") for ep in admin_eps)
@@ -560,14 +529,12 @@ def test_auto_workstation_inference_vlans_and_fleet_classifications():
     assert len(eks["classifications"]) >= 2
     assert all(inst.get("sub_role") and inst.get("subnet_cidr") for inst in eks["instances"])
 
-    # 4. Engineering/SRE insider/compromised PCs stay on dept VLANs (.20 / .10), no stray hashed octet
     from archsim.predictor.factory import _department_vlan_octet
     assert _department_vlan_octet("PlatformEng", ActorCategory.INSIDER_THREAT) == 20
     assert _department_vlan_octet("BackendEng", ActorCategory.COMPROMISED_ENDPOINT) == 20
     assert _department_vlan_octet("CloudSRE", ActorCategory.INSIDER_THREAT) == 10
     assert _department_vlan_octet("Finance", ActorCategory.INTERNAL_EMPLOYEE) == 30
 
-    # 5. Enterprise scale: non-workstation classification sums stay exact even when count > IP pool cap (64)
     ent_pred = predict_actors(ent_spec, ScaleConfig(total_actors=4000, seed=42), use_llm=False)
     ent_fleet = compute_fleet_sizing(ent_spec, ent_pred)
     ent_eks = ent_fleet["by_component"]["prod_eks"]
@@ -575,7 +542,6 @@ def test_auto_workstation_inference_vlans_and_fleet_classifications():
     assert ent_fleet["by_component"]["edge_waf"]["wazuh_collection_role"] == "agentless_collector"
     assert ent_fleet["by_component"]["secops_siem"]["wazuh_collection_role"] == "siem_manager"
 
-    # 6. LLM topology parser honors explicit workstation exclusion
     from archsim.parsers.natural_language import parse_natural_language_with_llm
 
     class _FakeLLM:

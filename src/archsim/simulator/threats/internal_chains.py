@@ -1,5 +1,3 @@
-"""Endpoint, identity, ransomware, DNS tunneling, and insider attack chain builders."""
-
 from __future__ import annotations
 
 import hashlib
@@ -10,7 +8,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from archsim.models import (
-    ArchitectureSpec,
     AssetType,
     LogSourceType,
     MockActor,
@@ -34,7 +31,6 @@ if TYPE_CHECKING:
 def run_internal_chain(
     scenario: str,
     rng: random.Random,
-    spec: ArchitectureSpec,
     actor: MockActor,
     start_ts: datetime,
     topo: TopologyContext,
@@ -64,7 +60,6 @@ def run_internal_chain(
         else:
             attachment = "Invoice_2026_Urgent.xlsm" if os_type == "windows" else "Invoice_2026_Urgent.docm"
 
-        # Step 1: Phishing email delivered from external sender IP (only when an Email Gateway exists)
         if topo.has_any_asset_type((AssetType.EMAIL_GATEWAY,)):
             if plan.attack_payloads.phish_subjects:
                 subject = rng.choice(plan.attack_payloads.phish_subjects)
@@ -181,7 +176,6 @@ def run_internal_chain(
             c2_proc = "powershell.exe"
 
         if topo.has_any_asset_type((AssetType.EDR, AssetType.WORKSTATION)):
-            # Step 2: Office spawns suspicious shell (EDR Process)
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.EDR_PROCESS, start_ts + timedelta(seconds=95),
@@ -193,7 +187,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
-            # Step 3: Account / host discovery
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.EDR_PROCESS, start_ts + timedelta(seconds=140),
@@ -205,7 +198,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
-            # Step 4: OS-specific credential access attempt
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.EDR_PROCESS, start_ts + timedelta(seconds=210),
@@ -217,7 +209,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
-            # Step 5: C2 DNS lookup & outbound beacon
             events.append(
                 _make_event(
                     topo, actor, LogSourceType.EDR_DNS, start_ts + timedelta(seconds=245),
@@ -241,7 +232,6 @@ def run_internal_chain(
             )
 
     elif scenario == "insider_data_exfiltration":
-        # Step 1: Off-hours privileged SSO login (only when IdP/AD exists)
         if topo.has_any_asset_type((AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY)):
             sso_app = domain.sso_apps[0] if domain.sso_apps else "AWS Production Console"
             events.append(
@@ -254,7 +244,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY),
                 )
             )
-        # Step 2: Unauthorized IAM / AD privilege escalation (only when IAM/AD exists)
         if topo.has_any_asset_type((AssetType.IAM, AssetType.ACTIVE_DIRECTORY)):
             iam_comp, _, _, _ = topo.resolve_threat_target(
                 LogSourceType.IAM_AUDIT,
@@ -303,7 +292,6 @@ def run_internal_chain(
                     plan,
                 )
             )
-        # Step 3: Bulk database sensitive query (only when a database or data warehouse exists)
         if topo.has_any_asset_type((AssetType.DATABASE, AssetType.DATA_WAREHOUSE)):
             db_comp, _, _, _ = topo.resolve_threat_target(
                 LogSourceType.DB_AUDIT,
@@ -338,7 +326,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.DATABASE, AssetType.DATA_WAREHOUSE),
                 )
             )
-        # Step 4: Mass object storage download (only when object storage exists)
         if topo.has_any_asset_type((AssetType.OBJECT_STORAGE,)):
             s3_comp, _, _, _ = topo.resolve_threat_target(
                 LogSourceType.STORAGE_ACCESS,
@@ -358,7 +345,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.OBJECT_STORAGE,),
                 )
             )
-        # Step 5: Archive creation & external exfil on EDR endpoint (only when EDR/Workstation exists)
         exfil_stem = (
             rng.choice(plan.attack_payloads.exfil_archive_names)
             if plan.attack_payloads.exfil_archive_names
@@ -383,7 +369,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.WORKSTATION, AssetType.EDR),
                 )
             )
-        # Step 5b: DLP policy alert when a DLP component is deployed
         if topo.has_any_asset_type((AssetType.DLP,)):
             dlp_comp, _, _, _ = topo.resolve_threat_target(
                 LogSourceType.EDR_FILE,
@@ -414,7 +399,6 @@ def run_internal_chain(
                     preferred_asset_types=(AssetType.DLP,),
                 )
             )
-        # Safety net if none of the optional assets were present in a minimal spec
         if not events and topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
             events.append(
                 _make_event(
@@ -695,7 +679,6 @@ def run_internal_chain(
             origin_ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/126.0.0.0 Safari/537.36"
             remote_ua = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/125.0.0.0 Safari/537.36"
 
-            # Legitimate-looking baseline origin authentication followed 120s later by impossible travel
             origin_details = (
                 {"app_name": sso_app, "target_username": compromised_user, "geo_country": origin_country, "user_agent": origin_ua}
                 if has_idp

@@ -1,5 +1,3 @@
-"""Runtime LLM provider configuration and Ollama discovery routes."""
-
 from __future__ import annotations
 
 import json

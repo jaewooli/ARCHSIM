@@ -1,5 +1,3 @@
-"""SIEM & Wazuh decoder-native exporters (Wazuh JSON, Windows Event/Sysmon, Nginx Combined, Palo Alto Firewall)."""
-
 from __future__ import annotations
 
 import hashlib

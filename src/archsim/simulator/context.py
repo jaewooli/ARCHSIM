@@ -1,5 +1,3 @@
-"""Topology-aware resolution context with scale-aware instance pools for simulation events."""
-
 from __future__ import annotations
 
 import hashlib
@@ -88,7 +86,6 @@ def _build_instance_pools(
     fleet_counts: dict[str, int],
     corporate_domain: str | None,
 ) -> tuple[dict[str, list[InstanceEndpoint]], dict[tuple[str, str], InstanceEndpoint]]:
-    """Allocate deterministic, collision-free IP/hostname/FQDN pools for every scaled component."""
     reserved_ips: set[str] = {c.ip_address for c in spec.components if c.ip_address}
     pools: dict[str, list[InstanceEndpoint]] = {}
     ip_lookup: dict[tuple[str, str], InstanceEndpoint] = {}
@@ -104,7 +101,6 @@ def _build_instance_pools(
         ):
             base_fqdn = base_fqdn[: -len(".corp.example.com")] + f".{corporate_domain}"
 
-        # Cap concrete non-workstation IP pool allocation at 64 IPs per component for O(1) setup
         raw_count = fleet_counts.get(comp.id, 1)
         pool_size = 1 if comp.type == AssetType.WORKSTATION else max(1, min(64, raw_count))
 
@@ -128,7 +124,6 @@ def _build_instance_pools(
 
             offset = 1
             for idx in range(2, pool_size + 1):
-                # Find next unused valid host IP in the same /16
                 cand_ip = base_ip
                 for _ in range(512):
                     cand_int = int(base_addr) + offset
@@ -349,19 +344,3 @@ class TopologyContext:
             return chosen, chosen.vendor, chosen.id, ep.ip_address
 
         return None, fallback_vendor, fallback_comp, fallback_ip
-
-    def next_hop_edge(
-        self,
-        src_comp_id: str,
-        rng: random.Random,
-    ) -> tuple[InfraEdge, InfraComponent] | None:
-        """Select a valid downstream edge from src_comp_id if one exists."""
-        edges = [
-            e
-            for e in self.outgoing_edges.get(src_comp_id, [])
-            if e.target in self.by_id and self.by_id[e.target].log_sources
-        ]
-        if not edges:
-            return None
-        edge = rng.choice(edges)
-        return edge, self.by_id[edge.target]

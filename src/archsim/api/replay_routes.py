@@ -1,5 +1,3 @@
-"""SIEM real-time / burst replay endpoint (/api/v1/replay) wrapping archsim.sinks."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable, Iterator
@@ -67,7 +65,6 @@ class ReplayRequest(BaseModel):
     use_llm: bool = True
     strict_llm: bool = False
 
-    # Target SIEM Sink configuration
     sink_type: SinkKind = "syslog-udp"
     host: str | None = Field(default=None, max_length=255)
     port: int = Field(default=514, ge=1, le=65535)
@@ -82,7 +79,6 @@ class ReplayRequest(BaseModel):
     api_key: str | None = Field(default=None, max_length=512)
     verify_tls: bool = True
 
-    # Delivery tuning
     export_format: ExportFormat = "ocsf"
     strip_labels: bool = False
     speed: float = Field(default=0.0, ge=0.0, le=1000.0)

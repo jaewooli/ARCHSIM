@@ -1,4 +1,3 @@
-/* ArchSim dedicated Simulation Replay Studio & Best-of-N 3-stage scoreboard. */
 (function (global) {
   'use strict';
 
@@ -117,7 +116,6 @@
       )}`;
     }
 
-    // Build ordered unique hop chain for this campaign
     const hops = [];
     const seen = new Set();
     const firstSrc = camp.steps[0].src_component || 'external';
@@ -411,7 +409,6 @@
     renderSimActiveState();
     scheduleSimReplayTick();
   }
-
 
     return {
       stopSimReplay,

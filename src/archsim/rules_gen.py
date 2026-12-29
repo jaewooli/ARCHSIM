@@ -1,5 +1,3 @@
-"""Topology- and scenario-aware detection rule generator (Wazuh Custom Rules XML + Sigma YAML)."""
-
 from __future__ import annotations
 
 import re

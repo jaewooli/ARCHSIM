@@ -1,5 +1,3 @@
-"""Docker Compose (v2/v3/Compose Spec) infrastructure YAML parser."""
-
 from __future__ import annotations
 
 import ipaddress
@@ -155,7 +153,6 @@ def _is_loopback_host(host_ip: str) -> bool:
 
 
 def _analyze_compose_ports(ports_raw: Any) -> tuple[bool, list[str]]:
-    """Inspect Compose `ports` entries and detect non-loopback public exposure."""
     if not isinstance(ports_raw, list):
         return False, []
 

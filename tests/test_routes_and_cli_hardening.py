@@ -1,5 +1,3 @@
-"""Targeted edge-case, security & contract tests for llm_routes, replay_routes, live_routes, and cli."""
-
 from __future__ import annotations
 
 import socket
@@ -170,11 +168,9 @@ def test_llm_config_lifecycle_and_0600_persistence(tmp_path: Path, monkeypatch: 
         assert r_status.status_code == 200
         assert r_status.json()["ollama_available"] is True
 
-        # Preset without key -> 422
         r_nokey = client.post("/api/v1/llm/config", json={"mode": "openai"})
         assert r_nokey.status_code == 422
 
-        # Valid preset persists with 0600 permissions
         r_ds = client.post(
             "/api/v1/llm/config",
             json={"mode": "deepseek", "api_key": "sk-test-dummy", "model": "deepseek-chat"},
@@ -184,19 +180,16 @@ def test_llm_config_lifecycle_and_0600_persistence(tmp_path: Path, monkeypatch: 
         assert cfg_file.is_file()
         assert stat.S_IMODE(cfg_file.stat().st_mode) == 0o600
 
-        # Reload restores persisted config after clearing in-memory override
         clear_runtime_llm_config()
         llm_routes.load_persisted_llm_config()
         restored = LLMConfig.from_env()
         assert restored is not None and restored.model == "deepseek-chat"
 
-        # Ollama mode
         r_ol = client.post("/api/v1/llm/config", json={"mode": "ollama"})
         assert r_ol.status_code == 200
         assert r_ol.json()["mode"] == "ollama"
         assert r_ol.json()["llm_model"] == "llama3.1:latest"
 
-        # Custom mode validation & success
         r_cust_bad = client.post("/api/v1/llm/config", json={"mode": "custom", "base_url": ""})
         assert r_cust_bad.status_code == 422
         r_cust_ok = client.post(
@@ -206,7 +199,6 @@ def test_llm_config_lifecycle_and_0600_persistence(tmp_path: Path, monkeypatch: 
         assert r_cust_ok.status_code == 200
         assert r_cust_ok.json()["mode"] == "custom"
 
-        # Rule mode clears override and removes persisted temp file
         r_rule = client.post("/api/v1/llm/config", json={"mode": "rule"})
         assert r_rule.status_code == 200
         assert r_rule.json()["mode"] == "rule"
@@ -286,7 +278,6 @@ def test_replay_routes_validation_ssrf_and_secret_scrubbing(monkeypatch: pytest.
     assert secret_tok not in r_scrub.json()["detail"]
     assert "***" in r_scrub.json()["detail"]
 
-    # Happy path: UDP loopback with architecture object & custom_scenario_prompt
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("127.0.0.1", 0))
     udp_port = sock.getsockname()[1]
@@ -309,7 +300,6 @@ def test_replay_routes_validation_ssrf_and_secret_scrubbing(monkeypatch: pytest.
     finally:
         sock.close()
 
-    # Direct helper check
     assert replay_routes._scrub_secret("k=abc", "abc", None) == "k=***"
 
 
@@ -564,3 +554,17 @@ def test_app_compile_scenarios_validation_and_prompt_path() -> None:
     )
     assert r_ok.status_code == 200
     assert r_ok.json()["count"] >= 1
+
+
+def test_cli_parse_rejects_missing_file_path_but_allows_inline_nl() -> None:
+    runner = CliRunner()
+    res_missing = runner.invoke(cli_app, ["parse", "/tmp/archsim_does_not_exist_12345.yaml", "--no-llm"])
+    assert res_missing.exit_code == 1
+    assert "not found" in res_missing.stdout.lower()
+
+    res_rel = runner.invoke(cli_app, ["parse", "missing_topology.tf", "--no-llm"])
+    assert res_rel.exit_code == 1
+    assert "not found" in res_rel.stdout.lower()
+
+    res_inline = runner.invoke(cli_app, ["parse", "WAF + CI/CD + EKS + PostgreSQL", "--no-llm"])
+    assert res_inline.exit_code == 0

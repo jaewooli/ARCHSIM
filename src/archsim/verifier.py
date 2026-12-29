@@ -1,5 +1,3 @@
-"""Formal domain invariant verifier and deterministic repair harness for topologies and attack chains."""
-
 from __future__ import annotations
 
 import re
@@ -55,7 +53,6 @@ class VerificationReport(BaseModel):
     repair_attempts: int = 0
 
 
-# Shared SSOT constraints used by both LLM prompts and deterministic verifiers
 FORBIDDEN_EDGE_TYPE_PAIRS: frozenset[tuple[AssetType, AssetType]] = frozenset(
     {
         (AssetType.WAF, AssetType.DATABASE),
@@ -171,7 +168,6 @@ def extract_excluded_asset_types(prompt: str | None) -> set[AssetType]:
     for pat in (_EN_NEGATION_PREFIX, _EN_NEGATION_SUFFIX, _KO_NEGATION_CLAUSE):
         for m in pat.finditer(prompt):
             seg = m.group(1).strip()
-            # Restrict to the trailing sub-phrase after clause separators (keep list connectors like ','/'and'/'와')
             seg = re.split(r"[.;\n]|\S*(?:이고|이며|있는)\s+|\b(?:with|having)\s+", seg)[-1].strip()
             if seg:
                 segments.append(seg.lower())
@@ -194,7 +190,6 @@ def verify_topology(
     checks_total = 7
     failed_checks: set[str] = set()
 
-    # T-INV-1: Graph integrity (non-empty components, unique IDs, no self-loops/dangling edges)
     if not spec.components:
         failed_checks.add("T-INV-1")
         errors.append(
@@ -248,7 +243,6 @@ def verify_topology(
             continue
         topo_graph.add_edge(edge.source, edge.target)
 
-    # T-INV-2: Physically/architecturally forbidden edge type pairs
     for edge in spec.edges:
         src = comp_by_id.get(edge.source)
         dst = comp_by_id.get(edge.target)
@@ -266,7 +260,6 @@ def verify_topology(
                 )
             )
 
-    # T-INV-3: Cross-domain vendor compatibility sanity check (warning / repairable)
     for comp in spec.components:
         bad_tokens = _CROSS_DOMAIN_BAD_VENDORS.get(comp.type, ())
         v_low = (comp.vendor or "").lower()
@@ -281,7 +274,6 @@ def verify_topology(
                 )
             )
 
-    # T-INV-4: Exposure security advisory (WARNING only — intentionally preserved for misconfig drills)
     for comp in spec.components:
         if comp.type in _SENSITIVE_DATA_TYPES and comp.exposure == "public":
             failed_checks.add("T-INV-4")
@@ -296,7 +288,6 @@ def verify_topology(
                 )
             )
 
-    # T-INV-5: Connectivity check (isolated nodes when > 1 component exists)
     if len(spec.components) > 1:
         isolated = [str(cid) for cid in nx.isolates(topo_graph)]
         if isolated:
@@ -310,7 +301,6 @@ def verify_topology(
                 )
             )
 
-    # T-INV-6: Explicit prompt negation fidelity
     excluded = extract_excluded_asset_types(user_prompt)
     if excluded:
         for comp in spec.components:
@@ -327,7 +317,6 @@ def verify_topology(
                     )
                 )
 
-    # T-INV-7: Zone/Exposure consistency & web ingress reachability
     _ingress_types = {
         AssetType.WAF,
         AssetType.CDN,
@@ -365,7 +354,6 @@ def verify_topology(
             )
 
     hard_errors_count = len(errors)
-    # Only hard errors fail `passed`; warnings still count against strict `checks_passed`
     return VerificationReport(
         passed=hard_errors_count == 0,
         checks_total=checks_total,
@@ -483,7 +471,6 @@ def _initial_footholds(category: ActorCategory, spec: ArchitectureSpec) -> tuple
 def _is_reachable_step(
     rec: _ChainStepRecord,
     comp: InfraComponent,
-    spec: ArchitectureSpec,
     comp_by_id: dict[str, InfraComponent],
     topo_graph: nx.Graph,
     foothold_set: set[str],
@@ -497,13 +484,11 @@ def _is_reachable_step(
     if any(topo_graph.has_edge(fid, comp.id) for fid in foothold_set):
         return True, ""
 
-    # Semantic pivot 1: Email phishing delivery / user execution on corporate endpoints
     if rec.mitre_technique.startswith("T1566") or (
         AssetType.EMAIL_GATEWAY in seen_types and comp.type in (AssetType.WORKSTATION, AssetType.EDR)
     ):
         return True, ""
 
-    # Semantic pivot 2: Acquired credentials/identity session unlocking IAM/storage/DB/compute/vault
     if cred_set and comp.type in (
         AssetType.IAM,
         AssetType.IDP_SSO,
@@ -527,7 +512,6 @@ def _is_reachable_step(
     ):
         return True, ""
 
-    # Semantic pivot 3: Supply chain (CI/CD / Git / Registry -> workload / registry / secrets)
     if (
         foothold_set
         and any(
@@ -548,15 +532,12 @@ def _is_reachable_step(
     ):
         return True, ""
 
-    # Semantic pivot 4: Compromised endpoint / host -> DNS / DLP / Firewall / SIEM / Bastion
     if foothold_set and comp.type in (AssetType.DNS, AssetType.DLP, AssetType.FIREWALL, AssetType.EDR):
         return True, ""
 
-    # Semantic pivot 5: Blind probing (Reconnaissance/Discovery failure/blocked probes across present sensors)
     if rec.outcome in ("failure", "blocked") and rec.mitre_tactic in ("Reconnaissance", "Discovery"):
         return True, ""
 
-    # Check 2-hop graph path if both ends are internal & we already hold a foothold
     if foothold_set and comp.id in topo_graph:
         for fid in foothold_set:
             if fid in topo_graph and nx.has_path(topo_graph, fid, comp.id):
@@ -594,7 +575,6 @@ def _verify_chain_records(
     topo_graph: nx.Graph,
     waf_downstream_targets: set[str],
     errors: list[VerificationIssue],
-    warnings: list[VerificationIssue],
     failed_checks: set[str],
 ) -> None:
     if not records:
@@ -606,7 +586,6 @@ def _verify_chain_records(
 
     for idx, rec in enumerate(records):
         comp = comp_by_id.get(rec.dst_component)
-        # S-INV-1: Closed-world asset & log-source binding
         if comp is None:
             failed_checks.add("S-INV-1")
             errors.append(
@@ -631,7 +610,6 @@ def _verify_chain_records(
                 )
             )
 
-        # S-INV-2: Entry-point validity for external attackers
         if idx == 0 and category == ActorCategory.EXTERNAL_ATTACKER:
             if not _is_externally_exposed(comp):
                 failed_checks.add("S-INV-2")
@@ -665,9 +643,8 @@ def _verify_chain_records(
                 )
             )
 
-        # S-INV-3: State-machine reachability & blocked-outcome causality
         reachable, reason = _is_reachable_step(
-            rec, comp, spec, comp_by_id, topo_graph, foothold_set, cred_set, seen_types
+            rec, comp, comp_by_id, topo_graph, foothold_set, cred_set, seen_types
         )
         if not reachable:
             failed_checks.add("S-INV-3")
@@ -680,7 +657,6 @@ def _verify_chain_records(
                 )
             )
 
-        # S-INV-4: Time monotonicity & tactic ordering causality
         if prev_ts is not None and rec.timestamp < prev_ts:
             failed_checks.add("S-INV-4")
             errors.append(
@@ -710,7 +686,6 @@ def _verify_chain_records(
                 )
             )
 
-        # S-INV-5: OS marker consistency
         os_err = _check_os_markers(rec)
         if os_err:
             failed_checks.add("S-INV-5")
@@ -723,7 +698,6 @@ def _verify_chain_records(
                 )
             )
 
-        # Update state machine ONLY on non-blocked, non-failure outcomes
         seen_types.add(comp.type)
         if rec.outcome in ("success", "alert"):
             foothold_set.add(comp.id)
@@ -852,7 +826,6 @@ def verify_custom_scenario(
         topo_graph,
         waf_downstream,
         errors,
-        warnings,
         failed_checks,
     )
     checks_total = 5
@@ -913,7 +886,6 @@ def verify_attack_events(
             topo_graph,
             waf_downstream,
             errors,
-            warnings,
             failed_checks,
         )
 

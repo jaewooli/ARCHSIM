@@ -1,5 +1,3 @@
-"""Tests for WBS 4.1: memory-efficient generator streaming pipeline, external merge, and exporters."""
-
 from __future__ import annotations
 
 import json
@@ -35,7 +33,6 @@ def test_stream_telemetry_external_merge_matches_simulate_exactly():
     )
 
     materialized = simulate_telemetry(spec, cfg, use_llm=False)
-    # chunk_size=50 forces >10 spill files so multi-file K-way merge runs
     stream = stream_telemetry(spec, cfg, use_llm=False, sort_events=True, chunk_size=50)
     streamed_events = list(stream)
 
@@ -47,7 +44,6 @@ def test_stream_telemetry_external_merge_matches_simulate_exactly():
     assert stream.summary is not None
     assert stream.summary.model_dump(mode="json") == materialized.summary.model_dump(mode="json")
 
-    # Single-pass guard: second iteration raises RuntimeError cleanly
     with pytest.raises(RuntimeError, match="single-pass"):
         list(stream)
 
@@ -70,13 +66,11 @@ def test_stream_telemetry_early_exit_cleans_up_temp_files_and_unsorted_mode(tmp_
     assert len(first_five) == 5
     it.close()
 
-    # All archsim_stream_ spill directories must be cleaned up immediately on close
     leftover = [p for p in tmp_path.iterdir() if p.name.startswith("archsim_stream_")]
     assert leftover == []
     assert stream.summary is not None
     assert stream.summary.total_events == 5
 
-    # Unsorted streaming produces exact same event count and summary without sorting
     unsorted_stream = stream_telemetry(spec, cfg, use_llm=False, sort_events=False)
     unsorted_events = list(unsorted_stream)
     ref = simulate_telemetry(spec, cfg, use_llm=False)
@@ -108,12 +102,10 @@ def test_streaming_exporters_all_five_formats_empty_and_strip_labels(tmp_path: P
             parsed = json.loads(streamed_text)
             assert isinstance(parsed, list) and len(parsed) == len(events)
 
-        # Stripped output leaks zero ground-truth markers
         stripped = "".join(iter_export_lines(events, fmt=fmt, strip_labels=True))
         assert "is_malicious" not in stripped
         assert "archsim_ground_truth" not in stripped
 
-    # Empty iterables behave cleanly across all formats
     assert "".join(iter_export_lines([], fmt="json")) == "[]\n"
     assert "".join(iter_export_lines([], fmt="ndjson")) == ""
 
@@ -123,7 +115,6 @@ def test_streaming_exporters_all_five_formats_empty_and_strip_labels(tmp_path: P
 
 def test_streaming_10k_events_memory_bound_and_sorted(tmp_path: Path):
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml")
-    # 1,000 actors * ~10 events/actor = ~10,000+ events, bounded chunk_size=500
     cfg = ScaleConfig(
         preset=ScalePreset.CUSTOM,
         total_actors=1050,
@@ -143,7 +134,6 @@ def test_streaming_10k_events_memory_bound_and_sorted(tmp_path: Path):
         tracemalloc.stop()
 
     assert count >= 9000
-    # Strict memory cap: bounded external merge keeps peak traced Python allocations well under 64 MiB
     assert peak_bytes < 64 * 1024 * 1024, f"Peak memory too high: {peak_bytes / (1024 * 1024):.1f} MiB"
 
     prev_dt: datetime | None = None
@@ -186,7 +176,6 @@ def test_cli_and_api_streaming_endpoints(tmp_path: Path):
     assert len(ocsf_lines) == summary["total_events"] > 0
     assert "type_uid" in json.loads(ocsf_lines[0])
 
-    # Unsorted O(1) CLI flag works cleanly too
     out_unsorted = tmp_path / "cli_unsorted"
     res2 = runner.invoke(
         cli_app,
@@ -206,7 +195,6 @@ def test_cli_and_api_streaming_endpoints(tmp_path: Path):
     assert res2.exit_code == 0, res2.output
     assert (out_unsorted / "events.syslog.log").exists()
 
-    # FastAPI POST /api/v1/simulate/stream across NDJSON, OCSF, JSON, Syslog + error handling
     client = TestClient(app)
     for fmt, ctype in (
         ("ndjson", "application/x-ndjson"),
@@ -251,7 +239,6 @@ def test_cli_and_api_streaming_endpoints(tmp_path: Path):
 def test_stream_honors_max_events_returned_and_skips_disk_temp_in_memory(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
-    # Ensure in-memory streaming (when events < chunk_size) creates ZERO temp directories
     monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml")
     tiny_cfg = ScaleConfig(preset=ScalePreset.TINY, events_per_actor=2.0, start_time=_FIXED_TIME, seed=5)
@@ -260,7 +247,6 @@ def test_stream_honors_max_events_returned_and_skips_disk_temp_in_memory(
     assert len(events) > 0
     assert list(tmp_path.iterdir()) == before_dirs
 
-    # FastAPI POST /api/v1/simulate/stream respects max_events_returned and leaves zero spill dirs
     client = TestClient(app)
     resp = client.post(
         "/api/v1/simulate/stream",
@@ -304,6 +290,5 @@ def test_volume_profile_wazuh_scale_and_time_proportionality():
     assert sim_real_4h.summary.total_events > sim_real_1h.summary.total_events * 2
     assert any(ev.labels.get("is_infra_noise") for ev in sim_real_1h.events)
 
-    # Stream parity with simulate_telemetry under realistic volume_profile
     streamed_ids = [ev.event_id for ev in stream_telemetry(spec, c_real_1h, use_llm=False, chunk_size=500)]
     assert streamed_ids == [ev.event_id for ev in sim_real_1h.events]

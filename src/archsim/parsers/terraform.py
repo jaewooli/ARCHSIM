@@ -1,5 +1,3 @@
-"""Terraform HCL (.tf) and Plan/State JSON (`terraform show -json`) infrastructure parser."""
-
 from __future__ import annotations
 
 import json
@@ -13,9 +11,7 @@ from archsim.catalog import ASSET_CATALOG
 from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdge
 from archsim.parsers.base import enrich_architecture
 
-# Maps Terraform resource types to canonical (AssetType, vendor)
 TERRAFORM_RESOURCE_MAP: dict[str, tuple[AssetType, str]] = {
-    # AWS
     "aws_wafv2_web_acl": (AssetType.WAF, "aws_waf"),
     "aws_waf_web_acl": (AssetType.WAF, "aws_waf"),
     "aws_cloudfront_distribution": (AssetType.CDN, "aws_cloudfront"),
@@ -51,7 +47,6 @@ TERRAFORM_RESOURCE_MAP: dict[str, tuple[AssetType, str]] = {
     "aws_codepipeline": (AssetType.CICD, "aws_codepipeline"),
     "aws_codebuild_project": (AssetType.CICD, "aws_codebuild"),
     "aws_ses_domain_identity": (AssetType.EMAIL_GATEWAY, "aws_ses"),
-    # Azure
     "azurerm_kubernetes_cluster": (AssetType.KUBERNETES, "azure_aks"),
     "azurerm_application_gateway": (AssetType.WAF, "azure_appgw"),
     "azurerm_mssql_database": (AssetType.DATABASE, "azure_sql"),
@@ -64,7 +59,6 @@ TERRAFORM_RESOURCE_MAP: dict[str, tuple[AssetType, str]] = {
     "azurerm_linux_virtual_machine": (AssetType.VM_SERVER, "azure_vm"),
     "azurerm_firewall": (AssetType.FIREWALL, "azure_firewall"),
     "azurerm_bastion_host": (AssetType.BASTION, "azure_bastion"),
-    # GCP
     "google_container_cluster": (AssetType.KUBERNETES, "gcp_gke"),
     "google_sql_database_instance": (AssetType.DATABASE, "gcp_cloudsql"),
     "google_redis_instance": (AssetType.CACHE, "gcp_memorystore"),
@@ -74,7 +68,6 @@ TERRAFORM_RESOURCE_MAP: dict[str, tuple[AssetType, str]] = {
     "google_compute_instance": (AssetType.VM_SERVER, "gcp_gce"),
     "google_cloud_run_service": (AssetType.SERVERLESS, "gcp_cloudrun"),
     "google_bigquery_dataset": (AssetType.DATA_WAREHOUSE, "gcp_bigquery"),
-    # SaaS / Security / Identity providers
     "okta_app_oauth": (AssetType.IDP_SSO, "okta"),
     "okta_app_saml": (AssetType.IDP_SSO, "okta"),
     "okta_group": (AssetType.IDP_SSO, "okta"),
@@ -94,7 +87,6 @@ _HCL2_OPTS = hcl2.SerializationOptions(
 
 
 def _advance_quoted_string(text: str, start_idx: int) -> int:
-    """Advance past a double-quoted HCL string starting at `start_idx`, handling escapes & ${...}."""
     i = start_idx + 1
     n = len(text)
     while i < n:
@@ -115,7 +107,6 @@ def _advance_quoted_string(text: str, start_idx: int) -> int:
 
 
 def _find_matching_brace(text: str, open_idx: int) -> int:
-    """Return index of matching '}' for '{' at `open_idx`, or `len(text)` if unclosed."""
     i = open_idx + 1
     n = len(text)
     depth = 1
@@ -135,10 +126,8 @@ def _find_matching_brace(text: str, open_idx: int) -> int:
 
 
 def _load_hcl2_text(text: str) -> dict[str, Any]:
-    """Parse Terraform HCL2 text into a canonical config dict via `python-hcl2`."""
     if not text.strip():
         return {}
-    # Guard against python-hcl2's lexer bug on unclosed escaped `$${` sequences.
     safe_text = text.replace("$${", "__ARCHSIM_ESC_DOLLAR__").replace("%%{", "__ARCHSIM_ESC_PCT__")
     parsed = hcl2.loads(safe_text, serialization_options=_HCL2_OPTS)
     if not isinstance(parsed, dict):
@@ -592,9 +581,7 @@ _HELPER_SUBMODULE_TOKENS = {"parameter", "option", "subnet"}
 
 
 def _resolve_module_mapping(source: str, mname: str) -> tuple[AssetType, str] | None:
-    """Match module source/name safely, avoiding submodule/helper false positives."""
     root_part, _, sub_part = source.partition("//")
-    # 3-segment Terraform Registry source: <namespace>/<name>/<provider>
     if re.fullmatch(r"[A-Za-z0-9_-]+/[A-Za-z0-9_-]+/[A-Za-z0-9_-]+", root_part.strip()):
         registry_mod_name = root_part.strip().split("/")[1]
         reg_low = registry_mod_name.lower()
@@ -695,7 +682,6 @@ def _body_references_tf_ref(body: str, tf_ref: str) -> bool:
 
 
 def _extract_reference_text(text: str) -> str:
-    """Keep code outside literal strings and only `${...}` interpolations inside them."""
     out: list[str] = []
     i = 0
     n = len(text)
@@ -731,7 +717,6 @@ def _extract_reference_text(text: str) -> str:
 
 
 def _expand_local_refs(body_ref_text: str, local_ref_exprs: dict[str, str]) -> str:
-    """Iteratively expand referenced `local.<name>` expressions so multi-hop edges survive."""
     chunks = [body_ref_text]
     expanded: set[str] = set()
     frontier = body_ref_text
@@ -751,7 +736,6 @@ def _expand_local_refs(body_ref_text: str, local_ref_exprs: dict[str, str]) -> s
 
 
 def _read_tf_dir(mod_dir: Path) -> dict[str, Any]:
-    """Load and merge all `.tf` and `.tf.json` files in a local module directory."""
     merged: dict[str, list[Any]] = {}
     for tf_file in sorted(mod_dir.glob("*.tf")):
         parsed = _load_hcl2_text(tf_file.read_text(encoding="utf-8"))
@@ -786,7 +770,6 @@ _NON_COMPONENT_REF_EXACT = {"each", "count", "self", "path", "terraform"}
 
 
 def _split_tf_address_parts(addr: str) -> list[str]:
-    """Split a Terraform resource/module address on dots outside `[...]` brackets."""
     parts: list[str] = []
     start = 0
     in_brackets = False
@@ -866,7 +849,6 @@ def _resolve_plan_ref_targets(
     results: list[str] = []
     for cand, min_end in candidates:
         parts = _split_tf_address_parts(cand)
-        # Walk prefixes from longest to shortest (handles .arn / .id / attribute suffixes)
         for end in range(len(parts), min_end, -1):
             sub = ".".join(parts[:end])
             if sub in addr_to_id:
@@ -984,7 +966,6 @@ def parse_terraform_plan_json(data: dict[str, Any], name: str = "Terraform Plan"
             seen_edges.add((src, dst))
             edges.append(InfraEdge(source=src, target=dst, protocol="iac_ref"))
 
-    # Edges from resource depends_on
     for res, mod_prefix_addr in raw_resources:
         src_addr = str(res.get("address") or "")
         src_id = addr_to_id.get(src_addr)
@@ -995,7 +976,6 @@ def parse_terraform_plan_json(data: dict[str, Any], name: str = "Terraform Plan"
                 for tgt_id in _resolve_plan_ref_targets(dep, mod_prefix_addr, addr_to_id, base_addr_to_ids, module_prefix_to_ids):
                     _add_plan_edge(src_id, tgt_id)
 
-    # Edges from configuration block expressions & depends_on
     def _walk_config_module(mod_cfg: dict[str, Any], prefix: str) -> None:
         for res_cfg in mod_cfg.get("resources", []) or []:
             if not isinstance(res_cfg, dict):
@@ -1081,7 +1061,6 @@ def _resolve_json_value(val: Any, variables: dict[str, Any], locals_map: dict[st
 
 
 def _extract_json_ref_text(val: Any) -> str:
-    """Extract reference expressions from JSON config values (`${...}` interpolations & depends_on)."""
     chunks: list[str] = []
 
     def _walk(node: Any, key_name: str = "") -> None:
@@ -1123,7 +1102,6 @@ def _parse_config_unit(
     visited_dirs: set[Path],
     depth: int,
 ) -> tuple[list[InfraComponent], list[InfraEdge], list[str], list[str]]:
-    """Unified parser for both HCL2 (via `python-hcl2`) and `.tf.json` config dicts."""
     variables: dict[str, Any] = {}
     for var_sec in _iter_json_sections(data.get("variable")):
         for vname, vcfg in var_sec.items():
@@ -1273,7 +1251,7 @@ def _parse_config_unit(
             mod_ref = f"module.{mname}"
             expanded_body = _expand_local_refs(_extract_json_ref_text(raw_cfg), local_ref_exprs)
 
-            if base_dir is not None and (source.startswith("./") or source.startswith("../")):
+            if base_dir is not None and source.startswith(("./", "../")):
                 mod_dir = (base_dir / source).resolve()
                 if mod_dir in visited_dirs or depth >= _MAX_MODULE_DEPTH:
                     warnings.append(f"Skipped local module '{mname}' ({source}): cycle or max depth reached.")

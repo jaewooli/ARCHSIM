@@ -1,5 +1,3 @@
-"""LLM-generated domain context & per-component telemetry plans with strict guardrails and offline fallback."""
-
 from __future__ import annotations
 
 import json
@@ -237,7 +235,6 @@ _AUTO_PARSER_NOISE_PHRASES = (
     "healthz",
 )
 
-# Thin offline fallback presets (intentionally minimal; LLM API is the primary semantic engine)
 _INDUSTRY_PRESETS: dict[str, tuple[DomainContext, ComponentTelemetrySpec]] = {
     "saas": (DomainContext(industry="saas"), ComponentTelemetrySpec()),
     "fintech": (
@@ -461,7 +458,6 @@ def _slug_identifier(raw: str, sep: str = "_", fallback: str = "prod_core") -> s
 
 
 def _logical_component_name(comp: InfraComponent) -> str:
-    """Prefer clean IaC resource/service name over parser-prefixed component IDs."""
     meta = comp.metadata or {}
     return str(
         meta.get("terraform_name")
@@ -971,7 +967,6 @@ def _sanitize_telemetry_plan(
     for comp in spec.components:
         fb_c = fallback.components[comp.id]
         if industry != fb_dom.industry and comp.id not in raw_comps:
-            # Keep fallback component identifiers while adopting LLM domain industry semantics
             fb_c = fb_c.model_copy(
                 update={
                     "http_public_paths": list(preset_comp_template.http_public_paths),

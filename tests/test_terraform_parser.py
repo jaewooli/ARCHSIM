@@ -1,5 +1,3 @@
-"""Tests for WBS 3.1: enhanced Terraform HCL parser & terraform show -json support."""
-
 from __future__ import annotations
 
 import json
@@ -129,7 +127,6 @@ def test_variables_chained_locals_merge_tags_count_and_indirect_edges():
     assert db.tags.get("owner") == "secops"
     assert "prod-eu" in db.fqdn
 
-    # Indirect edge created through `local.db_role_arn`
     assert any(e.source == db.id and e.target == role.id for e in spec.edges)
 
 
@@ -161,7 +158,6 @@ def test_same_name_collision_and_prefix_boundary_edges():
     role_short = by_tf_key[("aws_iam_role", "eks")]
     role_full = by_tf_key[("aws_iam_role", "eks_cluster_role")]
 
-    # Prefix boundary: referencing aws_iam_role.eks_cluster_role must NOT create an edge to aws_iam_role.eks
     assert any(e.source == eks_main.id and e.target == role_full.id for e in spec.edges)
     assert not any(e.source == eks_main.id and e.target == role_short.id for e in spec.edges)
     assert all(e.source != e.target for e in spec.edges)
@@ -169,7 +165,6 @@ def test_same_name_collision_and_prefix_boundary_edges():
 
 
 def test_remote_and_local_modules_including_cycle_guard(tmp_path: Path):
-    # Module-only HCL auto-detection & exact token matching ("secrets-manager" != "ecs")
     module_only_tf = """
     module "app_secrets" {
       source  = "terraform-aws-modules/secrets-manager/aws"
@@ -187,7 +182,6 @@ def test_remote_and_local_modules_including_cycle_guard(tmp_path: Path):
     assert AssetType.MICROSERVICE not in mod_types
     assert AssetType.KUBERNETES in mod_types
 
-    # Local module directory with parent variable overrides & edges
     mod_db = tmp_path / "modules" / "db"
     mod_db.mkdir(parents=True)
     (mod_db / "main.tf").write_text(
@@ -223,7 +217,6 @@ def test_remote_and_local_modules_including_cycle_guard(tmp_path: Path):
     assert "prod-db" in db.name
     assert any(e.source == eks.id and e.target == db.id for e in local_spec.edges)
 
-    # Circular local module reference must terminate with warning and zero RecursionError
     mod_a = tmp_path / "cycle_a"
     mod_b = tmp_path / "cycle_b"
     mod_a.mkdir()
@@ -359,13 +352,11 @@ def test_terraform_plan_and_state_json_e2e():
     assert any(e.source == vms[0].id and e.target == db.id for e in spec.edges)
     assert db.tags.get("env") == "prod"
 
-    # E2E prediction + simulation compatibility check
     pred = predict_actors(spec, ScaleConfig(preset=ScalePreset.TINY, total_actors=20, seed=42))
     assert pred.total_actors == 20
     sim = simulate_telemetry(spec, ScaleConfig(preset=ScalePreset.TINY, total_actors=15, duration_minutes=10, seed=42))
     assert len(sim.events) > 0
 
-    # State JSON (`values.root_module`)
     state_json = json.dumps(
         {
             "format_version": "1.0",
@@ -388,7 +379,6 @@ def test_terraform_plan_and_state_json_e2e():
     assert state_spec.source_format == "terraform_plan_json"
     assert state_spec.components[0].type == AssetType.OBJECT_STORAGE
 
-    # resource_changes fallback skips purely deleted resources
     changes_json = json.dumps(
         {
             "format_version": "1.2",
@@ -413,7 +403,6 @@ def test_terraform_plan_and_state_json_e2e():
     rc_spec = parse_architecture_text(changes_json)
     assert [c.metadata["terraform_name"] for c in rc_spec.components] == ["created"]
 
-    # Invalid JSON raises clear ValueError
     with pytest.raises(ValueError):
         parse_terraform_text("{invalid json")
 
@@ -479,7 +468,6 @@ def test_plan_json_child_module_no_bogus_edges_and_dotted_for_each():
     role = next(c for c in spec.components if c.type == AssetType.IAM)
     db = next(c for c in spec.components if c.type == AssetType.DATABASE)
 
-    # Real depends_on edge inside dotted for_each module works; var./local./data. must NOT link to unrelated_db
     assert [(e.source, e.target) for e in spec.edges] == [(s3.id, role.id)]
     assert not any(e.target == db.id for e in spec.edges)
 
@@ -522,13 +510,10 @@ def test_hcl_single_line_map_escaped_interp_multihop_locals_and_string_masking()
     by_name = {c.metadata["terraform_name"]: c for c in spec.components}
     assert {"eks_role", "core", "logs", "web", "edge"} == set(by_name)
 
-    # Single-line comma-separated HCL map parsed cleanly
     assert by_name["core"].tags == {"env": "staging", "owner": "secops"}
 
-    # Multi-hop locals edge: core -> eks_role
     assert any(e.source == by_name["core"].id and e.target == by_name["eks_role"].id for e in spec.edges)
 
-    # Plain string literal does NOT create edge; ${...} interpolation DOES create edge
     assert not any(e.source == by_name["web"].id and e.target == by_name["logs"].id for e in spec.edges)
     assert any(e.source == by_name["web"].id and e.target == by_name["edge"].id for e in spec.edges)
 
@@ -567,7 +552,6 @@ def test_tf_json_config_remote_module_exposure_and_registry_submodules():
     assert "prod-jp-security-logs" in s3.name
     assert any(e.source == eks.id and e.target == role.id for e in spec_json.edges)
 
-    # Remote module exposures + registry submodule accuracy
     mod_tf = """
     module "internal_alb" {
       source   = "terraform-aws-modules/alb/aws"

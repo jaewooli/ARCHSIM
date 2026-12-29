@@ -1,5 +1,3 @@
-"""Tests for V2 Roadmap #9: Live Continuous SIEM Lab Engine, API, and CLI."""
-
 from __future__ import annotations
 
 import socket
@@ -122,7 +120,6 @@ def test_live_manager_now_anchored_multihost_udp_injection_and_soar_containment(
         assert inj["seed"] == 12345
         assert inj["total_steps"] >= 2
 
-        # Apply Active Response block_ip for the injected attacker IP immediately
         attacker_ip = inj["attacker_ips"][0]
         mgr.apply_action("block_ip", attacker_ip, "Test SOAR Block")
 
@@ -132,25 +129,21 @@ def test_live_manager_now_anchored_multihost_udp_injection_and_soar_containment(
         assert cur["failed_events"] == 0
         assert len(cur["recent_events"]) >= 4
 
-        # Verify distinct virtual hosts emitted logs near current wall-clock time
         hosts_seen = {ev["hostname"] for ev in cur["recent_events"]}
         assert len(hosts_seen) >= 2
         now = datetime.now(timezone.utc)
         sample_ts = datetime.fromisoformat(cur["recent_events"][0]["timestamp"].replace("Z", "+00:00"))
         assert abs((now - sample_ts).total_seconds()) < 15.0
 
-        # Verify closed-loop SOAR containment stopped the injected attack
         inj_after = next(i for i in cur["injections"] if i["injection_id"] == inj["injection_id"])
         assert inj_after["status"] == "contained_by_soar"
         assert inj_after["blocked_by_action"] == "block_ip"
 
-        # Time-shift re-injection keeps exact same scenario_id and seed
         reinj = mgr.reinject_attack(inj["injection_id"], time_scale=10.0)
         assert reinj["scenario_id"] == inj["scenario_id"]
         assert reinj["seed"] == inj["seed"]
         assert reinj["reinjected_from"] == inj["injection_id"]
 
-        # Verify Wazuh raw UDP packets arrived stripped of ground-truth markers
         assert len(received) >= 4
         joined = "\n".join(received)
         assert "is_malicious" not in joined
@@ -176,7 +169,6 @@ def test_live_api_lifecycle_and_cli_preview() -> None:
     arch_yaml = (EXAMPLES / "enterprise_saas.yaml").read_text(encoding="utf-8")
 
     try:
-        # Inject before start returns 409
         r_409 = client.post("/api/v1/live/inject", json={"scenario_id": "web_exploit_and_bruteforce"})
         assert r_409.status_code == 409
 
@@ -237,11 +229,9 @@ def test_live_api_lifecycle_and_cli_preview() -> None:
         assert r_stop.json()["running"] is False
         LIVE_MANAGER.stop()
 
-    # MemoryRingSink smoke check
     mem = MemoryRingSink(maxlen=5)
     assert mem.send_batch([]) == (0, 0, [])
 
-    # CLI `archsim live` smoke test
     runner = CliRunner()
     res = runner.invoke(
         cli_app,
@@ -272,13 +262,11 @@ def test_audit_regressions_guardrail_idempotency_stripped_lock_and_error_clear()
     from archsim.guardrails import sanitize_actor_identity, sanitize_event_details
     from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
 
-    # 1. sanitize_event_details must be idempotent for *_actor_id
     once = sanitize_event_details({"pivot_from_actor_id": "external_attacker_0001"}, True)
     twice = sanitize_event_details(once, True)
     assert once["pivot_from_actor_id"].startswith("actor_")
     assert twice["pivot_from_actor_id"] == once["pivot_from_actor_id"]
 
-    # 2. ActiveResponseState.lock_user matches stripped username (`user_xxxxxx`) when strip_labels=True
     raw_actor_id = "insider_threat_0001"
     raw_username = "insider_threat_01"
     _, stripped_user = sanitize_actor_identity(raw_actor_id, raw_username, True)
@@ -305,7 +293,6 @@ def test_audit_regressions_guardrail_idempotency_stripped_lock_and_error_clear()
     assert updated.outcome == "failure"
     assert updated.details["active_response_action"] == "lock_user"
 
-    # 3. LiveSessionManager clears stale last_error on a subsequent healthy tick
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     mgr = LiveSessionManager()
     sink = MemoryRingSink(maxlen=50)
@@ -351,14 +338,12 @@ def test_purple_team_blind_drill_masking_tick_and_scorecard() -> None:
         assert drill["total_steps"] == 2
         assert all("hidden" in s["scenario_id"] for s in drill["steps"])
 
-        # Step 1 triggers immediately (delay=0.0); Step 2 stays scheduled
         mgr._tick_once()
         st = mgr.status()
         assert st["drill"]["injected_count"] == 1
         assert st["drill"]["remaining_count"] == 1
         assert all("hidden" in inj["scenario_id"] for inj in st["injections"] if inj["from_drill"])
 
-        # Answer key reveals unmasked scenario & IoCs + scorecard
         ak_mid = mgr.answer_key()
         assert ak_mid["injection_count"] == 1
         attacker_ip = ak_mid["ioc_summary"]["attacker_ips"][0]
@@ -367,7 +352,6 @@ def test_purple_team_blind_drill_masking_tick_and_scorecard() -> None:
         ak_after = mgr.answer_key()
         assert attacker_ip in ak_after["scorecard"]["mitigated_attacker_ips"]
 
-        # Stopping drill cancels remaining step and reveals drill summary
         stopped = mgr.stop_drill()
         assert stopped["active"] is False
         assert any(s["status"] == "cancelled" for s in stopped["steps"])
@@ -413,7 +397,6 @@ def test_api_live_drill_start_stop_and_conflict() -> None:
 
 
 def test_live_session_auto_stop_timer() -> None:
-    """Verify max_duration_minutes reports remaining_seconds and auto-stops the session cleanly."""
     import time as _time
 
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
@@ -424,7 +407,7 @@ def test_live_session_auto_stop_timer() -> None:
             ScaleConfig(preset="tiny", volume_profile="compact", seed=7),
             MemoryRingSink(maxlen=50),
             tick_seconds=0.1,
-            max_duration_minutes=0.01,  # 0.6s
+            max_duration_minutes=0.01,
             use_llm=False,
         )
         assert st["running"] is True
@@ -445,7 +428,6 @@ def test_live_session_auto_stop_timer() -> None:
 
 
 def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
-    """Verify realistic/high_noise unlock >40 events/tick and round-robin workstation OS background logs."""
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     now = datetime(2026, 12, 29, 10, 0, tzinfo=timezone.utc)
     counts: dict[str, int] = {}
@@ -476,7 +458,6 @@ def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
     assert counts["high_noise"] > counts["realistic"]
     assert counts["high_noise"] > 140
 
-    # Explicit per-agent rate scales cleanly past legacy 40/140 caps
     mgr2 = LiveSessionManager()
     try:
         mgr2.start(
@@ -499,7 +480,6 @@ def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
 
 
 def test_live_reuses_telemetry_plan_and_runs_episodes_and_gray_area() -> None:
-    """Verify live session preserves supplied LLM TelemetryPlan, exposes it via API, and queues episodes."""
     from archsim.llm_content import build_fallback_telemetry_plan
 
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
@@ -542,7 +522,6 @@ def test_live_reuses_telemetry_plan_and_runs_episodes_and_gray_area() -> None:
         assert gp.json()["source"] == "llm"
         assert gp.json()["telemetry_plan"]["domain"]["industry"] == "tax-erp-custom"
 
-        # Run 3 ticks on a local manager to confirm episodes queue & gray-area events emit
         mgr = LiveSessionManager()
         sink = MemoryRingSink(maxlen=500)
         try:

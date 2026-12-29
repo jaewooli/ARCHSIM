@@ -1,5 +1,3 @@
-"""Tests for topology- and scenario-aware detection rule generation (Wazuh XML + Sigma YAML)."""
-
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
@@ -26,7 +24,6 @@ def test_rules_gen_builtin_enterprise_and_k8s_xml_sigma_valid() -> None:
         assert res.rule_count >= 1
         assert len(res.scenarios_covered) >= 1
 
-        # Validate Wazuh XML well-formedness & wire-format decoder alignment
         root = ET.fromstring(res.wazuh_xml)
         assert root.tag == "group"
         rule_elems = root.findall("rule")
@@ -57,7 +54,6 @@ def test_rules_gen_builtin_enterprise_and_k8s_xml_sigma_valid() -> None:
                 ls_field = elem.find("field[@name='log_source']")
                 assert ls_field is not None and ls_field.text
 
-        # Validate Sigma multi-document YAML structure
         docs = [d for d in yaml.safe_load_all(res.sigma_yaml) if d is not None]
         assert len(docs) == res.rule_count
         for d in docs:
@@ -65,7 +61,6 @@ def test_rules_gen_builtin_enterprise_and_k8s_xml_sigma_valid() -> None:
                 assert key in d
             assert d["level"] in ("critical", "high", "medium", "low")
 
-        # Every resolved target_component must actually belong to the topology
         for r in res.rules:
             assert set(r.target_components) <= comp_ids
 
@@ -155,7 +150,6 @@ def test_rules_gen_parent_rule_id_coexistence_mode() -> None:
     res = generate_detection_rules(spec, base_rule_id=100600, parent_rule_id=100500)
     root = ET.fromstring(res.wazuh_xml)
     rule_elems = root.findall("rule")
-    # No duplicate level=0 parent rule emitted when parent_rule_id is specified
     assert len(rule_elems) == res.rule_count
     assert all(e.attrib["id"] != "100600" for e in rule_elems)
     json_children = [e for e in rule_elems if e.find("if_sid") is not None]

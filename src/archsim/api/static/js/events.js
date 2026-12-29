@@ -1,4 +1,3 @@
-/* ArchSim event normalization (JSON/OCSF/Syslog/CEF/CloudTrail/Okta), timeline & filterable log table. */
 (function (global) {
   'use strict';
 
@@ -171,7 +170,6 @@
           rawDisplay: raw,
         };
       }
-      // Nginx / Apache Combined access log: IP - user [DD/Mon/YYYY:HH:MM:SS +0000] "METHOD /path HTTP/1.1" STATUS BYTES
       const nginxMatch = raw.match(
         /^(\S+)\s+\S+\s+(\S+)\s+\[(\d{2})\/([A-Za-z]{3})\/(\d{4}):(\d{2}:\d{2}:\d{2})\s+([+-]\d{4})\]\s+"([A-Z]+)\s+([^"\s]+)[^"]*"\s+(\d{3})/
       );
@@ -196,7 +194,6 @@
           rawDisplay: raw,
         };
       }
-      // Palo Alto PAN-OS CSV syslog: <PRI>Mon DD HH:MM:SS host 1,YYYY/MM/DD HH:MM:SS,serial,TYPE,SUBTYPE,...,src,dst,...,rule,user,...,action,...
       if (raw.includes(',TRAFFIC,') || raw.includes(',THREAT,')) {
         const csvStart = raw.indexOf('1,');
         const hostMatch = raw.match(/^<\d+>[A-Za-z]{3}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}\s+(\S+)\s+/);
@@ -336,7 +333,6 @@
       action = obj.ImageFileName || obj.DomainName || obj.TargetFileName || obj.event_simpleName;
       target = obj.ComputerName || '-';
     } else if (obj.agent && obj.decoder && obj.rule) {
-      // Wazuh Manager alerts.json / archives.json
       tsStr = obj.timestamp || '';
       source = obj.decoder?.name || obj.data?.log_source || 'wazuh';
       const lvl = Number(obj.rule?.level || 0);
@@ -352,7 +348,6 @@
       mitre = gt.mitre_technique || ruleMitre || '';
       tactic = gt.mitre_tactic || ruleTactic || '';
     } else if (obj.win && obj.win.system) {
-      // Windows EventChannel Security / Sysmon JSON
       const sys = obj.win.system || {};
       const ed = obj.win.eventdata || {};
       tsStr = sys.systemTime || '';
@@ -422,7 +417,6 @@
           try {
             return extractEventMeta(JSON.parse(line), fmt, stripped);
           } catch (_) {
-            // fallback to raw parser
           }
         }
         return extractEventMeta({ __rawLine: line }, fmt, stripped);
@@ -430,7 +424,6 @@
     }
     return [];
   }
-
 
   function renderTimeline() {
     const svg = $('timeline-svg');
@@ -605,9 +598,6 @@
       });
     });
   }
-
-
-
 
     return {
       extractEventMeta,

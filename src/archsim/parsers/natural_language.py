@@ -1,5 +1,3 @@
-"""Natural language (Korean & English) infrastructure architecture parser."""
-
 from __future__ import annotations
 
 import re
@@ -426,7 +424,6 @@ def parse_natural_language_with_llm(
 
 
 def _parse_natural_language_rules(text: str, name: str = "Natural Language Architecture") -> ArchitectureSpec:
-    """Offline deterministic rule-based natural language fallback parser."""
     lowered = text.lower()
     components: list[InfraComponent] = []
 
@@ -442,7 +439,6 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
                 lowered[max(0, s - 48) : min(len(lowered), e + 48)]
                 for s, e in matched_spans
             ]
-            # Prefer hints near matched component spans first; fall back to whole text with word boundaries
             hint_matched = False
             for window in local_windows:
                 for hint_key, hint_vendor in rule.vendor_hints.items():
@@ -469,7 +465,6 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
                 )
             )
 
-    # Archetype completion when a vague prompt yields < 2 explicit components
     _ARCHETYPE_DEFAULTS: tuple[tuple[tuple[str, ...], tuple[AssetType, ...]], ...] = (
         (
             ("핀테크", "결제", "금융", "은행", "fintech", "payment", "banking"),
@@ -561,7 +556,6 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
                     existing_types.add(atype)
                 break
 
-    # Infer logical edges across architectural tiers
     edges: list[InfraEdge] = []
     by_type = {c.type: c.id for c in components}
     tier_pairs = [

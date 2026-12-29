@@ -1,5 +1,3 @@
-"""Tests for V2 #3: Diurnal time-curve distribution and gray-area benign anomalies."""
-
 from __future__ import annotations
 
 import json
@@ -18,7 +16,6 @@ EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
 
 def test_diurnal_curve_peaks_in_business_hours_and_top_of_hour_spikes() -> None:
-    """24-hour diurnal sampling must peak during business hours (09-17) vs night (00-05) and spike at :00-:03."""
     assert diurnal_hour_weight(10) > diurnal_hour_weight(3) * 5.0
 
     rng = random.Random(42)
@@ -30,14 +27,11 @@ def test_diurnal_curve_peaks_in_business_hours_and_top_of_hour_spikes() -> None:
     night_count = sum(1 for ts in samples if 0 <= ts.hour <= 5)
     top_of_hour = sum(1 for ts in samples if ts.minute <= 3)
 
-    # Normalized per-hour rate: business hours should be >3x night trough
     assert (biz_count / 9.0) > (night_count / 6.0) * 3.0
-    # Top-of-hour (:00..:03 = 4/60 = 6.7% uniform) should spike well above 15% with batch_spike_prob=0.20
     assert top_of_hour / len(samples) > 0.15
 
 
 def test_gray_area_benign_episodes_and_zero_leak_on_enterprise_saas() -> None:
-    """REALISTIC simulation emits multiple gray-area benign episodes with real actors/assets and zero leak."""
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     cfg = ScaleConfig(
         preset=ScalePreset.TINY,
@@ -64,7 +58,6 @@ def test_gray_area_benign_episodes_and_zero_leak_on_enterprise_saas() -> None:
         assert ev.actor_id in actor_ids
         assert ev.dst_component in comp_ids
 
-    # strip_labels=True must strip is_gray_area / gray_area_type / is_malicious with zero leak markers
     wazuh_out = export_events(gray_events, fmt="wazuh", strip_labels=True)
     assert "is_gray_area" not in wazuh_out
     assert "is_malicious" not in wazuh_out

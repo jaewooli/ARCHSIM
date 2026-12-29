@@ -1,12 +1,3 @@
-"""Wazuh 4.9.2 Agent Deep Modules: Syscollector (DBSync), SCA (CIS), and FIM (Syscheck).
-
-Encodes exact wire formats verified against ``wazuh/wazuh v4.9.2``:
-- ``src/headers/mq_op.h`` (``SYSCOLLECTOR_MQ='d'``, ``SYSCHECK_MQ='8'``, ``SCA_MQ='p'``)
-- ``src/analysisd/decoders/syscollector.c`` (``decode_dbsync``)
-- ``src/analysisd/decoders/syscheck.c`` (``decode_fim_event`` / ``fim_process_alert``)
-- ``src/analysisd/decoders/security_configuration_assessment.c`` (``HandleCheckEvent`` / summary)
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -19,7 +10,6 @@ from typing import Any
 from archsim.guardrails import sanitize_actor_identity, sanitize_event_details
 from archsim.models import LogSourceType, SecurityEvent
 
-# Common CVE -> vulnerable package tuple: (name, version, vendor, groups, description, location)
 CVE_PACKAGE_MAP: dict[str, tuple[str, str, str, str, str, str]] = {
     "CVE-2021-44228": (
         "log4j-core",
@@ -291,7 +281,6 @@ def build_syscollector_messages(
 
     msgs: list[bytes] = []
 
-    # 1. dbsync_osinfo
     if is_win:
         os_ver = str(host_meta.get("os_version") or "10.0.22631.3737")
         os_data = {
@@ -355,7 +344,6 @@ def build_syscollector_messages(
         }
     msgs.append(_dbsync_msg("osinfo", os_data))
 
-    # 2. dbsync_hwinfo
     h_num = _stable_positive_int(agent_name, 64)
     cores = 2 if role == "workstation" else (4 if role in ("web_app", "microservice", "cache") else 8)
     ram_total = cores * 4 * 1024 * 1024
@@ -374,7 +362,6 @@ def build_syscollector_messages(
     }
     msgs.append(_dbsync_msg("hwinfo", hw_data))
 
-    # 3. dbsync_network_iface
     iface_name = "Ethernet0" if is_win else ("en0" if is_mac else "eth0")
     mac_addr = _derive_mac(agent_name)
     iface_item = _sha1_hex(f"iface:{agent_name}:{iface_name}")
@@ -399,11 +386,10 @@ def build_syscollector_messages(
     }
     msgs.append(_dbsync_msg("network_iface", iface_data))
 
-    # 4. dbsync_network_address
     addr_item = _sha1_hex(f"addr:{agent_name}:{iface_name}:{ip_addr}")
     addr_data = {
         "iface": iface_name,
-        "proto": 0,  # WDB_NETADDR_IPV4
+        "proto": 0,
         "address": ip_addr,
         "netmask": "255.255.255.0",
         "broadcast": _derive_broadcast(ip_addr),
@@ -412,7 +398,6 @@ def build_syscollector_messages(
     }
     msgs.append(_dbsync_msg("network_address", addr_data))
 
-    # 5. dbsync_ports (merge explicit topology edge ports with role defaults)
     port_entries: dict[int, tuple[str, str, int]] = {}
     for p_num, proto, proc, pid in _ROLE_DEFAULT_PORTS.get(role, _ROLE_DEFAULT_PORTS["vm_server"]):
         port_entries[int(p_num)] = (proto, proc, pid)
@@ -447,7 +432,6 @@ def build_syscollector_messages(
         }
         msgs.append(_dbsync_msg("ports", port_data))
 
-    # 6. dbsync_packages (role baseline + CVE-mapped vulnerable packages)
     pkg_fmt = "win" if is_win else ("pkg" if is_mac else "deb")
     pkg_arch = "arm64" if is_mac else "amd64"
     pkgs_by_name: dict[str, tuple[str, str, str, str, str, str]] = {}
@@ -460,7 +444,6 @@ def build_syscollector_messages(
             v_key = str(raw_v).strip().upper()
             mapped = CVE_PACKAGE_MAP.get(v_key)
             if mapped is not None:
-                # CVE-mapped vulnerable version overrides safe baseline version of the same package
                 pkgs_by_name[mapped[0]] = mapped
 
     install_time = _format_scan_time(max(0, ts - 86400 * 30))
@@ -487,7 +470,6 @@ def build_syscollector_messages(
         }
         msgs.append(_dbsync_msg("packages", pkg_data))
 
-    # 7. dbsync_processes
     procs = _ROLE_DEFAULT_PROCS.get(role) or (
         (
             (4, 0, "System", "System", "SYSTEM"),

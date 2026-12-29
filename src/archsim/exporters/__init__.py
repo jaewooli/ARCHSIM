@@ -1,5 +1,3 @@
-"""Multi-format security telemetry exporters (JSON, NDJSON, OCSF, Syslog, CEF, Wazuh, Windows Event, Nginx, Firewall)."""
-
 from __future__ import annotations
 
 import json

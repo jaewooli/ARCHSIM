@@ -1,4 +1,3 @@
-/* ArchSim multi-provider runtime LLM switcher modal & Ollama discovery. */
 (function (global) {
   'use strict';
 
@@ -173,7 +172,6 @@
       applyBtn.textContent = t('llm.apply');
     }
   }
-
 
     return {
       applyApiProviderPreset,

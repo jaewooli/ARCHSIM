@@ -1,5 +1,3 @@
-"""Regression tests verifying P0/P1 fixes from the full architectural & logical audit."""
-
 from __future__ import annotations
 
 import json
@@ -34,7 +32,6 @@ from archsim.sinks import OpenSearchSink, SinkError, SplunkHECSink, SyslogSink
 
 
 def test_models_and_guardrails_regressions():
-    # Combined effective actor & event cap + negative override rejection + UTC normalization
     with pytest.raises(ValidationError):
         ScaleConfig(category_overrides={ActorCategory.INTERNAL_EMPLOYEE: -1})
     with pytest.raises(ValidationError):
@@ -46,7 +43,6 @@ def test_models_and_guardrails_regressions():
     cfg = ScaleConfig(start_time=datetime(2026, 12, 9, 21, 0, tzinfo=kst))
     assert cfg.start_time is not None and cfg.start_time.tzinfo == timezone.utc and cfg.start_time.hour == 12
 
-    # Boundary-aware anti-leak matching avoids benign substrings while blocking threat markers
     assert has_leak_marker("domains_db") is False
     assert has_leak_marker("hr_compensation") is False
     assert has_leak_marker("threat_ext_001") is True
@@ -63,7 +59,6 @@ def test_llm_config_prevents_key_exfil_and_parses_dotenv(tmp_path: Path, monkeyp
     for var in ("ARCHSIM_LLM_DISABLED", "ARCHSIM_LLM_API_KEY", "ARCHSIM_LLM_BASE_URL", "OPENAI_API_KEY", "GEMINI_API_KEY"):
         monkeypatch.delenv(var, raising=False)
 
-    # Empty env var should not shadow .env, and custom non-official URL must NOT inherit OPENAI_API_KEY
     monkeypatch.setenv("OPENAI_API_KEY", "")
     cfg = LLMConfig.from_env(dotenv_path=dotenv)
     assert cfg is not None
@@ -78,7 +73,6 @@ def test_parser_nl_with_colons_not_misdetected_as_topology():
 
 def test_simulator_edr_agent_id_stream_close_and_custom_kill_chain():
     spec = parse_architecture_text(_DASHBOARD_EXAMPLES[0][4], fmt="topology", use_llm=False)
-    # Build enriched enterprise spec for full source check
     with stream_telemetry(
         spec,
         ScaleConfig(preset=ScalePreset.TINY, total_actors=20, threat_ratio=0.15, events_per_actor=3.0, seed=11),
@@ -94,7 +88,6 @@ def test_simulator_edr_agent_id_stream_close_and_custom_kill_chain():
         if not ev.log_source.value.startswith("edr_"):
             assert ev.edr_agent_id is None
 
-    # Custom DSL fallback orders kill-chain steps chronologically (Initial Access before Collection before Impact)
     full_spec = parse_architecture_text(
         "name: Ops\ncomponents:\n  - id: waf\n    type: waf\n  - id: s3\n    type: object_storage\n  - id: iam\n    type: iam\n",
         fmt="topology",
@@ -131,7 +124,6 @@ def test_exporters_sinks_and_evaluator_regressions():
     assert dumped["actor_id"] == safe_id and dumped["username"] == safe_user
 
     cef = to_cef_line(ev, strip_labels=True)
-    # Header keeps '=' unescaped and escapes '|'; extension keeps '|' unescaped and escapes '='
     assert "nginx=edge\\|1" in cef
     assert "request=/a|b\\=c" in cef
     assert "MitreTechnique" not in cef
@@ -139,7 +131,6 @@ def test_exporters_sinks_and_evaluator_regressions():
     syslog = to_syslog_line(ev, strip_labels=True)
     assert syslog.startswith("<") and "Z " in syslog and safe_id in syslog and "mitre=" not in syslog
 
-    # URL credential redaction & Retry-After on 429
     sleeps: list[float] = []
     attempts = 0
 
@@ -170,7 +161,6 @@ def test_exporters_sinks_and_evaluator_regressions():
 
 
 def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: pytest.MonkeyPatch):
-    # Every embedded _DASHBOARD_EXAMPLES fallback must parse and simulate cleanly
     for ex_id, _, _, fmt, fallback_text in _DASHBOARD_EXAMPLES:
         spec = parse_architecture_text(fallback_text, fmt=fmt, use_llm=False)
         assert isinstance(spec, ArchitectureSpec) and len(spec.components) >= 1, ex_id
@@ -181,7 +171,6 @@ def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: 
         )
         assert sim.summary.total_events > 0, ex_id
 
-    # /health redacts userinfo from base_url
     monkeypatch.delenv("ARCHSIM_LLM_DISABLED", raising=False)
     monkeypatch.setenv("ARCHSIM_LLM_BASE_URL", "https://user:topsecret@proxy.corp:8443/v1?k=1")
     monkeypatch.setenv("ARCHSIM_LLM_API_KEY", "sk-real-key")
@@ -190,7 +179,6 @@ def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: 
     assert health_data["llm_base_url"] == "https://proxy.corp:8443/v1"
     assert "topsecret" not in str(health_data) and "sk-real-key" not in str(health_data)
 
-    # CLI catches ScaleConfig ValidationError cleanly and handles >255 char inline text
     runner = CliRunner()
     long_nl = "AWS EKS cluster with WAF and Postgres DB " * 10
     res_parse = runner.invoke(cli_app, ["parse", long_nl, "--no-llm"])
@@ -205,7 +193,6 @@ def test_dashboard_fallback_examples_api_health_and_cli_validation(monkeypatch: 
 
 
 def test_second_pass_audit_regressions():
-    # strip_labels=True neutralizes actor_category and hashes atk-* correlation_id across formats
     atk_ev = SecurityEvent(
         event_id="evt-strip-corr-1",
         timestamp=datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc),
@@ -241,7 +228,6 @@ def test_second_pass_audit_regressions():
     syslog_line = to_syslog_line(atk_ev, strip_labels=True)
     assert "external_attacker" not in syslog_line and "atk-" not in syslog_line
 
-    # 3. /api/v1/simulate streams bounded events_slice while returning full summary counts
     client = TestClient(app)
     r_sim = client.post(
         "/api/v1/simulate",
@@ -261,7 +247,6 @@ def test_second_pass_audit_regressions():
 
 
 def test_topology_auto_healing_and_attack_order_invariants():
-    # 1. Universal auto-healing infers missing security-tier edges for edge-less user topologies
     raw_yaml = (
         "name: MinimalUserSaaS\n"
         "components:\n"
@@ -280,7 +265,6 @@ def test_topology_auto_healing_and_attack_order_invariants():
     assert ("corp_email", "corporate_workstations") in edge_pairs
     assert ("corporate_workstations", "corp_edr") in edge_pairs
 
-    # 2. web_exploit_and_bruteforce hits WAF strictly BEFORE Load Balancer when both exist
     scale_web = ScaleConfig(
         preset="tiny",
         total_actors=15,
@@ -293,7 +277,6 @@ def test_topology_auto_healing_and_attack_order_invariants():
     alb_ts = [e.timestamp for e in sim_web.events if e.labels.get("is_malicious") and e.dst_component == "public_alb"]
     assert waf_ts and alb_ts and min(waf_ts) < min(alb_ts)
 
-    # 3. phishing_edr_c2 targets corporate_workstations (victim PC), not corp_edr console
     scale_phish = ScaleConfig(
         preset="tiny",
         total_actors=15,

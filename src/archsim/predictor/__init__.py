@@ -1,5 +1,3 @@
-"""Public entry point for security actor prediction and mock persona generation."""
-
 from __future__ import annotations
 
 from collections import Counter

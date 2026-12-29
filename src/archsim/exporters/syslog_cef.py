@@ -1,5 +1,3 @@
-"""RFC 5424 Syslog and ArcSight CEF security log exporters."""
-
 from __future__ import annotations
 
 import re
@@ -35,23 +33,19 @@ def _strip_ctrl(val: object) -> str:
 
 
 def _cef_header_escape(val: object) -> str:
-    """Escape CEF header fields (`\\` and `|` only; keep `=` unescaped)."""
     return _strip_ctrl(val).replace("\\", "\\\\").replace("|", "\\|")
 
 
 def _cef_ext_escape(val: object) -> str:
-    """Escape CEF extension values (`\\` and `=` only; keep `|` unescaped)."""
     return _strip_ctrl(val).replace("\\", "\\\\").replace("=", "\\=")
 
 
 def _syslog_token(val: str, max_len: int = 48) -> str:
-    """Sanitize RFC 5424 header tokens (HOSTNAME / APP-NAME / MSGID) to printable non-space ASCII."""
     cleaned = re.sub(r"[^\x21-\x7e]+", "_", val.strip())[:max_len]
     return cleaned or "-"
 
 
 def _syslog_sd_escape(val: object) -> str:
-    """Escape RFC 5424 SD-PARAM value (`\\`, `"`, `]`) and strip control characters."""
     return (
         _strip_ctrl(val)
         .replace("\\", "\\\\")
@@ -61,7 +55,6 @@ def _syslog_sd_escape(val: object) -> str:
 
 
 def _syslog_msg_clean(val: object) -> str:
-    """Strip CR/LF and control characters from free-form syslog MSG text."""
     return _strip_ctrl(val)
 
 
@@ -119,7 +112,6 @@ def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
 
 
 def to_syslog_line(event: SecurityEvent, strip_labels: bool = False) -> str:
-    # Facility 10 (security/authpriv) * 8 + severity
     pri = 10 * 8 + SYSLOG_SEV[event.severity]
     dt_utc = (
         event.timestamp.replace(tzinfo=timezone.utc)

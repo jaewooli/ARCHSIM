@@ -1,4 +1,3 @@
-/* ArchSim Asset Graph topology layout, device roles, fleet badges, pan/zoom/minimap & attack playback. */
 (function (global) {
   'use strict';
 
@@ -588,7 +587,6 @@
         nodeParts.push(`<rect class="topo-node-stack" x="5" y="5" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="10"/>`);
       }
       nodeParts.push(`<rect class="node-box topo-node-bg" x="0" y="0" width="${TOPO_NODE_W}" height="${TOPO_NODE_H}" rx="${isAppliance ? '4' : '10'}" filter="url(#node-shadow)"/>`);
-      // Header row: device-role icon box + role/zone tag + fleet count & ATK pills
       nodeParts.push(`<rect x="10" y="10" width="22" height="22" rx="${isAppliance ? '3' : '6'}" fill="${roleSt.bg}" stroke="${roleSt.color}" stroke-width="1.2"/>`);
       nodeParts.push(`<text x="21" y="24.5" fill="${roleSt.color}" font-size="11" font-weight="800" text-anchor="middle">${escapeHtml(roleSt.glyph)}</text>`);
       nodeParts.push(`<text class="node-zone-tag" x="38" y="24.5" fill="${roleSt.color}">${escapeHtml(tagText)}</text>`);
@@ -613,10 +611,8 @@
         nodeParts.push(`<rect class="topo-badge-atk" x="${atkX}" y="38" width="${atkW}" height="16" rx="5"/>`);
         nodeParts.push(`<text class="topo-badge-atk-text" x="${atkX + atkW / 2}" y="49" text-anchor="middle">${hits} ATK</text>`);
       }
-      // Body row: Title + subtitle
       nodeParts.push(`<text class="topo-title" x="12" y="51">${escapeHtml(label)}</text>`);
       nodeParts.push(`<text class="topo-sub" x="12" y="70">${escapeHtml(sub)}</text>`);
-      // React Flow left & right port handles
       nodeParts.push(`<circle class="node-handle" cx="0" cy="${TOPO_NODE_H / 2}" r="4.5"/>`);
       nodeParts.push(`<circle class="node-handle" cx="${TOPO_NODE_W}" cy="${TOPO_NODE_H / 2}" r="4.5"/>`);
       nodeParts.push('</g>');
@@ -766,7 +762,6 @@
     state.pbIdx = idx;
     const cur = steps[idx];
 
-    // Draw all past & current trails + numbered step badges on nodes
     const badgeCountPerNode = new Map();
     let activeTrailEl = null;
 
@@ -809,7 +804,6 @@
         }
       }
 
-      // Stamp numbered badge (#1, #2, ...) on destination node
       const prevBadges = badgeCountPerNode.get(s.dstId) || 0;
       badgeCountPerNode.set(s.dstId, prevBadges + 1);
       const bx = dstPos.x + 10 + prevBadges * 22;
@@ -831,11 +825,9 @@
       layer.appendChild(numTxt);
     }
 
-    // Highlight active target node
     const dstNodeEl = svg.querySelector(`.topo-node[data-node-id="${CSS.escape(cur.dstId)}"]`);
     if (dstNodeEl) dstNodeEl.classList.add('sim-node-active-hit');
 
-    // Update Playback HUD
     const hud = $('topo-playback-hud');
     if (hud) hud.classList.remove('hidden');
     $('pb-step-badge').textContent = `STEP ${idx + 1} / ${steps.length}`;
@@ -857,7 +849,6 @@
     $('pb-desc').textContent = `${cur.actor} · ${cur.action} (${cur.source})`;
     $('pb-bar').style.width = `${Math.round(((idx + 1) / steps.length) * 100)}%`;
 
-    // Animate traveling crimson packet + arrival impact ring
     const dstPos = state.topoNodePos.get(cur.dstId);
     const spawnRing = () => {
       if (!dstPos) return;
@@ -1230,7 +1221,6 @@
       });
     }
   }
-
 
     return {
       DEVICE_ROLE_STYLE,

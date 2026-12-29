@@ -1,5 +1,3 @@
-"""Deterministic MockActor persona factory with EDR endpoints, identities, and behavioral profiles."""
-
 from __future__ import annotations
 
 import hashlib
@@ -57,7 +55,6 @@ def _random_ip(rng: random.Random, prefix: str) -> str:
 
 
 def _unique_ip(rng: random.Random, prefix: str, used_ips: set[str]) -> str:
-    """Allocate a deterministic collision-free IP within the given /16 or /24 prefix."""
     for _ in range(32):
         cand = _random_ip(rng, prefix)
         if cand not in used_ips:
@@ -133,11 +130,10 @@ def _os_aware_mitre_techniques(
     if scenario_id == "phishing_edr_c2":
         exec_tech = "T1059.002" if os_type == "macos" else "T1059.004"
         cred_tech = "T1555.001" if os_type == "macos" else "T1003.008"
-        out = [
+        return [
             exec_tech if t == "T1059.001" else (cred_tech if t == "T1003.001" else t)
             for t in base_techniques
         ]
-        return out
     if scenario_id == "ransomware_encryption_chain":
         exec_tech = "T1059.002" if os_type == "macos" else "T1059.004"
         return [exec_tech if t == "T1059.001" else t for t in base_techniques]
@@ -152,7 +148,6 @@ def _detect_edr_vendor(spec: ArchitectureSpec) -> str:
 
 
 def _department_vlan_octet(dept: str, category: ActorCategory) -> int:
-    """Map an actor's role/department to a deterministic /24 VLAN third octet."""
     if category == ActorCategory.PRIVILEGED_ADMIN:
         return 10
     low = (dept or "").strip().lower()
@@ -184,7 +179,6 @@ def _unique_ip_in_vlan(
     base_third: int,
     used_ips: set[str] | None,
 ) -> str:
-    """Allocate a collision-free IPv4 host inside ``{prefix}.{base_third}.0/24`` (overflowing cleanly)."""
     third = max(1, min(250, base_third))
     start_host = rng.randint(10, 245)
     for third_off in range(16):

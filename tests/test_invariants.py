@@ -1,5 +1,3 @@
-"""Domain-invariant regression tests covering logical consistency across predictors, simulator, exporters, and LLM config."""
-
 from __future__ import annotations
 
 import os

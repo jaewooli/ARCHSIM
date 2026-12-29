@@ -1,10 +1,3 @@
-"""Cross-hop request correlation engine (WAF -> ALB -> Web App -> DB).
-
-Generates sub-second correlated telemetry across every traversed infrastructure hop
-sharing W3C ``trace_id``, ``x_request_id``, ``span_id``/``parent_span_id``,
-and accumulated ``x_forwarded_for`` proxy chains.
-"""
-
 from __future__ import annotations
 
 import random
@@ -112,7 +105,6 @@ def _walk_downstream_path(
     *,
     max_hops: int = 3,
 ) -> list[tuple[InfraEdge, InfraComponent]]:
-    """Follow topology edges downstream through request-handling components (e.g. WAF -> ALB -> Web -> DB)."""
     path: list[tuple[InfraEdge, InfraComponent]] = []
     visited: set[str] = {start_comp_id}
     curr = start_comp_id
@@ -132,7 +124,6 @@ def _walk_downstream_path(
         path.append((edge, nxt))
         visited.add(nxt.id)
         curr = nxt.id
-        # Terminal data tiers do not forward HTTP requests further
         if nxt.type in (AssetType.DATABASE, AssetType.CACHE, AssetType.OBJECT_STORAGE, AssetType.DATA_WAREHOUSE):
             break
     return path
@@ -144,7 +135,6 @@ def _walk_upstream_ingress(
     *,
     max_hops: int = 3,
 ) -> list[tuple[InfraComponent, InfraEdge]]:
-    """Walk incoming edges backwards to find upstream ingress proxies (Firewall/WAF/LB/API GW) in order."""
     rev: list[tuple[InfraComponent, InfraEdge]] = []
     visited: set[str] = {target_comp_id}
     curr = target_comp_id
@@ -159,7 +149,6 @@ def _walk_upstream_ingress(
         ]
         if not in_edges:
             break
-        # Prefer WAF / Load Balancer / API Gateway / Firewall deterministically
         in_edges.sort(
             key=lambda e: (
                 0
@@ -191,12 +180,6 @@ def expand_downstream_hops(
     allow_auth_paths: bool = True,
     max_hops: int = 3,
 ) -> list[SecurityEvent]:
-    """Expand an allowed request into sub-second correlated downstream hop events.
-
-    Returns only the additional downstream events (caller already holds ``root_ev``),
-    while annotating ``root_ev`` in-place with ``trace_id``, ``x_request_id``,
-    ``span_id``, ``x_forwarded_for``, ``hop_index``, and ``hop_total``.
-    """
     if root_ev.outcome in ("blocked", "failure"):
         return []
     if root_ev.dst_component not in ctx.by_id:
@@ -211,8 +194,6 @@ def expand_downstream_hops(
     if not raw_path:
         return []
 
-    # Filter hops strictly along contiguous edges using only actor-authorized log sources.
-    # Never skip an intermediate hop (would break direct edge adjacency).
     resolved_hops: list[tuple[InfraEdge, InfraComponent, LogSourceType]] = []
     for edge, comp in raw_path:
         hop_src = _pick_hop_log_source(comp, actor_source_set)
@@ -250,7 +231,6 @@ def expand_downstream_hops(
     out: list[SecurityEvent] = []
 
     for idx, (edge, target_comp, hop_source) in enumerate(resolved_hops, start=2):
-        # Sub-second latency per hop (15..160 ms) so full 3-4 hop chain fits within ~1 second
         hop_ts = min(end_dt, curr_ts + timedelta(milliseconds=rng.randint(15, 160)))
         if hop_ts < curr_ts:
             hop_ts = curr_ts
@@ -313,12 +293,6 @@ def expand_threat_ingress_hops(
     ctx: TopologyContext,
     start_dt: datetime,
 ) -> list[SecurityEvent]:
-    """Add sub-second upstream ingress pass-through logs (Firewall/WAF/ALB) for external threat requests.
-
-    When an external attack event hits an internal Web App / API Gateway / Microservice,
-    upstream edge components along topology ``edges`` emit correlated pass-through logs
-    15-90ms prior with the exact same ``trace_id``, ``x_request_id``, and ``x_forwarded_for``.
-    """
     if not chain_events:
         return chain_events
 
@@ -332,7 +306,6 @@ def expand_threat_ingress_hops(
             continue
 
         upstream_chain = _walk_upstream_ingress(ctx, ev.dst_component, max_hops=3)
-        # Skip upstream components already logged in this chain within +/-2s
         filtered_upstream: list[tuple[InfraComponent, InfraEdge]] = []
         for up_comp, up_edge in upstream_chain:
             already_logged = any(
@@ -354,7 +327,6 @@ def expand_threat_ingress_hops(
         client_ip = ev.src_ip
         xff_chain: list[str] = [client_ip]
 
-        # Build timestamps slightly before ev.timestamp (15..80ms per hop)
         deltas_ms = [rng.randint(15, 75) for _ in filtered_upstream]
         total_back_ms = sum(deltas_ms)
         curr_ts = max(start_dt, ev.timestamp - timedelta(milliseconds=total_back_ms))
@@ -429,7 +401,6 @@ def expand_threat_ingress_hops(
             prev_span = span_id
             prev_comp_id = up_comp.id
 
-        # Annotate the target attack event as the final hop in this sub-second trace
         final_span = _rand_hex(rng, 8)
         ev.details["trace_id"] = trace_id
         ev.details["x_request_id"] = req_id

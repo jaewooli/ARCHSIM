@@ -1,5 +1,3 @@
-"""Real-time/accelerated replay engine and SIEM sinks (Syslog UDP/TCP, Splunk HEC, OpenSearch)."""
-
 from __future__ import annotations
 
 import json
@@ -60,7 +58,6 @@ def _validate_http_url(url: str) -> str:
 
 
 def _redact_url_credentials(url: str) -> str:
-    """Return URL with userinfo (username/password) stripped for safe display/logging."""
     parsed = urlparse(url)
     if parsed.username is None and parsed.password is None:
         return url
@@ -80,7 +77,6 @@ def _extract_url_secrets(url: str) -> tuple[str, ...]:
 
 
 def _append_url_path(url: str, suffix: str, *, only_if_root: bool = False) -> str:
-    """Append a path suffix cleanly to a validated HTTP(S) URL while preserving query params."""
     parsed = urlparse(url)
     path = parsed.path or ""
     if only_if_root:
@@ -122,7 +118,6 @@ def _post_with_retries(
     sleep_fn: Callable[[float], Any],
     secrets: tuple[str, ...] = (),
 ) -> httpx.Response:
-    """POST payload with bounded retries for 429/5xx/network errors without leaking credentials."""
     attempt = 0
     while True:
         try:
@@ -261,7 +256,6 @@ class SyslogSink(TelemetrySink):
         try:
             sock.sendall(payload)
         except OSError:
-            # Reconnect once on broken/reset TCP stream
             self.close()
             try:
                 sock = self._ensure_socket()

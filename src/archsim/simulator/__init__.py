@@ -1,5 +1,3 @@
-"""Time-series security telemetry simulation engine."""
-
 from __future__ import annotations
 
 import heapq
@@ -69,7 +67,6 @@ _ENDPOINT_BG_SOURCES: frozenset[LogSourceType] = frozenset(
 
 
 def _is_hour_in_range(hour: int, start_hour: int, end_hour: int) -> bool:
-    """Check whether a UTC hour falls inside [start_hour, end_hour], supporting midnight wrap-around."""
     if start_hour <= end_hour:
         return start_hour <= hour <= end_hour
     return hour >= start_hour or hour <= end_hour
@@ -83,7 +80,6 @@ def _sample_timestamp(
     prefer_off_hours: bool = False,
     burst_anchor_offset: int | None = None,
 ) -> datetime:
-    """Sample a timestamp weighted by active_hours_utc, off-hours anomaly, or burst clustering."""
     if window_sec <= 0:
         return start_dt
 
@@ -232,7 +228,6 @@ def _match_semantic_defense(
     ev: SecurityEvent,
     spec: ArchitectureSpec,
 ) -> tuple[float, str, str, str] | None:
-    """Return (intercept_weight, defense_control, defense_rule, defense_reason) if a real control covers this step."""
     comp = next((c for c in spec.components if c.id == ev.dst_component), None)
     ctype = comp.type if comp is not None else None
     tech = str(ev.labels.get("mitre_technique") or "")
@@ -333,13 +328,6 @@ def _check_hardening_or_vuln(
     ev: SecurityEvent,
     spec: ArchitectureSpec,
 ) -> tuple[str, str | None, str | None, str | None]:
-    """Evaluate explicit component misconfigurations/vulnerabilities vs hardening controls.
-
-    Returns ``(mode, control_or_vuln, rule_name, reason)`` where mode is:
-    - ``"hardened_block"``: explicit hardening flag deterministically blocks this attack step
-    - ``"vuln_bypass"``: explicit component vulnerability allows this step to succeed
-    - ``"normal"``: fall through to standard semantic defense evaluation
-    """
     comp = next((c for c in spec.components if c.id == ev.dst_component), None)
     if comp is None:
         return ("normal", None, None, None)
@@ -350,7 +338,6 @@ def _check_hardening_or_vuln(
     tech = str(ev.labels.get("mitre_technique") or "")
     ev_type = ev.event_type.lower()
 
-    # 1. Cloud IMDSv1 vs IMDSv2 enforcement
     if sc_id == "cloud_imds_ssrf" or "imds" in ev_type or "ssrf" in ev_type:
         if "imds_v1" in vulns:
             return ("vuln_bypass", "imds_v1", None, None)
@@ -362,7 +349,6 @@ def _check_hardening_or_vuln(
                 "Instance enforces IMDSv2 session tokens; IMDSv1 SSRF metadata fetch rejected",
             )
 
-    # 2. IdP MFA enforcement vs mfa_disabled
     if ev.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH) or comp.type in (AssetType.IDP_SSO, AssetType.VPN):
         if "mfa_disabled" in vulns or meta.get("mfa_enforced") is False:
             return ("vuln_bypass", "mfa_disabled", None, None)
@@ -374,7 +360,6 @@ def _check_hardening_or_vuln(
                 "Mandatory hardware/FIDO2 MFA policy blocked unauthorized sign-in attempt",
             )
 
-    # 3. K8s PodSecurity restricted vs privileged_container
     if ev.log_source == LogSourceType.K8S_AUDIT or comp.type == AssetType.KUBERNETES:
         if "privileged_container" in vulns or "docker_sock_mount" in vulns:
             chosen = "privileged_container" if "privileged_container" in vulns else "docker_sock_mount"
@@ -387,7 +372,6 @@ def _check_hardening_or_vuln(
                 "PodSecurity restricted profile rejected privileged/hostPath container deployment",
             )
 
-    # 4. Explicit CVE on target asset
     cve = next((v for v in comp.vulnerabilities if v.upper().startswith("CVE-")), None)
     if cve and ev.log_source in (LogSourceType.WAF, LogSourceType.HTTP_ACCESS, LogSourceType.EDR_PROCESS):
         return ("vuln_bypass", cve, None, None)
@@ -396,7 +380,6 @@ def _check_hardening_or_vuln(
 
 
 def _apply_crown_jewel_impact(chain_events: list[SecurityEvent], spec: ArchitectureSpec) -> None:
-    """Elevate severity and annotate Crown Jewel breach impact on non-blocked Tier-0 compromises."""
     comp_map = {c.id: c for c in spec.components}
     for ev in chain_events:
         if not ev.labels.get("is_malicious") or ev.outcome == "blocked":
@@ -418,12 +401,10 @@ def _apply_defense_outcome(
     actor: MockActor | None = None,
     ctx: TopologyContext | None = None,
 ) -> list[SecurityEvent]:
-    """Evaluate real topology security controls, explicit misconfigurations/hardening, and Crown Jewel impact."""
     if not chain_events:
         return chain_events
     mal_indices = [i for i, ev in enumerate(chain_events) if ev.labels.get("is_malicious")]
 
-    # First pass: evaluate explicit hardening blocks & vulnerability bypasses even on Run #0
     bypassed_indices: set[int] = set()
     for step_rank, idx in enumerate(mal_indices):
         ev = chain_events[idx]
@@ -461,7 +442,6 @@ def _apply_defense_outcome(
         _apply_crown_jewel_impact(chain_events, spec)
         return chain_events
 
-    # Walk the kill-chain chronologically; each deployed control has a semantic chance to intercept its matching step
     for step_rank, idx in enumerate(mal_indices):
         if idx in bypassed_indices:
             continue
@@ -497,7 +477,6 @@ def _apply_defense_outcome(
                 truncated = apply_adaptive_evasion(
                     truncated,
                     chain_events,
-                    spec,
                     actor,
                     ctx,
                     rng,
@@ -528,7 +507,6 @@ def _generate_actor_events(
     custom_scenarios: Mapping[str, CustomAttackScenario] | None,
     scenario_run_counts: dict[str, int] | None = None,
 ) -> list[SecurityEvent]:
-    """Generate baseline or threat events for a single MockActor in memory."""
     actor_events: list[SecurityEvent] = []
     sources = actor.log_sources or fallback_sources
     actor_source_set = set(sources)
@@ -726,7 +704,6 @@ def _iter_spill_file(fh: Iterable[str]) -> Iterator[tuple[datetime, int, Securit
 
 
 def _merge_spill_paths(spill_paths: list[Path], tmp_root: Path) -> Iterator[SecurityEvent]:
-    """Bounded fan-in K-way merge over sorted spill files with guaranteed handle/file cleanup."""
     active_paths = list(spill_paths)
     pass_idx = 0
     while len(active_paths) > _MAX_MERGE_WAY:

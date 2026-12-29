@@ -1,5 +1,3 @@
-"""Graph-traversal dynamic attack path generator with Security Group / NetworkPolicy port awareness."""
-
 from __future__ import annotations
 
 import random
@@ -22,7 +20,7 @@ from archsim.simulator.context import TopologyContext
 from archsim.simulator.threats.common import _make_event
 
 if TYPE_CHECKING:
-    from archsim.llm_content import DomainContext, TelemetryPlan
+    from archsim.llm_content import TelemetryPlan
 
 _ENTRY_TYPES: frozenset[AssetType] = frozenset(
     {
@@ -141,7 +139,6 @@ def find_attack_paths(
         if len(discovered) >= 12:
             break
 
-    # Prioritize paths that reach data/crown-jewel tiers and have explicit SG/NetworkPolicy ports
     def _path_rank(path: list[tuple[InfraComponent, InfraEdge | None]]) -> tuple[int, int, int]:
         end_type = path[-1][0].type
         is_crown = 1 if end_type in (AssetType.DATABASE, AssetType.DATA_WAREHOUSE, AssetType.OBJECT_STORAGE, AssetType.SECRETS_MANAGER) else 0
@@ -175,7 +172,6 @@ def generate_dynamic_graph_chain(
     start_ts: datetime,
     topo: TopologyContext,
     plan: TelemetryPlan,
-    domain: DomainContext,
     corr_id: str,
     next_step: Callable[[], int],
     *,
@@ -199,8 +195,6 @@ def generate_dynamic_graph_chain(
         src = _pick_source_for_comp(comp)
         dst_port = resolve_edge_port(edge, comp) if edge is not None else _DEFAULT_PORT_BY_ASSET.get(comp.type, 443)
 
-        # If this edge has explicit SG/NetworkPolicy allowed_ports, emit a realistic blocked probe
-        # on a disallowed port before pivoting over the permitted port!
         if edge is not None and edge.allowed_ports:
             disallowed = next((p for p in _DISALLOWED_PROBE_PORTS if not is_port_allowed_on_edge(edge, p)), None)
             if disallowed is not None:

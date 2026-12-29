@@ -1,5 +1,3 @@
-"""Tests for V2 #1: Cross-hop request correlation (WAF -> ALB -> Web App -> DB)."""
-
 from __future__ import annotations
 
 import json
@@ -93,7 +91,6 @@ def _four_tier_spec() -> ArchitectureSpec:
 
 
 def test_downstream_four_hop_subsecond_correlation_and_block_stop() -> None:
-    """Allowed WAF request traverses WAF -> ALB -> Web App -> DB within <1s; blocked stops at WAF."""
     spec = _four_tier_spec()
     ctx = TopologyContext(spec, total_actors=20)
     plan = generate_telemetry_plan(spec, use_llm=False)
@@ -147,11 +144,9 @@ def test_downstream_four_hop_subsecond_correlation_and_block_stop() -> None:
     chain = [root_ev, *hops]
     assert [e.dst_component for e in chain] == ["edge_waf", "public_alb", "web_app", "orders_db"]
 
-    # Sub-second total duration across all 4 hops
     elapsed_sec = (chain[-1].timestamp - chain[0].timestamp).total_seconds()
     assert 0.0 < elapsed_sec < 1.0
 
-    # Shared trace_id & x_request_id, chained span_id -> parent_span_id, growing X-Forwarded-For
     trace_ids = {e.details["trace_id"] for e in chain}
     req_ids = {e.details["x_request_id"] for e in chain}
     assert len(trace_ids) == 1 and len(req_ids) == 1
@@ -166,7 +161,6 @@ def test_downstream_four_hop_subsecond_correlation_and_block_stop() -> None:
     assert "198.51.100.10" in chain[-1].details["x_forwarded_for"]
     assert "10.10.0.10" in chain[-1].details["x_forwarded_for"]
 
-    # Blocked WAF request must NOT produce downstream hop logs
     blocked_ev = root_ev.model_copy(update={"event_id": "ev-blocked-1", "outcome": "blocked", "details": {}})
     assert expand_downstream_hops(
         blocked_ev,
@@ -181,7 +175,6 @@ def test_downstream_four_hop_subsecond_correlation_and_block_stop() -> None:
 
 
 def test_threat_upstream_ingress_passthrough_and_strip_labels_preservation() -> None:
-    """External exploit hitting web_app emits prior WAF + ALB pass-through logs with preserved trace_id."""
     spec = _four_tier_spec()
     ctx = TopologyContext(spec, total_actors=20)
     rng = random.Random(7)
@@ -215,7 +208,6 @@ def test_threat_upstream_ingress_passthrough_and_strip_labels_preservation() -> 
     assert len({e.details["x_request_id"] for e in enriched}) == 1
     assert "198.51.100.99" in enriched[-1].details["x_forwarded_for"]
 
-    # strip_labels=True must preserve trace_id / x_request_id / x_forwarded_for while stripping labels
     wazuh_rec = event_to_record(enriched[-1], fmt="wazuh", strip_labels=True)
     dumped = json.dumps(wazuh_rec)
     assert enriched[-1].details["trace_id"] in dumped
@@ -229,7 +221,6 @@ def test_threat_upstream_ingress_passthrough_and_strip_labels_preservation() -> 
 
 
 def test_end_to_end_simulation_emits_correlated_multi_hop_traces() -> None:
-    """Full simulate_telemetry on 4-tier spec emits sub-second multi-hop correlated traces."""
     spec = _four_tier_spec()
     cfg = ScaleConfig(preset=ScalePreset.TINY, duration_minutes=15, events_per_actor=4.0, seed=42)
     result = simulate_telemetry(spec, cfg, use_llm=False)

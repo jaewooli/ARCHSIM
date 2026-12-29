@@ -1,5 +1,3 @@
-"""Tests for Wazuh 4.x Virtual Agent Fleet (1515/tcp authd + 1514/tcp AES-256-CBC remoted)."""
-
 from __future__ import annotations
 
 import datetime as dt
@@ -74,7 +72,6 @@ def _write_self_signed_cert(tmp_path: Path) -> tuple[Path, Path]:
 
 
 class _MockWazuhManager:
-    """In-process TLS mock wazuh-authd (1515) + TCP mock wazuh-remoted (1514)."""
 
     def __init__(self, cert_path: Path, key_path: Path, password: str | None = None) -> None:
         self.password = password
@@ -230,7 +227,6 @@ def test_wazuh_crypto_framing_and_helpers() -> None:
     assert sanitize_wazuh_agent_name("ws / win #1!!") == "ws-win-1"
     assert sanitize_wazuh_agent_name("x") == "archsim-x"
 
-    # Dynamic IP prefix + exact round-trip
     pkt = create_sec_msg(creds, b"1:/var/log/test.log:hello world", 1700000001, 42, rand1=1234)
     assert pkt.startswith(b"!007!#AES:")
     framed = frame_secure_tcp(pkt)
@@ -238,22 +234,18 @@ def test_wazuh_crypto_framing_and_helpers() -> None:
     g, loc, body = read_sec_msg(creds, pkt)
     assert (g, loc, body) == (1700000001, 42, b"1:/var/log/test.log:hello world")
 
-    # Single-host IP skips !<id>! prefix
     single_creds = WazuhAgentCredentials(agent_id="001", name="srv", ip="10.0.0.5", raw_key="b" * 64)
     pkt_single = create_sec_msg(single_creds, "ping", 10, 1)
     assert pkt_single.startswith(b"#AES:")
     assert read_sec_msg(single_creds, pkt_single) == (10, 1, b"ping")
 
-    # Wrong key fails decryption/unpadding cleanly
     wrong = WazuhAgentCredentials(agent_id="007", name="web-app-01", ip="any", raw_key="c" * 64)
     with pytest.raises((ValueError, OSError)):
         read_sec_msg(wrong, pkt)
 
-    # client.keys parser
     parsed_keys = parse_client_keys_text("# comment\n001 web-01 any " + "d" * 64 + "\ninvalid\n")
     assert len(parsed_keys) == 1 and parsed_keys[0].agent_id == "001"
 
-    # Lifecycle messages
     assert build_agent_startup_msg("v4.9.0").startswith(b"#!-agent startup ")
     assert build_agent_shutdown_msg() == b"#!-agent shutdown "
     ka_lin = build_agent_keepalive_msg(creds, "v4.9.0")
@@ -295,11 +287,9 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
     cert_path, key_path = _write_self_signed_cert(tmp_path)
     mgr = _MockWazuhManager(cert_path, key_path, password="lab-secret")
     try:
-        # 1. Wrong password fails cleanly
         with pytest.raises(SinkError, match="rejected"):
             enroll_wazuh_agent("127.0.0.1", mgr.auth_port, agent_name="bad-pw", password="wrong")
 
-        # 2. Valid enrollment includes OSSEC PASS, V:, and G:
         creds = enroll_wazuh_agent(
             "127.0.0.1", mgr.auth_port, agent_name="test-host-01",
             password="lab-secret", groups="archsim,lab", agent_version="v4.9.0",
@@ -307,7 +297,6 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
         assert creds.agent_id == "001"
         assert "OSSEC PASS: lab-secret OSSEC A:'test-host-01' V:'v4.9.0' G:'archsim,lab'" in mgr.auth_requests[-1]
 
-        # 3. Fleet sink provisions Linux, Windows, and macOS hosts + routes logs + catches native #!-execd
         ar_hits: list[tuple[str, str, str]] = []
         ks_dir = tmp_path / "ks"
         sink = WazuhAgentFleetSink(
@@ -350,7 +339,6 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
         sent_bytes, failed, errs = sink.send_batch(events)
         assert sent_bytes > 0 and failed == 0 and errs == []
         time.sleep(0.25)
-        # Drain incoming native #!-execd active response command from mock remoted
         sink.send_batch(events[:1])
         time.sleep(0.15)
         for ag in sink._agents:
@@ -359,7 +347,6 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
         assert any(act == "block_ip" and tgt == "185.36.25.99" for act, tgt, _ in ar_hits)
         sink.close()
 
-        # Verify startup, OS-specific keepalive, shutdown, and per-agent log routing arrived
         with mgr._lock:
             bodies = [(aid, body.decode("utf-8", errors="replace")) for aid, _, _, body in mgr.received]
         assert any("#!-agent startup" in b for _, b in bodies)
@@ -370,7 +357,6 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
         assert any("1:/var/log/archsim-win.json:" in b for _, b in bodies)
         assert any("#!-agent shutdown" in b for _, b in bodies)
 
-        # 4. Reloading keystore bumps global_count monotonically without re-enrolling
         auth_count_before = len(mgr.auth_requests)
         reloaded = WazuhKeyStore("127.0.0.1", mgr.auth_port, base_dir=ks_dir)
         web_creds = reloaded.get("web-01")
@@ -380,7 +366,7 @@ def test_mock_wazuh_manager_enrollment_keystore_and_fleet_sink(tmp_path: Path) -
             enrollment_password="lab-secret", keystore_dir=ks_dir,
         )
         assert sink2.provision_hosts(hosts[:1]) == 1
-        assert len(mgr.auth_requests) == auth_count_before  # zero duplicate enrollments!
+        assert len(mgr.auth_requests) == auth_count_before
         sink2.close()
     finally:
         mgr.stop()
@@ -393,7 +379,6 @@ def test_live_api_wazuh_agent_sink_e2e(tmp_path: Path, monkeypatch: pytest.Monke
     client = TestClient(app_mod.app)
     arch_yaml = (EXAMPLES / "enterprise_saas.yaml").read_text(encoding="utf-8")
     try:
-        # 0. Connectivity probe (reachable mock + empty host)
         probe_ok = probe_wazuh_connection("127.0.0.1", port=mgr.remoted_port, auth_port=mgr.auth_port, verify_tls=False)
         assert probe_ok["ok"] is True and probe_ok["authd_ok"] is True and probe_ok["remoted_ok"] is True
         probe_empty = probe_wazuh_connection("")
@@ -439,7 +424,6 @@ def test_live_api_wazuh_agent_sink_e2e(tmp_path: Path, monkeypatch: pytest.Monke
 def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Torture-test split TLS chunks, TCP drop+reconnect, partial cleanup, UDP mode, 20-agent stress, and CLI."""
     from typer.testing import CliRunner
 
     from archsim.cli import app as cli_app
@@ -448,7 +432,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     cert_path, key_path = _write_self_signed_cert(tmp_path)
     monkeypatch.setenv("ARCHSIM_WAZUH_KEYSTORE_DIR", str(tmp_path / "cli_ks"))
 
-    # 1. Split-chunk TLS enrollment
     split_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     split_sock.bind(("127.0.0.1", 0))
     split_sock.listen(4)
@@ -476,7 +459,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     t_split.join(timeout=2.0)
     assert creds_split.agent_id == "001" and creds_split.raw_key == "a" * 64
 
-    # 2. Mid-stream TCP drop + auto-reconnect sends fresh #!-agent startup
     drop_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     drop_sock.bind(("127.0.0.1", 0))
     drop_sock.listen(4)
@@ -485,7 +467,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     drop_msgs: list[str] = []
 
     def _drop_remoted() -> None:
-        # Connection 1: receive startup + keepalive + drop immediately on log
         c1, _ = drop_sock.accept()
         buf = bytearray()
         try:
@@ -513,7 +494,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
                 c1.close()
             except OSError:
                 pass
-        # Connection 2: accept reconnect and read fresh startup + 2nd log
         c2, _ = drop_sock.accept()
         buf2 = bytearray()
         c2.settimeout(1.0)
@@ -543,7 +523,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     ag.connect_and_startup()
     ag.send_log_message(b"1:/var/log/test.log:msg1")
     time.sleep(0.05)
-    # 2nd send triggers TCP reconnect (OS_SendSecureTCP fails on closed peer -> fresh startup+keepalive+msg2)
     try:
         ag.send_log_message(b"1:/var/log/test.log:msg2")
     except SinkError:
@@ -552,7 +531,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     ag.shutdown()
     assert any("msg1" in m for m in drop_msgs)
 
-    # 3. UDP mode round-trip
     udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     udp_sock.bind(("127.0.0.1", 0))
     udp_sock.settimeout(2.0)
@@ -570,7 +548,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
         udp_ag.shutdown()
         udp_sock.close()
 
-    # 4. Partial provisioning cleanup + 20-agent stress + CLI E2E against mock manager
     mgr = _MockWazuhManager(cert_path, key_path)
     try:
         stress_sink = WazuhAgentFleetSink(
@@ -601,7 +578,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
         assert sent_b > 0 and failed == 0 and errs == []
         stress_sink.close()
 
-        # Partial failure shuts down already-enrolled agent #1 cleanly
         part_sink = WazuhAgentFleetSink(
             "127.0.0.1",
             port=mgr.remoted_port,
@@ -609,10 +585,10 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
             enrollment_password="wrong-now-for-partial-test",
             keystore_dir=tmp_path / "partial_ks",
         )
-        mgr.password = None  # allow #1
+        mgr.password = None
         part_creds = enroll_wazuh_agent("127.0.0.1", mgr.auth_port, agent_name="ok-host-1")
         part_sink._keystore.put(part_creds)
-        mgr.password = "required-secret"  # reject #2
+        mgr.password = "required-secret"
         with pytest.raises(SinkError):
             part_sink.provision_hosts([
                 {"component_id": "ok1", "instance_id": "ok-host-1", "ip": "10.30.2.1", "type": "vm_server"},
@@ -620,7 +596,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
             ])
         mgr.password = None
 
-        # CLI `archsim live --sink wazuh-agent --insecure` E2E smoke test
         runner = CliRunner()
         res_fail = runner.invoke(
             cli_app,
@@ -673,7 +648,6 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
 
 
 def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path: Path) -> None:
-    """Verify SIEM manager skipping, per-PC OS agent scaling, collector routing, and all_assets override."""
     from archsim.wazuh_agent import COLLECTOR_AGENT_NAME, classify_wazuh_collection_role
 
     assert classify_wazuh_collection_role("siem") == "siem_manager"
@@ -700,7 +674,6 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
             for i in range(1, 26)
         ]
 
-        # 1. os_hosts (default realistic mode) with max_agents=0 (auto-all)
         sink_os = WazuhAgentFleetSink(
             "127.0.0.1",
             port=mgr.remoted_port,
@@ -712,7 +685,6 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
             keystore_dir=tmp_path / "ks_os",
         )
         enrolled_cnt = sink_os.provision_hosts(hosts)
-        # 2 servers + 25 PCs + 1 collector = 28 (NO siem, NO waf, NO s3)
         assert enrolled_cnt == 28
         summary = sink_os.agent_summary()
         agent_names = {a["name"] for a in summary["agents"]}
@@ -727,7 +699,6 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         assert summary["os_host_count"] == 27
         assert any(f"OSSEC A:'{COLLECTOR_AGENT_NAME}'" in r and "G:'archsim'" in r for r in mgr.auth_requests)
 
-        # Verify WAF & S3 logs are routed through archsim-log-collector with device-specific location
         ts = dt.datetime(2026, 12, 28, 12, 0, 0, tzinfo=dt.timezone.utc)
         waf_ev = SecurityEvent(
             event_id="ev-waf", timestamp=ts, log_source=LogSourceType.WAF, vendor="cloudflare",
@@ -750,7 +721,6 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         assert matched, f"Expected WAF event routed via collector {col_id} with device-preserving location"
         sink_os.close()
 
-        # 2. all_assets mode enrolls WAF & S3 individually too (still skips siem manager)
         sink_all = WazuhAgentFleetSink(
             "127.0.0.1",
             port=mgr.remoted_port,
@@ -760,14 +730,13 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
             enrollment_sync_delay=0.0,
             keystore_dir=tmp_path / "ks_all",
         )
-        assert sink_all.provision_hosts(hosts) == 29  # 2 servers + 25 PCs + waf + s3 (NO siem)
+        assert sink_all.provision_hosts(hosts) == 29
         all_names = {a["name"] for a in sink_all.agent_summary()["agents"]}
         assert "edge_waf-01" in all_names and "prod_s3-01" in all_names
         assert "secops_siem-01" not in all_names
         assert COLLECTOR_AGENT_NAME not in all_names
         sink_all.close()
 
-        # 3. Stratified PC sampling when max_agents caps total hosts + OS-aware fallback routing
         strat_hosts = [
             {"component_id": "edge_waf", "instance_id": "edge_waf-01", "ip": "203.0.113.1", "type": "waf"},
             {"component_id": "web_01", "instance_id": "web_01-01", "ip": "10.10.1.10", "type": "web_app"},
@@ -782,7 +751,7 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
             "127.0.0.1",
             port=mgr.remoted_port,
             auth_port=mgr.auth_port,
-            max_agents=5,  # 1 server + 3 stratified PCs (1 per dept!) + 1 collector
+            max_agents=5,
             agent_scope="os_hosts",
             enrollment_sync_delay=0.0,
             keystore_dir=tmp_path / "ks_strat",
@@ -793,7 +762,6 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         assert st_depts == {"Finance", "BackendEng", "Operations"}
         assert all(a["subnet"] for a in st_sum["agents"] if a["department"])
 
-        # OS-aware fallback routes unknown macOS endpoint event to MBP-DEV-01 (not Linux web_01-01)
         unseen_mac_ev = SecurityEvent(
             event_id="ev-mac-fb", timestamp=ts, log_source=LogSourceType.EDR_PROCESS, vendor="crowdstrike",
             event_type="proc_create", action="exec", outcome="success", severity=Severity.INFO,
@@ -809,7 +777,6 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
 
 
 def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Verify managed PaaS/SaaS vendor classification and reset/storage/purge helpers & API routes."""
     import httpx
 
     from archsim.wazuh_agent import (
@@ -819,7 +786,6 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
         reset_wazuh_manager_agents,
     )
 
-    # 1. Managed PaaS/SaaS cannot run OS agents; self-hosted equivalents can
     assert classify_wazuh_collection_role("database", "aws_rds") == "agentless_collector"
     assert classify_wazuh_collection_role("database", "postgresql") == "wazuh_agent"
     assert classify_wazuh_collection_role("cicd", "github_actions") == "agentless_collector"
@@ -827,7 +793,6 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
     assert classify_wazuh_collection_role("data_warehouse", "snowflake") == "agentless_collector"
     assert classify_wazuh_collection_role("cache", "aws_elasticache") == "agentless_collector"
 
-    # 2. Seed a fake keystore file to verify clear() removes it
     ks_dir = tmp_path / "ks_clean"
     ks = WazuhKeyStore("127.0.0.1", 1515, base_dir=ks_dir)
     ks.put(WazuhAgentCredentials(agent_id="196", name="prod_eks-01", ip="any", raw_key="a" * 64))
@@ -875,7 +840,6 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
     assert "wazuh-alerts-*" in purged["deleted_patterns"]
     assert "wazuh-monitoring-*" in purged["deleted_patterns"]
     assert purged["freed_mb_estimate"] == 11.0
-    # Safety: never deletes .kibana or .opendistro_security
     assert not any(".kibana" in url or ".opendistro_security" in url for _, url in calls)
 
     reset_res = reset_wazuh_manager_agents(
@@ -890,7 +854,6 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
     assert reset_res["restarted_manager"] is True
     assert not ks.path.is_file()
 
-    # 3. FastAPI routes smoke test
     client = TestClient(app_mod.app)
     r_st = client.post("/api/v1/live/wazuh/storage", json={"host": "127.0.0.1", "indexer_password": "secret"})
     assert r_st.status_code == 200 and r_st.json()["alerts_docs"] == 1000
@@ -910,7 +873,6 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
 
 
 def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
-    """Verify exact Wazuh 4.9.2 wire schemas for Syscollector, SCA, and FIM deep modules."""
     from archsim.wazuh_modules import (
         build_fim_event_from_security_event,
         build_fim_scan_messages,
@@ -929,7 +891,6 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
         "metadata": {"imds_v1": True, "mfa_enforced": False, "ssh_password_auth": True},
     }
 
-    # 1. Syscollector DBSync messages cover all 7 tables + CVEs + edge ports
     sc_msgs = build_syscollector_messages(host_meta, "linux", "10.10.1.5", "web_01-01", now_epoch=1700000000)
     assert sc_msgs
     tables: set[str] = set()
@@ -966,7 +927,6 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
     assert pkg_versions.get("openssh-server") == "1:8.9p1-3ubuntu0.6"
     assert 8443 in ports_seen and 443 in ports_seen
 
-    # 2. SCA CIS policy reflects misconfigurations vs hardened host
     sca_vuln = build_sca_messages(host_meta, "linux", "web_01-01", now_epoch=1700000000)
     sca_hard = build_sca_messages(
         {"component_id": "app_ok", "instance_id": "app_ok-01", "type": "web_app", "exposure": "internal", "vulnerabilities": [], "metadata": {}},
@@ -974,7 +934,7 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
         "app_ok-01",
         now_epoch=1700000000,
     )
-    assert len(sca_vuln) == 7  # 6 checks + 1 summary
+    assert len(sca_vuln) == 7
     checks_v = [json.loads(m.decode()[6:]) for m in sca_vuln[:-1]]
     sum_v = json.loads(sca_vuln[-1].decode()[6:])
     sum_h = json.loads(sca_hard[-1].decode()[6:])
@@ -984,7 +944,6 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
     assert sum_v["score"] < sum_h["score"]
     assert sum_h["policy_id"] == "cis_win11_enterprise" and sum_h["score"] == 100
 
-    # 3. FIM scan markers & real-time events
     scan_msgs = build_fim_scan_messages(now_epoch=1700000000)
     assert len(scan_msgs) == 2
     assert json.loads(scan_msgs[0].decode()[len("8:syscheck:") :])["type"] == "scan_start"
@@ -1062,7 +1021,6 @@ def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
 
 
 def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
-    """Verify deep modules emit for OS hosts (never collector) and respect enable_agent_modules toggle."""
     cert_path, key_path = _write_self_signed_cert(tmp_path)
     mgr = _MockWazuhManager(cert_path, key_path)
     hosts = [
@@ -1104,7 +1062,6 @@ def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
         details={"file_path": "/etc/passwd"},
     )
     try:
-        # Mode A: enable_agent_modules=True
         sink_on = WazuhAgentFleetSink(
             manager_host="127.0.0.1",
             port=mgr.remoted_port,
@@ -1115,7 +1072,7 @@ def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
             enable_agent_modules=True,
             keystore_dir=tmp_path / "ks_mod_on",
         )
-        assert sink_on.provision_hosts(hosts) == 2  # web_01-01 + archsim-log-collector
+        assert sink_on.provision_hosts(hosts) == 2
         on_summary = sink_on.agent_summary()
         col_id = on_summary["collector_agent"]["id"]
         os_id = next(a["id"] for a in on_summary["agents"] if a["name"] == "web_01-01")
@@ -1123,7 +1080,6 @@ def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
         assert on_summary["syscollector_synced_agents"] == 1
         assert on_summary["sca_synced_agents"] == 1
 
-        # Wait briefly for mock manager to ingest TCP frames
         deadline = time.monotonic() + 3.0
         while time.monotonic() < deadline:
             with mgr._lock:
@@ -1148,11 +1104,9 @@ def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
         assert any(b.startswith(b"d:syscollector:") for b in os_msgs)
         assert any(b.startswith(b"p:sca:") for b in os_msgs)
         assert any(b.startswith(b'8:syscheck:{"type": "event"') for b in os_msgs)
-        # Collector agent must NEVER receive OS-level deep modules
         assert not any(b.startswith((b"d:syscollector:", b"p:sca:", b"8:syscheck:")) for b in col_msgs)
         sink_on.close()
 
-        # Mode B: enable_agent_modules=False sends zero module frames
         with mgr._lock:
             mgr.received.clear()
         sink_off = WazuhAgentFleetSink(
@@ -1183,7 +1137,6 @@ def test_wazuh_fleet_sink_deep_modules_on_and_off(tmp_path: Path) -> None:
 
 
 def test_wazuh_fleet_sink_coalesced_tcp_batch_order(tmp_path: Path) -> None:
-    """Verify send_messages_batch coalesces multiple frames per agent with strict monotonic counters."""
     cert_path, key_path = _write_self_signed_cert(tmp_path)
     mgr = _MockWazuhManager(cert_path, key_path)
     try:
@@ -1247,3 +1200,32 @@ def test_wazuh_fleet_sink_coalesced_tcp_batch_order(tmp_path: Path) -> None:
         sink.close()
     finally:
         mgr.stop()
+
+
+def test_enroll_agent_authd_formats_duplicate_error_cleanly(tmp_path: Path) -> None:
+    cert_path, key_path = _write_self_signed_cert(tmp_path)
+    srv_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    srv_sock.bind(("127.0.0.1", 0))
+    srv_sock.listen(1)
+    auth_port = srv_sock.getsockname()[1]
+
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(str(cert_path), str(key_path))
+
+    def _serve() -> None:
+        conn, _ = srv_sock.accept()
+        with ctx.wrap_socket(conn, server_side=True) as tls:
+            tls.recv(4096)
+            tls.sendall(b"ERROR: Duplicate agent name: prod_eks-01\nERROR: Unable to add agent\n")
+
+    t = threading.Thread(target=_serve, daemon=True)
+    t.start()
+    try:
+        with pytest.raises(SinkError) as exc_info:
+            enroll_wazuh_agent("127.0.0.1", auth_port, agent_name="prod_eks-01", verify_tls=False, timeout=5.0)
+        msg = str(exc_info.value)
+        assert "ERROR: Duplicate agent name: prod_eks-01 / ERROR: Unable to add agent" in msg
+        assert "reset_before_start" in msg
+    finally:
+        srv_sock.close()
+        t.join(timeout=2.0)

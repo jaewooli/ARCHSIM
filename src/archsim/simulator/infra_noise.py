@@ -1,5 +1,3 @@
-"""Per-instance host, OS, network, and platform background telemetry (Wazuh/SIEM-scale noise)."""
-
 from __future__ import annotations
 
 import hashlib
@@ -25,7 +23,6 @@ from archsim.simulator.gray_area import sample_diurnal_timestamp
 if TYPE_CHECKING:
     from archsim.llm_content import DomainContext, TelemetryPlan
 
-# Realistic baseline background events per hour per provisioned instance (Wazuh / SIEM scale)
 _BASE_EPH_BY_ASSET: dict[AssetType, int] = {
     AssetType.FIREWALL: 180,
     AssetType.WAF: 160,
@@ -383,7 +380,6 @@ def iter_infra_background_events(
         if not pool:
             continue
         fleet_size = len(pool)
-        # Sublinear instance scaling keeps multi-host enterprise runs realistic without exploding CPU
         effective_instances = min(fleet_size, 1 + int(fleet_size ** 0.5))
         base_eph = _BASE_EPH_BY_ASSET.get(comp.type, 80)
         count = min(per_comp_cap, max(5, int(round(base_eph * effective_instances * hours * mult * 0.35))))

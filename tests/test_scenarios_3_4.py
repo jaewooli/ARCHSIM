@@ -1,5 +1,3 @@
-"""Tests for WBS 3.4-1: 6 expanded MITRE ATT&CK scenarios, multi-scenario distribution, and blind probing."""
-
 from __future__ import annotations
 
 import random

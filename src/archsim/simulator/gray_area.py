@@ -1,12 +1,3 @@
-"""Diurnal time-curve sampling and false-positive-inducing benign (gray-area) telemetry.
-
-Produces realistic SOC triage scenarios that look suspicious on the surface
-(authorized vulnerability scans, nightly bulk backups, developer Shadow IT,
-approved business travel logins, scheduled secret rotations) while remaining
-strictly benign (``labels.is_malicious = False``) and grounded in real actors
-and topology assets.
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -32,14 +23,11 @@ from archsim.simulator.context import TopologyContext
 if TYPE_CHECKING:
     from archsim.llm_content import TelemetryPlan
 
-# 24-hour enterprise traffic weight curve (UTC hour 0..23):
-# Night trough (00-05), morning ramp (06-08), double-peaked business hours (09-17)
-# with slight lunch dip at 12h, evening wind-down (18-23).
 _DIURNAL_WEIGHTS: tuple[float, ...] = (
-    0.30, 0.25, 0.22, 0.22, 0.25, 0.35,  # 00..05 (night trough)
-    0.65, 1.05, 1.45, 1.95, 2.20, 2.05,  # 06..11 (morning ramp -> peak)
-    1.65, 1.90, 2.15, 2.10, 1.85, 1.40,  # 12..17 (lunch dip -> afternoon peak)
-    0.95, 0.75, 0.60, 0.50, 0.40, 0.35,  # 18..23 (evening wind-down)
+    0.30, 0.25, 0.22, 0.22, 0.25, 0.35,
+    0.65, 1.05, 1.45, 1.95, 2.20, 2.05,
+    1.65, 1.90, 2.15, 2.10, 1.85, 1.40,
+    0.95, 0.75, 0.60, 0.50, 0.40, 0.35,
 )
 
 _SCANNER_PROBES: tuple[tuple[str, int], ...] = (
@@ -76,7 +64,6 @@ def sample_diurnal_timestamp(
     if window_sec <= 0:
         return start_dt
 
-    # Collect hourly slots inside [start_dt, start_dt + window_sec]
     slots: list[tuple[int, int, int]] = []
     hour_boundaries: list[int] = []
     cursor = 0
@@ -89,7 +76,6 @@ def sample_diurnal_timestamp(
         slots.append((cursor, slot_end, cur_dt.hour))
         cursor = slot_end + 1
 
-    # Top-of-the-hour cron / backup / ETL batch spike (:00..:03)
     if batch_spike_prob > 0.0 and hour_boundaries and rng.random() < batch_spike_prob:
         anchor = rng.choice(hour_boundaries)
         spike_end = min(window_sec, anchor + 210)
@@ -175,7 +161,6 @@ def iter_gray_area_events(
     is_high = cfg.volume_profile == VolumeProfile.HIGH_NOISE
     ticket_num = 4100 + (cfg.seed % 800)
 
-    # 1. Authorized Vulnerability Scanner (Qualys / Nessus burst on WAF / Web / LB)
     scan_target = _pick_comp_for_types(
         spec,
         (AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, AssetType.WEB_APP),
@@ -229,7 +214,6 @@ def iter_gray_area_events(
                     labels={"is_malicious": False, "is_gray_area": True, "gray_area_type": "authorized_vuln_scan"},
                 )
 
-    # 2. Scheduled Nightly Bulk Database / Object Storage Backup (high-volume benign transfer)
     backup_target = _pick_comp_for_types(
         spec,
         (AssetType.DATABASE, AssetType.DATA_WAREHOUSE, AssetType.OBJECT_STORAGE),
@@ -294,7 +278,6 @@ def iter_gray_area_events(
                 labels={"is_malicious": False, "is_gray_area": True, "gray_area_type": "scheduled_bulk_backup"},
             )
 
-    # 3. Developer Shadow IT (curl | sh on Unix/macOS or winget/irm on Windows — OS-consistent!)
     edr_target = _pick_comp_for_types(
         spec,
         (AssetType.WORKSTATION, AssetType.EDR),
@@ -352,7 +335,6 @@ def iter_gray_area_events(
                 labels={"is_malicious": False, "is_gray_area": True, "gray_area_type": "developer_shadow_it"},
             )
 
-    # 4. Approved Business Travel Login (unusual geo, but MFA passed + managed device + travel ticket)
     auth_target = _pick_comp_for_types(
         spec,
         (AssetType.IDP_SSO, AssetType.VPN),
@@ -399,7 +381,6 @@ def iter_gray_area_events(
                 labels={"is_malicious": False, "is_gray_area": True, "gray_area_type": "approved_business_travel"},
             )
 
-    # 5. Scheduled Admin / Automation Secret & Key Rotation
     iam_target = _pick_comp_for_types(
         spec,
         (AssetType.SECRETS_MANAGER, AssetType.IAM, AssetType.ACTIVE_DIRECTORY),

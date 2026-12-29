@@ -1,5 +1,3 @@
-"""Unit tests for OpenAI-compatible LLM client and LLM-first natural language parser."""
-
 from __future__ import annotations
 
 import json
@@ -58,7 +56,6 @@ def test_llm_config_from_env_variants(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert cfg_openai.model == "gpt-4o-mini"
     assert cfg_openai.api_key is not None
     assert cfg_openai.api_key.get_secret_value() == "sk-secret-test-1234"
-    # SecretStr must mask the API key in repr/str
     assert "sk-secret-test-1234" not in repr(cfg_openai)
     assert "sk-secret-test-1234" not in str(cfg_openai)
 
@@ -69,7 +66,6 @@ def test_llm_config_from_env_variants(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert "generativelanguage.googleapis.com" in cfg_gemini.base_url
     assert cfg_gemini.model == "gemini-2.5-flash"
 
-    # Keyless local server (e.g. Ollama / vLLM) via ARCHSIM_LLM_BASE_URL
     _clear_llm_env(monkeypatch)
     monkeypatch.setenv("ARCHSIM_LLM_BASE_URL", "http://localhost:11434/v1")
     monkeypatch.setenv("ARCHSIM_LLM_MODEL", "llama3.1")
@@ -81,7 +77,6 @@ def test_llm_config_from_env_variants(monkeypatch: pytest.MonkeyPatch, tmp_path:
     assert cfg_local.max_tokens == 1024
     assert cfg_local.api_key is None
 
-    # Explicit disable overrides keys
     monkeypatch.setenv("ARCHSIM_LLM_DISABLED", "1")
     assert LLMConfig.from_env() is None
 
@@ -96,7 +91,6 @@ def test_llm_config_dotenv_loading_respects_existing_env(monkeypatch: pytest.Mon
         "ARCHSIM_LLM_MODEL=dotenv-model\n",
         encoding="utf-8",
     )
-    # Pre-existing env var must win over .env
     monkeypatch.setenv("ARCHSIM_LLM_MODEL", "override-model")
     cfg = LLMConfig.from_env(dotenv_path=env_file)
     assert cfg is not None
@@ -225,7 +219,6 @@ def test_parse_nl_with_llm_handles_negation_multi_instance_and_sanitization():
     assert any("quantum_flux_router" in w for w in spec.warnings)
     assert len(stub.calls) == 1
 
-    # use_llm=False must skip LLM even if a client is supplied
     spec_no_llm = parse_architecture_text(
         "WAF와 EKS 사용",
         fmt="natural_language",
@@ -240,23 +233,19 @@ def test_parse_nl_fallback_and_strict_error_and_offline_mode(monkeypatch: pytest
     monkeypatch.chdir(tmp_path)
     _clear_llm_env(monkeypatch)
 
-    # Offline / unconfigured env uses rule-based parser cleanly
     spec_offline = parse_natural_language("WAF와 EKS 사용")
     assert spec_offline.source_format == "natural_language"
     assert {c.type for c in spec_offline.components} == {AssetType.WAF, AssetType.KUBERNETES}
 
-    # Unconfigured env with allow_fallback=False must raise LLMError
     with pytest.raises(LLMError, match="no LLM API key"):
         parse_natural_language("WAF와 EKS 사용", allow_fallback=False)
 
-    # LLM error with allow_fallback=True falls back to rule-based parser with warning
     failing_stub = _StubLLMClient(error=LLMError("upstream timeout"))
     spec_fallback = parse_natural_language("WAF와 EKS 사용", llm_client=failing_stub, allow_fallback=True)
     assert spec_fallback.source_format == "natural_language"
     assert {c.type for c in spec_fallback.components} == {AssetType.WAF, AssetType.KUBERNETES}
     assert any("fell back to rule-based NL parser" in w for w in spec_fallback.warnings)
 
-    # LLM error with allow_fallback=False raises LLMError
     with pytest.raises(LLMError, match="upstream timeout"):
         parse_natural_language("WAF와 EKS 사용", llm_client=failing_stub, allow_fallback=False)
 
@@ -264,21 +253,18 @@ def test_parse_nl_fallback_and_strict_error_and_offline_mode(monkeypatch: pytest
 def test_api_health_llm_status_and_strict_llm(monkeypatch: pytest.MonkeyPatch):
     client = TestClient(app)
 
-    # Default test fixture disables live LLM
     r_health_off = client.get("/health")
     assert r_health_off.status_code == 200
     body_off = r_health_off.json()
     assert body_off["llm_enabled"] is False
     assert body_off["llm_model"] is None
 
-    # strict_llm=True returns 502 when LLM is disabled/unconfigured
     r_strict = client.post(
         "/api/v1/parse",
         json={"content": "WAF와 EKS 사용", "format": "natural_language", "strict_llm": True},
     )
     assert r_strict.status_code == 502
 
-    # When LLM is configured, /health reports model/base_url without leaking api_key
     _clear_llm_env(monkeypatch)
     monkeypatch.setenv("OPENAI_API_KEY", "sk-never-leak-this")
     r_health_on = client.get("/health")

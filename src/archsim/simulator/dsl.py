@@ -1,5 +1,3 @@
-"""Custom Attack Scenario DSL (YAML + LLM/offline compiler) with strict MITRE, OS, and protocol guardrails."""
-
 from __future__ import annotations
 
 import json
@@ -311,8 +309,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
         ):
             actor_cat = ActorCategory.COMPROMISED_SERVICE
 
-    # Strictly ordered by MITRE ATT&CK kill-chain phase:
-    # 1. Initial Access
     will_pivot_inward = any(
         k in low for k in ("k8s", "kubernetes", "pod", "컨테이너", "쿠버네티스", "kms", "iam", "권한", "role", "secret", "vault", "키", "s3", "bucket", "storage", "스토리지", "버킷", "db", "sql", "database", "데이터베이스", "유출", "exfil")
     )
@@ -366,7 +362,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
                 )
             )
 
-    # 2. Execution / Privilege Escalation
     if any(k in low for k in ("k8s", "kubernetes", "pod", "컨테이너", "쿠버네티스")) and LogSourceType.K8S_AUDIT in detected:
         steps.append(
             CustomScenarioStep(
@@ -397,7 +392,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
-    # 3. Collection
     if any(k in low for k in ("s3", "bucket", "storage", "스토리지", "버킷", "유출", "exfil")) and LogSourceType.STORAGE_ACCESS in detected:
         steps.append(
             CustomScenarioStep(
@@ -428,7 +422,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
-    # 4. Command and Control / Exfiltration over DNS
     if any(k in low for k in ("dns", "tunnel", "터널")) and (
         LogSourceType.DNS_QUERY in detected or LogSourceType.EDR_DNS in detected
     ):
@@ -447,7 +440,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
-    # 5. Impact
     if any(k in low for k in ("kms", "iam", "권한", "role", "secret", "vault", "키")) and LogSourceType.CLOUD_AUDIT in detected:
         steps.append(
             CustomScenarioStep(
@@ -464,7 +456,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
         )
 
     if not steps:
-        # Generic fallback grounded in first available architecture log source
         first_src = next(iter(spec.detected_log_sources), LogSourceType.HTTP_ACCESS)
         steps.append(
             CustomScenarioStep(
@@ -479,7 +470,6 @@ def build_fallback_custom_scenario(prompt: str, spec: ArchitectureSpec) -> Custo
             )
         )
 
-    # Ensure external_attacker always enters through an exposed perimeter asset when one exists
     if actor_cat == ActorCategory.EXTERNAL_ATTACKER and steps:
         first_comp_types = {c.type for c in spec.components if steps[0].log_source in c.log_sources}
         public_types = {AssetType.WAF, AssetType.CDN, AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, AssetType.WEB_APP, AssetType.IDP_SSO, AssetType.VPN, AssetType.EMAIL_GATEWAY}
@@ -750,7 +740,6 @@ def generate_scenario_with_harness(
             if not allow_fallback:
                 raise
 
-        # Deterministic safe fallback when LLM output remains logically invalid
         if not allow_fallback:
             raise LLMError(
                 f"LLM scenario failed invariant verification after repair: {report.errors[0].code} ({report.errors[0].message})"
@@ -811,7 +800,6 @@ def generate_scenarios_best_of_n(
         seen_ids.add(sc.id)
         pool.append((sc, rep))
 
-    # 1. Primary candidate through the full harness (LLM + 1-shot repair or deterministic)
     primary_sc, primary_rep = generate_scenario_with_harness(
         llm_prompt if use_llm else cleaned_prompt,
         spec,
@@ -821,9 +809,7 @@ def generate_scenarios_best_of_n(
     )
     _add_candidate(primary_sc, primary_rep)
 
-    # 2. Additional diverse candidates (if n > 1)
     if n > 1:
-        # Try single-call multi-candidate LLM generation if LLM is active
         client = llm_client
         if client is None and use_llm:
             try:
@@ -880,7 +866,6 @@ def generate_scenarios_best_of_n(
                 if not allow_fallback:
                     raise
 
-        # Top up remaining candidates deterministically only when fallback is allowed
         if allow_fallback:
             angle_idx = 0
             while len(pool) < n and angle_idx < len(_MULTI_CANDIDATE_ANGLES):
@@ -895,7 +880,6 @@ def generate_scenarios_best_of_n(
                 )
                 _add_candidate(variant_sc, verify_custom_scenario(variant_sc, spec))
 
-    # 3. Stage 1 (Hard Gate) + Stage 2 (Normalized Rubric) + Stage 3 (Optional LLM-as-a-Judge)
     from archsim.scoring import apply_llm_judge_to_scores
 
     scores_by_id = {

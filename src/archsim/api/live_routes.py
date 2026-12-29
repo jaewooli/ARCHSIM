@@ -1,5 +1,3 @@
-"""Continuous Live SIEM Lab REST API (/api/v1/live/*)."""
-
 from __future__ import annotations
 
 from typing import Any, Literal
@@ -57,13 +55,11 @@ class LiveStartRequest(BaseModel):
     lang: str = Field(default="en", max_length=8)
     telemetry_plan: TelemetryPlan | None = None
 
-    # Target SIEM sink
     sink_type: LiveSinkKind = "preview-only"
     host: str | None = Field(default=None, max_length=255)
     port: int = Field(default=514, ge=1, le=65535)
     line_format: SyslogLineFormat = "wazuh_raw"
 
-    # Wazuh Virtual Agent Fleet (1515/tcp enrollment + 1514/tcp|udp AES-256-CBC)
     auth_port: int = Field(default=1515, ge=1, le=65535)
     enrollment_password: str | None = Field(default=None, max_length=256)
     agent_groups: str | None = Field(default="archsim", max_length=255)
@@ -91,7 +87,6 @@ class LiveStartRequest(BaseModel):
     verify_tls: bool = True
     export_format: ExportFormat = "wazuh"
 
-    # Live pacing
     strip_labels: bool = True
     speed: float = Field(default=1.0, ge=0.25, le=20.0)
     tick_seconds: float = Field(default=1.0, ge=0.2, le=5.0)
@@ -155,7 +150,6 @@ def _resolve_live_spec(req: LiveStartRequest) -> ArchitectureSpec:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         except (ValueError, yaml.YAMLError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    # Fallback cleanly to _resolve_replay_spec error semantics
     from archsim.api.replay_routes import ReplayRequest
 
     return _resolve_replay_spec(ReplayRequest())

@@ -1,5 +1,3 @@
-"""Shift-Left CI/CD architecture security auditing, attack-path analysis, Markdown & SARIF v2.1.0 reporting."""
-
 from __future__ import annotations
 
 import json
@@ -736,7 +734,7 @@ def run_architecture_audit(
     source_file: str = "architecture",
 ) -> AuditReport:
     """Run formal invariants, exposure/CVE/misconfig checks, SG rules, and graph attack-path analysis."""
-    del source_file  # reserved for report context / future rule scoping
+    del source_file
     verification = verify_topology(spec)
     findings: list[AuditFinding] = []
     risky_comp_ids: set[str] = set()
@@ -778,7 +776,7 @@ def run_architecture_audit(
 
     findings.sort(key=lambda f: (-_SEVERITY_RANK[f.severity], f.rule_id, f.target))
 
-    counts = {sev: 0 for sev in ("critical", "high", "medium", "low", "info")}
+    counts = dict.fromkeys(("critical", "high", "medium", "low", "info"), 0)
     for f in findings:
         counts[f.severity] += 1
     counts["total"] = len(findings)

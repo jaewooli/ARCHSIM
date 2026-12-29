@@ -1,5 +1,3 @@
-"""External, cloud, CI/CD, and container/Kubernetes attack chain builders."""
-
 from __future__ import annotations
 
 import random
@@ -8,7 +6,6 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
 from archsim.models import (
-    ArchitectureSpec,
     AssetType,
     LogSourceType,
     MockActor,
@@ -28,7 +25,6 @@ if TYPE_CHECKING:
 def run_external_chain(
     scenario: str,
     rng: random.Random,
-    spec: ArchitectureSpec,
     actor: MockActor,
     start_ts: datetime,
     topo: TopologyContext,
@@ -46,7 +42,6 @@ def run_external_chain(
         else:
             sqli_path = sqli_raw
             sqli_payload = "admin' UNION SELECT username,password_hash FROM users--"
-        # Step 1: Perimeter WAF/CDN is hit FIRST when present (physically before ALB/Web App)
         has_waf = topo.has_any_asset_type((AssetType.WAF, AssetType.CDN))
         if has_waf:
             events.append(
@@ -65,7 +60,6 @@ def run_external_chain(
                     preferred_asset_types=(AssetType.WAF, AssetType.CDN),
                 )
             )
-        # Step 2: Automated recon scan reaching HTTP surface (ALB / Web App / API GW)
         if topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
             base_offset = 18 if has_waf else 0
             for idx, path in enumerate(("/.env", "/wp-admin/install.php", "/actuator/heapdump"), start=1):
@@ -121,7 +115,6 @@ def run_external_chain(
                     plan,
                 )
             )
-        # Step 3: Credential stuffing attempts against externally reachable IdP/SSO
         if topo.has_any_asset_type((AssetType.IDP_SSO,)):
             corp_dom = domain.corporate_domain
             target_users = (f"admin@{corp_dom}", f"finance@{corp_dom}", f"j.kim@{corp_dom}")
@@ -149,7 +142,6 @@ def run_external_chain(
         target_ns = k8s_plan.k8s_namespaces[0] if k8s_plan.k8s_namespaces else "production"
         svc_name = domain.service_names[0] if domain.service_names else "app-api"
 
-        # Step 1: Cluster-wide Kubernetes secrets listing
         if topo.has_any_asset_type((AssetType.KUBERNETES,)):
             events.append(
                 _make_event(
@@ -175,7 +167,6 @@ def run_external_chain(
                     plan,
                 )
             )
-        # Step 2: Secrets Manager bulk read or IAM credential enumeration
         if topo.has_any_asset_type((AssetType.SECRETS_MANAGER,)):
             events.append(
                 _make_event(
@@ -205,7 +196,6 @@ def run_external_chain(
                     preferred_asset_types=(AssetType.IAM,),
                 )
             )
-        # Step 3: Interactive pod exec lateral movement
         if topo.has_any_asset_type((AssetType.KUBERNETES,)):
             events.append(
                 _make_event(

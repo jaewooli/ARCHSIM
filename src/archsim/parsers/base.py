@@ -1,5 +1,3 @@
-"""Shared normalization helpers for parsed infrastructure architectures."""
-
 from __future__ import annotations
 
 import hashlib
@@ -47,7 +45,6 @@ def _rfc1035_label(raw: str, max_len: int = 63, force_hash: str | None = None) -
 
 
 def _assign_component_ip(comp: InfraComponent, used_ips: set[str]) -> str:
-    """Assign a deterministic, collision-free zone-based IPv4 address."""
     prefix = ZONE_SUBNET_PREFIX.get(comp.zone, "10.30")
     digest = hashlib.sha256(f"{comp.id}:{comp.type.value}:{comp.zone.value}".encode()).digest()
     if comp.zone == NetworkZone.INTERNET or prefix.count(".") == 2:
@@ -81,7 +78,6 @@ def _assign_component_ip(comp: InfraComponent, used_ips: set[str]) -> str:
 
 
 def _assign_component_fqdn(comp: InfraComponent, default_env: str, used_fqdns: set[str] | None = None) -> str:
-    """Assign a deterministic internal FQDN incorporating component id, env, and zone."""
     comp_slug = _rfc1035_label(comp.id)
     env_slug = _rfc1035_label(comp.tags.get("env") or default_env)
     zone_slug = comp.zone.value.replace("_", "-")
@@ -107,7 +103,6 @@ def enrich_component(component: InfraComponent) -> InfraComponent:
 
 
 def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
-    """Clean invalid/dangling edges and infer missing security-tier connections for isolated assets."""
     comp_by_id = {c.id: c for c in spec.components}
     valid_edges: list[InfraEdge] = []
     seen_pairs: set[tuple[str, str]] = set()
@@ -148,7 +143,6 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
                 return by_type[t]
         return []
 
-    # 1. External Edge (WAF / CDN / Firewall) -> DMZ Entry (ALB / API GW / Web App)
     edge_front = by_type.get(AssetType.WAF, []) + by_type.get(AssetType.CDN, []) + by_type.get(AssetType.FIREWALL, [])
     dmz_targets = by_type.get(AssetType.LOAD_BALANCER, []) + by_type.get(AssetType.API_GATEWAY, [])
     if not dmz_targets:
@@ -158,7 +152,6 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
             if dst.id not in connected_ids or src.id not in connected_ids:
                 _add_edge(src.id, dst.id, "https", "Auto-inferred perimeter edge traffic")
 
-    # 2. DMZ Entry (ALB / API GW) -> Internal App Workloads (K8s / Web / Microservice / Container)
     app_workloads = (
         by_type.get(AssetType.KUBERNETES, [])
         + by_type.get(AssetType.WEB_APP, [])
@@ -171,7 +164,6 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
             for dst in app_workloads[:2]:
                 _add_edge(src.id, dst.id, "https", "Auto-inferred ingress to application tier")
 
-    # 3. Internal App Workloads -> Data & Secrets (DB / Cache / S3 / Secrets / Queue)
     primary_app = app_workloads[0] if app_workloads else None
     if primary_app:
         for dst in by_type.get(AssetType.DATABASE, []):
@@ -190,7 +182,6 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
             if dst.id not in connected_ids:
                 _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to data warehouse")
 
-    # 4. Remote Access & Ops: VPN -> Bastion -> App/DB, CI/CD -> App
     bastions = by_type.get(AssetType.BASTION, [])
     for vpn in by_type.get(AssetType.VPN, []):
         if vpn.id not in connected_ids:
@@ -215,7 +206,6 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
             if reg_src is not None:
                 _add_edge(reg_src.id, reg.id, "https", "Auto-inferred container image registry")
 
-    # 5. Corporate & Identity: Email -> Workstation -> EDR, IdP -> IAM
     workstations = by_type.get(AssetType.WORKSTATION, [])
     edrs = by_type.get(AssetType.EDR, [])
     for email_gw in by_type.get(AssetType.EMAIL_GATEWAY, []):
@@ -251,7 +241,6 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
             for src in dlp_sources:
                 _add_edge(src.id, dlp.id, "https", "Auto-inferred DLP inspection")
 
-    # 6. SIEM log aggregation (connect primary security/app sensor if SIEM is isolated)
     for siem in by_type.get(AssetType.SIEM, []):
         if siem.id not in connected_ids:
             feeders = edrs[:1] or edge_front[:1] or by_type.get(AssetType.IAM, [])[:1] or (
@@ -291,7 +280,6 @@ def enrich_architecture(spec: ArchitectureSpec, *, infer_workstation: bool = Tru
         seen_ids.add(cid)
         normalized.append(enrich_component(comp))
 
-    # If corporate/internal-access assets exist without an explicit workstation asset, add a corporate workstation fleet
     types_present = {c.type for c in normalized}
     if infer_workstation and AssetType.WORKSTATION not in types_present:
         trigger_type = next((t for t in _CORP_WORKSTATION_TRIGGERS if t in types_present), None)
@@ -363,7 +351,6 @@ def enrich_architecture(spec: ArchitectureSpec, *, infer_workstation: bool = Tru
                 comp.criticality = "tier1_critical"
             else:
                 comp.criticality = "tier2_standard"
-        # Auto-surface Kubernetes security risks into component vulnerabilities
         sec_risks = comp.metadata.get("security_risks")
         if isinstance(sec_risks, list):
             for risk in sec_risks:

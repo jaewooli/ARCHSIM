@@ -1,6 +1,3 @@
-
-"""Baseline (benign) security telemetry event generators for every log source."""
-
 from __future__ import annotations
 
 import hashlib

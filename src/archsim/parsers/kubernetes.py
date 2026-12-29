@@ -1,5 +1,3 @@
-"""Kubernetes multi-document YAML manifest parser with Service exposure, RBAC, and Pod security analysis."""
-
 from __future__ import annotations
 
 import re
@@ -148,7 +146,6 @@ def _tokenize_image_repo(image: str) -> set[str]:
         head, tail = clean.split("/", 1)
         if "." in head or ":" in head or head == "localhost":
             clean = tail
-    # Strip :tag only from the final path segment
     last_slash = clean.rfind("/")
     colon_idx = clean.find(":", last_slash + 1)
     if colon_idx != -1:
@@ -349,7 +346,6 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             seen_edges.add((src, dst))
             edges.append(InfraEdge(source=src, target=dst, protocol=protocol))
 
-    # Pass 1: Extract components, roles, bindings, and routing metadata
     for doc in docs:
         kind = str(doc.get("kind") or "")
         meta = _as_dict(doc.get("metadata"))
@@ -584,7 +580,6 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             )
         )
 
-    # Control Plane component
     components.insert(
         0,
         InfraComponent(
@@ -607,7 +602,6 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             if wl.namespace == target_ns and all(wl.labels.get(k) == v for k, v in selector.items())
         ]
 
-    # Pass 2A: Exposed Services -> matched Workloads
     for svc in exposed_services:
         if svc.comp_id is None:
             continue
@@ -615,7 +609,6 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         for wl in _matching_workloads(svc.namespace, svc.selector):
             _add_edge(svc.comp_id, wl.comp.id, protocol=proto)
 
-    # Pass 2A-bis: Apply NetworkPolicy allowed ingress ports to matched workloads & incoming edges
     if netpol_rules:
         comp_np_ports: dict[str, list[int]] = {}
         for np_ns, pod_sel, np_ports in netpol_rules:
@@ -632,7 +625,6 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             if edge.target in comp_np_ports:
                 edge.allowed_ports = sorted(set(edge.allowed_ports) | set(comp_np_ports[edge.target]))
 
-    # Pass 2B: Ingress -> Backend Service / Workload routing
     for ing in ingresses:
         routed = False
         for svc_name in ing.backend_services:
@@ -648,12 +640,10 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
                     routed = True
 
         if not ing.backend_services and not routed:
-            # Fallback for minimal Ingress manifests lacking backend spec: same-ns HTTP workloads only
             for wl in workloads:
                 if wl.namespace == ing.namespace and wl.comp.type in _HTTP_CAPABLE_TYPES:
                     _add_edge(ing.comp_id, wl.comp.id, protocol="http")
 
-    # Pass 2C: RBAC evaluation & ServiceAccount correlation
     if has_rbac:
         used_ids.add("k8s_rbac")
         overprivileged_findings: list[dict[str, Any]] = []

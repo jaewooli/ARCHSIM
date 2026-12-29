@@ -1,6 +1,3 @@
-/* ArchSim Dashboard Charts, Events/Timeline, MITRE, Scope Studio & Simulation Replay View */
-
-/* Bar Lists */
 .bar-list {
   display: flex;
   flex-direction: column;
@@ -37,7 +34,6 @@
 .bar-fill.nature-machine { background: var(--emerald); }
 .bar-fill.nature-threat { background: var(--rose); }
 
-/* Timeline & Log Table */
 .timeline-stage {
   background: var(--bg-subtle);
   border: 1px solid var(--border);
@@ -133,10 +129,6 @@
   overflow: auto;
   border: 1px solid var(--border);
   border-radius: 8px;
-}
-
-.compact-table {
-  max-height: 240px;
 }
 
 .data-table {
@@ -251,7 +243,6 @@
   color: var(--text-secondary);
 }
 
-/* MITRE Matrix */
 .mitre-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
@@ -309,7 +300,6 @@
   border-color: var(--rose-border);
 }
 
-/* Topology & Scope Config Studio */
 .scope-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;
@@ -425,8 +415,6 @@ select {
   color: var(--rose);
 }
 
-
-/* Language Switcher */
 .lang-switch {
   display: grid;
   grid-template-columns: repeat(3, 1fr);
@@ -459,7 +447,6 @@ select {
   box-shadow: 0 1px 2px rgba(9, 9, 11, 0.10);
 }
 
-/* Button Spinner */
 .btn-spinner {
   display: inline-block;
   width: 12px;
@@ -480,7 +467,6 @@ select {
   to { transform: rotate(360deg); }
 }
 
-/* Live Simulation Pipeline HUD */
 .sim-hud {
   margin: 12px 20px 0;
   padding: 12px 16px;
@@ -635,7 +621,6 @@ select {
   min-height: 16px;
 }
 
-/* KPI & Feed Live Reveal Animations */
 .kpi-card.sim-flash {
   animation: sim-kpi-flash 0.75s ease-out;
 }
@@ -686,8 +671,6 @@ select {
   }
 }
 
-
-/* MITRE Enriched Cards & Detail Panel */
 .mitre-intro {
   margin: 4px 0 0;
   font-size: 11.5px;
@@ -767,8 +750,6 @@ select {
   line-height: 1.3;
 }
 
-
-/* AI New Topology Builder Panel & Threat Ratio Presets */
 .btn-ai {
   background: var(--violet-bg);
   border-color: var(--violet-border);
@@ -875,7 +856,6 @@ select {
   color: var(--accent);
 }
 
-/* Verification Harness Badges & Custom Scenario Active Bar */
 .verify-pill {
   display: inline-flex;
   align-items: center;
@@ -941,8 +921,6 @@ select {
   font-weight: 600;
 }
 
-
-/* Topology -> Scenario Guided Next-Steps Bar */
 .next-steps-bar {
   padding: 9px 11px;
   border-radius: 8px;
@@ -970,8 +948,6 @@ select {
   gap: 6px;
 }
 
-
-/* Dedicated Simulation Replay & Kill-Chain Storyboard View */
 .sim-summary-strip {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -1302,7 +1278,6 @@ select {
   }
 }
 
-/* ==================== LIVE SIEM LAB (V2 #9) ==================== */
 .live-grid-2 {
   display: grid;
   grid-template-columns: 1fr 1fr;

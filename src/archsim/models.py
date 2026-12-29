@@ -1,5 +1,3 @@
-"""Canonical Pydantic models for infrastructure, predicted mock actors, and security telemetry."""
-
 from __future__ import annotations
 
 from datetime import datetime, timezone
@@ -10,7 +8,6 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class AssetType(str, Enum):
-    # Perimeter & Network
     WAF = "waf"
     CDN = "cdn"
     LOAD_BALANCER = "load_balancer"
@@ -20,33 +17,28 @@ class AssetType(str, Enum):
     VPN = "vpn"
     DNS = "dns"
 
-    # Compute & Workloads
     KUBERNETES = "kubernetes"
     VM_SERVER = "vm_server"
     SERVERLESS = "serverless"
     BASTION = "bastion"
     MICROSERVICE = "microservice"
 
-    # Identity & Access
     IDP_SSO = "idp_sso"
     IAM = "iam"
     ACTIVE_DIRECTORY = "active_directory"
     SECRETS_MANAGER = "secrets_manager"
 
-    # Corporate Endpoints & Security Stack
     WORKSTATION = "workstation"
     EDR = "edr"
     SIEM = "siem"
     DLP = "dlp"
     EMAIL_GATEWAY = "email_gateway"
 
-    # Data & Storage
     DATABASE = "database"
     OBJECT_STORAGE = "object_storage"
     DATA_WAREHOUSE = "data_warehouse"
     CACHE = "cache"
 
-    # DevOps & CI/CD
     CICD = "cicd"
     GIT_REPO = "git_repo"
     CONTAINER_REGISTRY = "container_registry"
@@ -128,7 +120,6 @@ class ActorCategory(str, Enum):
     CICD_AUTOMATION = "cicd_automation"
     SECURITY_AGENT = "security_agent"
     THIRD_PARTY_PARTNER = "third_party_partner"
-    # Threat & anomalous actors
     EXTERNAL_ATTACKER = "external_attacker"
     COMPROMISED_ENDPOINT = "compromised_endpoint"
     INSIDER_THREAT = "insider_threat"

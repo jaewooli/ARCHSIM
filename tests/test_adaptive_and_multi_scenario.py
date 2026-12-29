@@ -1,5 +1,3 @@
-"""Tests for V2 Roadmap #7: Multi-custom scenarios, adaptive attacker evasion, and cross-actor pivots."""
-
 from __future__ import annotations
 
 import importlib
@@ -94,7 +92,6 @@ steps:
 
 
 def test_multi_document_custom_scenarios_and_api_list_execution() -> None:
-    """Multi-doc --- YAML and API custom_scenarios_yaml_list both run 2 custom scenarios simultaneously."""
     combined_yaml = f"{_CUSTOM_SC_A.strip()}\n---\n{_CUSTOM_SC_B.strip()}\n"
     loaded = load_custom_scenarios_yaml(combined_yaml)
     assert set(loaded.keys()) == {"custom_alpha_probe", "custom_beta_iam"}
@@ -112,7 +109,6 @@ def test_multi_document_custom_scenarios_and_api_list_execution() -> None:
     assert "custom_alpha_exploit" in seen_custom_types
     assert "custom_beta_role_attach" in seen_custom_types
 
-    # API custom_scenarios_yaml_list simultaneous execution
     client = TestClient(app_mod.app)
     arch_yaml = (EXAMPLES / "enterprise_saas.yaml").read_text(encoding="utf-8")
     resp = client.post(
@@ -139,7 +135,6 @@ def test_multi_document_custom_scenarios_and_api_list_execution() -> None:
 
 
 def test_adaptive_attacker_evasion_resumes_after_probabilistic_block_only() -> None:
-    """Adaptive evasion rotates IP/technique after a semantic WAF block; explicit IMDSv2 hardening stays blocked."""
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     ctx = TopologyContext(spec, total_actors=20)
     actor = MockActor(
@@ -199,7 +194,6 @@ def test_adaptive_attacker_evasion_resumes_after_probabilistic_block_only() -> N
     adapted = apply_adaptive_evasion(
         [ev1],
         [ev1, ev2, ev3],
-        spec,
         actor,
         ctx,
         random.Random(42),
@@ -216,7 +210,6 @@ def test_adaptive_attacker_evasion_resumes_after_probabilistic_block_only() -> N
     assert [e.labels["kill_chain_step"] for e in adapted] == [1, 2, 3, 4]
     assert all(e.labels["campaign_outcome"] == "evaded_and_breached" for e in adapted)
 
-    # Deterministic IMDSv2 hardening must NEVER be bypassed by adaptive evasion
     hardened_yaml = """
 name: Hardened IMDS
 components:
@@ -247,7 +240,6 @@ components:
 
 
 def test_cross_actor_pivot_chain_parity_and_zero_leak() -> None:
-    """Confirmed Stage-1 credential compromise spawns Stage-2 cross-actor pivot with stream parity and zero leak."""
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     cfg = ScaleConfig(
         preset=ScalePreset.TINY,
@@ -266,11 +258,9 @@ def test_cross_actor_pivot_chain_parity_and_zero_leak() -> None:
         assert pv.details["pivot_from_correlation_id"] == pv.correlation_id
         assert pv.labels["kill_chain_step"] >= 2
 
-    # Exact parity with stream_telemetry
     streamed = list(stream_telemetry(spec, cfg, use_llm=False, sort_events=True, chunk_size=100))
     assert [e.event_id for e in streamed] == [e.event_id for e in sim.events]
 
-    # strip_labels=True scrubs pivot_from_actor_id & pivot_from_correlation_id cleanly
     exported = export_events(pivots, fmt="wazuh", strip_labels=True)
     assert "is_malicious" not in exported
     assert not has_leak_marker(exported)

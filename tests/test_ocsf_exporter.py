@@ -1,5 +1,3 @@
-"""Tests for WBS 2.5: OCSF v1.1 base schema validation across all 18 log sources."""
-
 from __future__ import annotations
 
 import random
@@ -82,14 +80,12 @@ def test_all_18_log_sources_emit_valid_ocsf_v11_records():
         stripped = to_ocsf_record(ev, strip_labels=True)
         assert "enrichments" not in stripped
 
-    # Endpoint device mac & os enriched on EDR events
     for edr_src in (LogSourceType.EDR_PROCESS, LogSourceType.EDR_FILE, LogSourceType.EDR_NETWORK, LogSourceType.EDR_DNS):
         dev = records_by_source[edr_src]["device"]
         assert dev["mac"] == "aa:bb:cc:dd:ee:42"
         assert dev["os"]["name"] == "macos"
         assert dev["os"]["version"] == "macOS 14.6"
 
-    # Class-specific objects populated
     assert records_by_source[LogSourceType.EDR_FILE]["file"]["path"].startswith("/Users/ocsf.admin/Documents/")
     assert records_by_source[LogSourceType.EDR_DNS]["query"]["hostname"]
     assert records_by_source[LogSourceType.DNS_QUERY]["query"]["hostname"]

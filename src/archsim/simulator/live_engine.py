@@ -1,13 +1,3 @@
-"""Live Continuous SIEM Lab Engine (V2 Roadmap #9).
-
-Streams `now`-anchored multi-host security telemetry continuously to any configured
-SIEM sink (Wazuh/Syslog UDP/TCP, Splunk HEC, OpenSearch, or in-memory preview) with:
-- On-demand attack scenario injection compressed into real wall-clock pacing
-- Time-shift re-injection (identical scenario & seed anchored at `now`) for rule-tuning loops
-- Closed-loop SIEM/SOAR/Wazuh Active Response hooks (`block_ip`, `isolate_host`, `lock_user`)
-- Ground-truth Answer Key export (IoC summary & attack timeline) separate from stripped logs
-"""
-
 from __future__ import annotations
 
 import atexit
@@ -271,7 +261,6 @@ def _synthesize_actor_for_scenario(
     seed: int,
     custom_scenarios: Mapping[str, CustomAttackScenario] | None,
 ) -> MockActor:
-    """Create a deterministic threat actor tailored to an injected scenario (even if threat_ratio=0)."""
     rng = random.Random(seed + 7919)
     custom_def = custom_scenarios.get(scenario_id) if custom_scenarios else None
     sc_spec = ATTACK_SCENARIOS.get(scenario_id)
@@ -464,7 +453,6 @@ def _generate_endpoint_bg_event(
 
 
 def _preview_entry(ev: SecurityEvent, strip_labels: bool) -> dict[str, Any]:
-    """Build a compact JSON-serializable preview row respecting strip_labels."""
     _, safe_user = sanitize_actor_identity(ev.actor_id, ev.username, strip_labels)
     safe_cat = sanitize_actor_category(ev.actor_category.value, strip_labels)
     safe_details = sanitize_event_details(ev.details, strip_labels, safe_user)
@@ -608,7 +596,6 @@ class LiveSessionManager:
 
         from archsim.wazuh_agent import classify_wazuh_collection_role
 
-        # Build virtual host inventory from component instance pools + individual actor endpoints
         has_actor_endpoints = any(a.endpoint is not None for a in pred.actors)
         ports_by_comp: dict[str, set[int]] = {}
         for edge in spec.edges:
@@ -625,7 +612,6 @@ class LiveSessionManager:
             return f"{parts[0]}.{parts[1]}.{parts[2]}.0/24" if len(parts) == 4 and all(p.isdigit() for p in parts) else ""
 
         for comp in spec.components:
-            # Avoid adding the dummy corporate_workstations-01 placeholder when real actor PCs exist
             if comp.type == AssetType.WORKSTATION and has_actor_endpoints:
                 continue
             pool = ctx.instance_pools.get(comp.id, [])
@@ -802,7 +788,6 @@ class LiveSessionManager:
         return max(1, len(self._virtual_hosts) or len(self._benign_actors))
 
     def _compute_tick_counts(self, now: datetime) -> tuple[int, int]:
-        """Compute (baseline_count, bg_noise_count) from per-agent logs/min * active hosts."""
         cfg = self._cfg
         if cfg is None:
             return 2, 1
@@ -849,7 +834,6 @@ class LiveSessionManager:
             strip_labels = self._strip_labels
             fallback_sources = spec.detected_log_sources or [LogSourceType.HTTP_ACCESS, LogSourceType.IDP_AUTH]
 
-            # Phase 0: Fire due Purple-Team drill steps before popping queued attack steps
             due_steps = [
                 step
                 for step in self._drill_steps
@@ -873,7 +857,6 @@ class LiveSessionManager:
                 if not any(s.status == "scheduled" for s in self._drill_steps):
                     self._drill_active = False
 
-            # Phase A: Pop due injected attack steps
             while self._attack_queue and self._attack_queue[0][0] <= now_mono:
                 _deliver_at, _seq, inj_id, raw_ev = heapq.heappop(self._attack_queue)
                 rec = self._injections.get(inj_id)
@@ -910,7 +893,6 @@ class LiveSessionManager:
                 if not mitigated:
                     self._world_state.observe(processed_ev)
 
-            # Emit immediate World State fallout ripples once per incident
             if self._world_state.incidents:
                 ripples = list(
                     iter_world_state_ripple_events(
@@ -930,7 +912,6 @@ class LiveSessionManager:
                     _, processed_rip = self._active_responses.evaluate_event(rip_ev)
                     batch.append(processed_rip)
 
-            # Phase B0: Pop due steps from multi-step live baseline episodes
             self._tick_counter += 1
             while self._episode_queue and self._episode_queue[0][0] <= now_mono:
                 _ep_at, _ep_seq, ep_raw_ev = heapq.heappop(self._episode_queue)
@@ -938,7 +919,6 @@ class LiveSessionManager:
                 _, processed_ep_step = self._active_responses.evaluate_event(ep_item)
                 batch.append(processed_ep_step)
 
-            # Phase B1: Live multi-host stateful episodes + direct baseline events
             baseline_count, bg_count = self._compute_tick_counts(now)
             max_ep_q = max(200, self._max_events_per_tick * 4)
             ep_launch_count = max(1, baseline_count // 3) if (self._benign_actors and len(self._episode_queue) < max_ep_q) else 0
@@ -1010,7 +990,6 @@ class LiveSessionManager:
                     _, processed_item = self._active_responses.evaluate_event(item)
                     batch.append(processed_item)
 
-            # Phase B2: Periodic false-positive-inducing benign (gray-area) anomalies
             is_gray_tick = (self._tick_counter % 15 == 0) or (
                 self._tick_counter == 3 and cfg.volume_profile != VolumeProfile.COMPACT
             )
@@ -1040,7 +1019,6 @@ class LiveSessionManager:
                     _, processed_ga = self._active_responses.evaluate_event(ga_ev)
                     batch.append(processed_ga)
 
-            # Round-robin background logs across BOTH individual workstation agents and server instances
             noise_targets: list[tuple[Any, Any]] = []
             for comp in spec.components:
                 if not comp.log_sources:
@@ -1090,7 +1068,6 @@ class LiveSessionManager:
 
             self._last_tick_at = now.isoformat().replace("+00:00", "Z")
 
-        # Phase C: Ship outside lock so slow network sinks never block API calls
         if sink is None or not batch:
             return
         if strip_labels:

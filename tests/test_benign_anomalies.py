@@ -1,5 +1,3 @@
-"""Tests for WBS 2.4-3: OS-aware benign anomalies (false-positive noise) in baseline telemetry."""
-
 from __future__ import annotations
 
 import random
@@ -72,14 +70,12 @@ def test_benign_anomalies_occur_with_strict_ground_truth_and_os_invariants():
                 assert ".exe" not in ev.details["process_name"].lower()
                 assert "C:\\" not in ev.details["command_line"]
 
-    # Non-privileged employees and anonymous visitors must never emit benign anomalies
     non_priv = [
         e for e in sim.events
         if e.actor_category in (ActorCategory.INTERNAL_EMPLOYEE, ActorCategory.EXTERNAL_ANONYMOUS)
     ]
     assert all(not e.labels.get("is_benign_anomaly") for e in non_priv)
 
-    # strip_labels=True strips benign anomaly ground truth in both OCSF and NDJSON
     ocsf_stripped = export_events(anomalies[:3], fmt="ocsf", strip_labels=True)
     ndjson_stripped = export_events(anomalies[:3], fmt="ndjson", strip_labels=True)
     assert "is_benign_anomaly" not in ocsf_stripped

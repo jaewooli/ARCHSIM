@@ -1,13 +1,3 @@
-"""Adaptive attacker evasion & cross-actor compromised pivot engine (V2 Roadmap #7).
-
-1. ``apply_adaptive_evasion``: When a probabilistic semantic security control blocks a step
-   (NOT deterministic hardening like IMDSv2/MFA/PodSecurity Restricted), an adaptive attacker
-   rotates IP/technique/route and resumes remaining kill-chain steps with sequential numbering.
-2. ``CrossActorPivotTracker`` + ``iter_cross_actor_pivot_events``: Tracks confirmed Stage-1
-   breaches and emits correlated Stage-2 attack chains pivoted through a distinct secondary
-   actor (e.g., compromised service account, privileged admin, or internal developer).
-"""
-
 from __future__ import annotations
 
 import hashlib
@@ -39,14 +29,6 @@ _STAGE1_PIVOT_CATEGORIES: frozenset[ActorCategory] = frozenset(
         ActorCategory.EXTERNAL_ATTACKER,
         ActorCategory.COMPROMISED_ENDPOINT,
         ActorCategory.INSIDER_THREAT,
-    }
-)
-
-_CONSOLE_ASSET_TYPES: frozenset[AssetType] = frozenset(
-    {
-        AssetType.EDR,
-        AssetType.SIEM,
-        AssetType.DLP,
     }
 )
 
@@ -132,7 +114,6 @@ def _reindex_kill_chain(events: list[SecurityEvent], outcome_tag: str | None = N
 def apply_adaptive_evasion(
     truncated_events: list[SecurityEvent],
     full_chain: list[SecurityEvent],
-    spec: ArchitectureSpec,
     actor: MockActor,
     ctx: TopologyContext,
     rng: random.Random,
@@ -155,8 +136,6 @@ def apply_adaptive_evasion(
     is_external = actor.category == ActorCategory.EXTERNAL_ATTACKER
     new_src_ip = _rotate_external_ip(blocked_ev.src_ip, rng) if is_external else blocked_ev.src_ip
 
-    # Retry on the exact same reachable asset using a rotated external IP / alternate technique
-    # so S-INV-2 / S-INV-3 / actor.log_sources invariants always hold across all scenarios.
     target_comp = ctx.by_id.get(blocked_ev.dst_component)
     ev_src = blocked_ev.log_source
     if target_comp is not None:
@@ -305,7 +284,6 @@ class CrossActorPivotTracker:
 
         tactic = str(ev.labels.get("mitre_tactic") or "")
         tech = str(ev.labels.get("mitre_technique") or "")
-        # Exact parity with verifier.py S-INV-3 cred_set semantics
         has_acquired_cred = (
             tech.startswith(CREDENTIAL_TECHNIQUE_PREFIXES)
             or (comp_type is not None and comp_type in _CRED_ASSET_TYPES)
@@ -354,7 +332,6 @@ def _find_pivot_target_and_actor(
         matching_actors = [a for a in ordered_actors if not a.log_sources or src in a.log_sources]
         if not matching_actors:
             continue
-        # Prefer Tier-0 crown jewels as Stage-2 pivot target
         crown = [c for c in comps if c.criticality == "tier0_crown_jewel"]
         target_comp = rng.choice(crown) if crown else rng.choice(comps)
         return matching_actors[0], target_comp, src

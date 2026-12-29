@@ -1,5 +1,3 @@
-"""Tests for WBS 5.3: v1.0.0 release metadata, Docker packaging, Compose, and docs."""
-
 from __future__ import annotations
 
 from pathlib import Path

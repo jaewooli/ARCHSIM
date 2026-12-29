@@ -48,7 +48,6 @@
     scope: 'Workspace / <strong>Topology &amp; Scope</strong>',
   };
 
-
   const { I18N, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO, TOPO_GEN_TEMPLATES, ASSET_TYPE_INFO } =
     window.ARCHSIM_DATA || { I18N: { en: {} }, MITRE_TACTIC_LABELS: {}, MITRE_TECHNIQUE_INFO: {}, TOPO_GEN_TEMPLATES: {}, ASSET_TYPE_INFO: {} };
 
@@ -244,7 +243,6 @@
       try {
         localStorage.setItem('archsim.lang', state.lang);
       } catch (_) {
-        // ignore storage errors
       }
     }
   }
@@ -281,7 +279,6 @@
           detail = typeof body.detail === 'string' ? body.detail : JSON.stringify(body.detail);
         }
       } catch (_) {
-        // Ignore parse failure on error body
       }
       throw new Error(detail);
     }
@@ -311,7 +308,6 @@
     try {
       if (typeof saveDraft === 'function') saveDraft();
     } catch (_) {
-      // ignore before workspace init
     }
 
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
@@ -359,7 +355,6 @@
       try {
         state.activeAbort.abort();
       } catch (_) {
-        // ignore abort error
       }
     }
     state.runSeq += 1;
@@ -531,7 +526,6 @@
       return;
     }
 
-    // Prioritize malicious attack steps interleaved with recent baseline telemetry
     const indexed = state.events.map((ev, idx) => ({ ev, idx }));
     const mal = indexed.filter((x) => x.ev.isMalicious).slice(0, 14);
     const ben = indexed.filter((x) => !x.ev.isMalicious).slice(0, Math.max(6, 20 - mal.length));
@@ -787,7 +781,6 @@
       try {
         localStorage.setItem('archsim.tour_seen', '1');
       } catch (_) {
-        // ignore storage errors
       }
     }
   }
@@ -834,7 +827,6 @@
       try {
         localStorage.setItem('archsim.theme', state.theme);
       } catch (_) {
-        // ignore storage errors
       }
     }
   }
@@ -1272,7 +1264,6 @@
       setBusy(false);
     }
   }
-
 
   function renderVerifyStrip(el, report) {
     if (!el) return;
@@ -2270,7 +2261,6 @@
             }),
           });
         } catch (_) {
-          // fall back to current state.architecture
         }
       }
       const presentTypes = new Set(((spec && spec.components) || []).map((c) => c.type));
@@ -2363,7 +2353,6 @@
         try {
           topoContainer.setPointerCapture(e.pointerId);
         } catch (_) {
-          // ignore if capture is unavailable
         }
       }
 
@@ -2405,7 +2394,6 @@
           topoContainer.releasePointerCapture(e.pointerId);
         }
       } catch (_) {
-        // ignore
       }
       if (wasDrag) {
         state.topoSuppressClick = true;
@@ -2444,7 +2432,6 @@
       try {
         miniMap.setPointerCapture(e.pointerId);
       } catch (_) {
-        // ignore
       }
       panToMiniMapPoint(e.clientX, e.clientY);
     });
@@ -2461,7 +2448,6 @@
           miniMap.releasePointerCapture(e.pointerId);
         }
       } catch (_) {
-        // ignore
       }
     };
     miniMap.addEventListener('pointerup', endMiniMapDrag);
@@ -2511,7 +2497,6 @@
     try {
       if (typeof renderWorkspaceSelectors === 'function') renderWorkspaceSelectors();
     } catch (_) {
-      // ignore before workspace init
     }
   }
 
@@ -2531,7 +2516,6 @@
         else state.lang = 'en';
       }
     } catch (_) {
-      // ignore storage errors
     }
     wireEvents();
     applyLanguage(state.lang, false);
@@ -2630,7 +2614,6 @@
           setTimeout(() => startTour(0), 420);
         }
       } catch (_) {
-        // ignore storage errors
       }
     } catch (err) {
       $('health-pill').classList.remove('status-checking');

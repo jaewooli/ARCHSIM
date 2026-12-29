@@ -1,4 +1,3 @@
-/* ArchSim Live Continuous SIEM Lab (V2 Roadmap #9). */
 (function (global) {
   'use strict';
 
@@ -46,7 +45,6 @@
         };
         localStorage.setItem(LIVE_PREFS_KEY, JSON.stringify(prefs));
       } catch (_) {
-        // ignore storage quota / privacy mode errors
       }
     }
 
@@ -93,7 +91,6 @@
         setVal('live-drill-interval', p.drill_interval);
         setChk('live-drill-blind', p.drill_blind);
       } catch (_) {
-        // ignore malformed saved prefs
       }
     }
 
@@ -153,7 +150,6 @@
     }
 
     function renderLiveHostChips(st) {
-      // Virtual host / enrolled Wazuh agent chips grouped by collection role
       const hostWrap = $('live-hosts-chips');
       if (!hostWrap) return;
       const searchEl = $('live-hosts-search');
@@ -394,7 +390,6 @@
         }).catch(() => {});
       }
 
-      // Wazuh snippet
       const snippetEl = $('live-wazuh-snippet');
       if (snippetEl && st && st.wazuh_setup) {
         snippetEl.textContent =
@@ -402,7 +397,6 @@
           `# Wazuh Active Response / SOAR Webhook\n${st.wazuh_setup.active_response_curl}`;
       }
 
-      // Injections list
       const injWrap = $('live-inject-list');
       if (injWrap) {
         const injections = (st && st.injections) || [];
@@ -438,7 +432,6 @@
         }
       }
 
-      // Active Response rules list
       const arWrap = $('live-ar-list');
       if (arWrap) {
         const ar = (st && st.active_responses) || {};
@@ -468,7 +461,6 @@
         }
       }
 
-      // Live feed table
       const tbody = $('live-feed-body');
       if (tbody) {
         const recent = (st && st.recent_events) || [];

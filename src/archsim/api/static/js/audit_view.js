@@ -1,4 +1,3 @@
-/* ArchSim Shift-Left Security Audit & CI/CD Gate View. */
 (function (global) {
   'use strict';
 

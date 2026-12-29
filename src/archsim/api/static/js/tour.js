@@ -1,4 +1,3 @@
-/* ArchSim interactive spotlight Help Tour step definitions (ko / en / ja). */
 (function (global) {
   'use strict';
 

@@ -11,7 +11,6 @@
 </head>
 <body>
   <div class="artex-shell">
-    <!-- Fixed Left Sidebar -->
     <aside class="sidebar">
       <div class="sidebar-brand">
         <div class="brand-mark" aria-hidden="true">
@@ -119,9 +118,7 @@
       </div>
     </aside>
 
-    <!-- Main Viewport -->
     <div class="main-viewport">
-      <!-- Top Command Bar -->
       <header class="cmdbar">
         <div class="cmdbar-left">
           <div id="view-breadcrumb" class="breadcrumb">Operations / <strong>Dashboard</strong></div>
@@ -155,7 +152,6 @@
         <button id="btn-dismiss-error" type="button" class="btn-icon" aria-label="Dismiss error">&times;</button>
       </div>
 
-      <!-- Live Simulation Pipeline HUD -->
       <div id="sim-hud" class="sim-hud hidden" role="status" aria-live="polite">
         <div class="sim-hud-top">
           <div class="sim-hud-title-wrap">
@@ -177,7 +173,6 @@
       </div>
 
       <main class="content-area">
-        <!-- VIEW 1: Dashboard Overview -->
         <section id="view-dashboard" class="view-pane active">
           <section class="kpi-strip">
             <div class="kpi-card">
@@ -237,7 +232,6 @@
           </div>
         </section>
 
-        <!-- VIEW 1.5: Dedicated Simulation Replay & Kill-Chain Storyboard -->
         <section id="view-simulation" class="view-pane">
           <section class="sim-summary-strip">
             <div class="sim-stat-card">
@@ -320,7 +314,6 @@
           </div>
         </section>
 
-        <!-- VIEW: Live Continuous SIEM Lab (V2 Roadmap #9) -->
         <section id="view-live" class="view-pane">
           <div class="live-grid-2">
             <section class="card">
@@ -594,7 +587,7 @@
               <button id="btn-live-rules-dl-wazuh" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.rules_dl_wazuh">Download Wazuh XML</button>
               <button id="btn-live-rules-dl-sigma" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.rules_dl_sigma">Download Sigma YAML</button>
               <button id="btn-live-rules-copy" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.rules_copy">Copy Rules</button>
-              <div id="live-rules-tabs" style="margin-left:auto;display:flex;gap:4px;">
+              <div style="margin-left:auto;display:flex;gap:4px;">
                 <button id="btn-live-rules-tab-wazuh" class="btn btn-secondary btn-mini active" type="button">Wazuh XML</button>
                 <button id="btn-live-rules-tab-sigma" class="btn btn-secondary btn-mini" type="button">Sigma YAML</button>
               </div>
@@ -650,7 +643,6 @@
           </section>
         </section>
 
-        <!-- VIEW 2: Full-Bleed Dot-Grid Asset Graph -->
         <section id="view-graph" class="view-pane">
           <div class="topology-grid">
             <div class="card topology-card">
@@ -697,7 +689,6 @@
                   <svg id="topo-minimap" viewBox="0 0 180 116"></svg>
                 </div>
 
-                <!-- Chronological Attack-Chain Playback HUD -->
                 <div id="topo-playback-hud" class="topo-playback-hud hidden" role="status" aria-live="polite">
                   <div class="pb-top">
                     <div class="pb-badges">
@@ -732,7 +723,6 @@
           </div>
         </section>
 
-        <!-- VIEW 3: Events & Traffic Explorer -->
         <section id="view-events" class="view-pane">
           <div class="card">
             <div class="card-header">
@@ -801,7 +791,6 @@
           </div>
         </section>
 
-        <!-- VIEW 4: MITRE ATT&CK Heatmap -->
         <section id="view-mitre" class="view-pane">
           <div class="card">
             <div class="card-header">
@@ -833,7 +822,6 @@
           </div>
         </section>
 
-        <!-- VIEW: Shift-Left Security Audit & CI/CD Gate -->
         <section id="view-audit" class="view-pane">
           <section class="card" style="margin-bottom:14px;">
             <div class="card-header">
@@ -911,7 +899,6 @@
           </section>
         </section>
 
-        <!-- VIEW 5: Topology & Scope Configuration Studio -->
         <section id="view-scope" class="view-pane">
           <div class="scope-grid">
             <section id="scope-arch-card" class="card">
@@ -931,7 +918,6 @@
                 <span id="ws-topo-status" class="badge mono hidden"></span>
               </div>
 
-              <!-- AI / LLM New Topology Builder Panel -->
               <div id="topo-gen-panel" class="topo-gen-panel hidden">
                 <div class="topo-gen-head">
                   <strong data-i18n="scope.gen_title">&#10024; Create New Topology with AI (LLM)</strong>
@@ -1227,7 +1213,6 @@
     </div>
   </div>
 
-  <!-- ⌘K Command Palette Modal -->
   <div id="cmd-palette-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
     <div class="cmd-modal">
       <div class="cmd-modal-head">
@@ -1238,7 +1223,6 @@
     </div>
   </div>
 
-  <!-- Runtime AI / LLM Engine Switcher Modal -->
   <div id="llm-config-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="AI Engine Settings">
     <div class="llm-modal">
       <div class="llm-modal-head">
@@ -1296,7 +1280,7 @@
           </div>
           <input id="llm-api-model" class="input" type="text" list="llm-api-models-list" autocomplete="off" placeholder="gemini-2.5-flash / deepseek-flash / kimi-k2">
           <datalist id="llm-api-models-list"></datalist>
-          <div id="llm-api-url-wrap">
+          <div>
             <label class="field-label" for="llm-api-base-url" data-i18n="llm.endpoint_url">API Endpoint URL</label>
             <input id="llm-api-base-url" class="input mono" type="text" autocomplete="off" placeholder="api.openai.com/v1">
           </div>
@@ -1311,7 +1295,6 @@
     </div>
   </div>
 
-  <!-- SIEM Real-Time / Burst Replay Modal -->
   <div id="replay-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="SIEM Replay Sink">
     <div class="llm-modal">
       <div class="llm-modal-head">
@@ -1468,7 +1451,6 @@
     </div>
   </div>
 
-  <!-- Game-Style Interactive Spotlight Help Tour -->
   <div id="tour-overlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-label="Interactive Guide">
     <div id="tour-spotlight" class="tour-spotlight"></div>
     <div id="tour-card" class="tour-card">

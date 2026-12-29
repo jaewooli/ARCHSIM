@@ -1,5 +1,3 @@
-"""Unit tests for WBS 2.3-1: active_hours_utc, off-hours insider bias, and burst clustering."""
-
 from __future__ import annotations
 
 import random
@@ -18,7 +16,6 @@ def test_is_hour_in_range_normal_and_wrap_around():
     assert _is_hour_in_range(23, 0, 23) is True
     assert _is_hour_in_range(0, 0, 23) is True
 
-    # Midnight wrap-around (22:00 - 04:59)
     assert _is_hour_in_range(23, 22, 4) is True
     assert _is_hour_in_range(3, 22, 4) is True
     assert _is_hour_in_range(12, 22, 4) is False
@@ -54,7 +51,6 @@ def test_diurnal_concentration_and_bounds_in_24h_simulation():
     timestamps = [e.timestamp for e in sim1.events]
     assert timestamps == sorted(timestamps)
     assert all(start <= ts <= start + timedelta(minutes=1450) for ts in timestamps)
-    # Deterministic timestamps for identical seed
     assert [e.timestamp for e in sim1.events] == [e.timestamp for e in sim2.events]
 
 
