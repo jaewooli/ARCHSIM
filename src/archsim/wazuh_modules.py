@@ -560,7 +560,8 @@ def build_sca_messages(
         policy_name = "CIS Ubuntu Linux 22.04 LTS Benchmark v1.0.0"
         policy_file = "cis_ubuntu22-04.yml"
 
-    metadata = host_meta.get("metadata") if isinstance(host_meta.get("metadata"), Mapping) else {}
+    raw_metadata = host_meta.get("metadata")
+    metadata: Mapping[str, Any] = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     exposure = str(host_meta.get("exposure") or "internal").strip().lower()
     vulns = host_meta.get("vulnerabilities")
     has_vulns = bool(vulns) if isinstance(vulns, (list, tuple, set)) else False
