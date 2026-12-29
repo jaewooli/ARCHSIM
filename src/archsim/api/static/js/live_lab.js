@@ -25,6 +25,11 @@
           wa_max_agents: $('live-wa-max-agents').value,
           wa_scope: $('live-wa-scope').value,
           wa_groups: $('live-wa-groups').value,
+          wa_reset_start: $('live-wa-reset-start').checked,
+          wa_api_port: $('live-wa-api-port').value,
+          wa_api_user: $('live-wa-api-user').value,
+          wa_idx_port: $('live-wa-idx-port').value,
+          wa_idx_user: $('live-wa-idx-user').value,
           syslog_host: $('live-host').value,
           syslog_port: $('live-port').value,
           wire_format: $('live-wire-format').value,
@@ -67,6 +72,11 @@
         setVal('live-wa-max-agents', p.wa_max_agents);
         setVal('live-wa-scope', p.wa_scope);
         setVal('live-wa-groups', p.wa_groups);
+        setChk('live-wa-reset-start', p.wa_reset_start);
+        setVal('live-wa-api-port', p.wa_api_port);
+        setVal('live-wa-api-user', p.wa_api_user);
+        setVal('live-wa-idx-port', p.wa_idx_port);
+        setVal('live-wa-idx-user', p.wa_idx_user);
         setVal('live-host', p.syslog_host);
         setVal('live-port', p.syslog_port);
         setVal('live-wire-format', p.wire_format);
@@ -557,6 +567,24 @@
         body.max_agents = Number.isNaN(parsedMax) ? 150 : Math.max(0, Math.min(500, parsedMax));
         body.agent_scope = $('live-wa-scope').value || 'os_hosts';
         body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
+        if ($('live-wa-reset-start').checked) {
+          const apiPw = $('live-wa-api-pass').value;
+          const idxPw = $('live-wa-idx-pass').value;
+          if (!apiPw) {
+            showLiveMsg(false, t('live.wa_err_api_pw'));
+            return;
+          }
+          body.reset_before_start = true;
+          body.api_port = parseInt($('live-wa-api-port').value || '55000', 10) || 55000;
+          body.api_username = $('live-wa-api-user').value.trim() || 'wazuh-wui';
+          body.api_password = apiPw;
+          if (idxPw) {
+            body.purge_logs_before_start = true;
+            body.indexer_port = parseInt($('live-wa-idx-port').value || '19200', 10) || 19200;
+            body.indexer_username = $('live-wa-idx-user').value.trim() || 'admin';
+            body.indexer_password = idxPw;
+          }
+        }
         body.verify_tls = false;
       } else if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
         const host = $('live-host').value.trim();
@@ -688,6 +716,140 @@
         box.textContent = JSON.stringify(ak, null, 2);
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      }
+    }
+
+    async function checkWazuhStorage() {
+      const host = $('live-wa-host').value.trim();
+      const idxPw = $('live-wa-idx-pass').value;
+      const box = $('live-wa-storage-info');
+      if (!host) {
+        showLiveMsg(false, t('replay.err_host'));
+        return;
+      }
+      if (!idxPw) {
+        showLiveMsg(false, t('live.wa_err_idx_pw'));
+        return;
+      }
+      const btn = $('btn-live-wa-storage');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/storage', {
+          method: 'POST',
+          body: JSON.stringify({
+            host,
+            indexer_port: parseInt($('live-wa-idx-port').value || '19200', 10) || 19200,
+            indexer_username: $('live-wa-idx-user').value.trim() || 'admin',
+            indexer_password: idxPw,
+            verify_tls: false,
+          }),
+        });
+        if (box) {
+          box.classList.remove('hidden');
+          const lines = [
+            `Total wazuh-* storage: ${res.total_wazuh_mb} MB`,
+            `Alerts: ${res.alerts_docs} docs (${(res.alerts_bytes / (1024 * 1024)).toFixed(2)} MB)`,
+            `Monitoring/Stats: ${res.monitoring_docs} docs (${(res.monitoring_bytes / (1024 * 1024)).toFixed(2)} MB)`,
+            `Local Keystore: ${res.local_keystore_files} file(s) (${res.local_keystore_bytes} B)`,
+          ];
+          (res.indices || []).slice(0, 8).forEach((idx) => {
+            lines.push(`  - ${idx.index}: ${idx.docs_count} docs, ${idx.store_mb} MB [${idx.health}]`);
+          });
+          box.textContent = lines.join('\n');
+        }
+        showLiveMsg(true, `Wazuh storage: ${res.total_wazuh_mb} MB (${res.alerts_docs} alert docs).`);
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function purgeWazuhLogsOnly() {
+      const host = $('live-wa-host').value.trim();
+      const idxPw = $('live-wa-idx-pass').value;
+      if (!host) {
+        showLiveMsg(false, t('replay.err_host'));
+        return;
+      }
+      if (!idxPw) {
+        showLiveMsg(false, t('live.wa_err_idx_pw'));
+        return;
+      }
+      const btn = $('btn-live-wa-purge-logs');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/cleanup', {
+          method: 'POST',
+          body: JSON.stringify({
+            host,
+            indexer_port: parseInt($('live-wa-idx-port').value || '19200', 10) || 19200,
+            indexer_username: $('live-wa-idx-user').value.trim() || 'admin',
+            indexer_password: idxPw,
+            purge_alerts: true,
+            purge_monitoring: true,
+            purge_archives: true,
+            reset_agents: false,
+            verify_tls: false,
+          }),
+        });
+        const l = res.logs || {};
+        showLiveMsg(true, `Purged ${((l.deleted_patterns || []).join(', ')) || 'none'} (~${l.freed_mb_estimate || 0} MB freed).`);
+        const box = $('live-wa-storage-info');
+        if (box) {
+          box.classList.remove('hidden');
+          box.textContent = JSON.stringify(res, null, 2);
+        }
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function resetWazuhAgentsToOne() {
+      const host = $('live-wa-host').value.trim();
+      const apiPw = $('live-wa-api-pass').value;
+      if (!host) {
+        showLiveMsg(false, t('replay.err_host'));
+        return;
+      }
+      if (!apiPw) {
+        showLiveMsg(false, t('live.wa_err_api_pw'));
+        return;
+      }
+      const btn = $('btn-live-wa-reset-agents');
+      if (btn) btn.disabled = true;
+      showLiveMsg(true, 'Deleting agents and restarting Wazuh Manager to reset IDs to #001…');
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/cleanup', {
+          method: 'POST',
+          body: JSON.stringify({
+            host,
+            port: parseInt($('live-wa-port').value || '1514', 10) || 1514,
+            auth_port: parseInt($('live-wa-auth-port').value || '1515', 10) || 1515,
+            api_port: parseInt($('live-wa-api-port').value || '55000', 10) || 55000,
+            api_username: $('live-wa-api-user').value.trim() || 'wazuh-wui',
+            api_password: apiPw,
+            reset_agents: true,
+            restart_manager: true,
+            clear_local_keystore: true,
+            verify_tls: false,
+            timeout_seconds: 15.0,
+          }),
+        });
+        const a = res.agents || {};
+        showLiveMsg(Boolean(a.manager_ready), `Reset complete: deleted ${a.deleted_agents || 0} agent(s), manager_ready=${Boolean(a.manager_ready)}.`);
+        const box = $('live-wa-storage-info');
+        if (box) {
+          box.classList.remove('hidden');
+          box.textContent = JSON.stringify(res, null, 2);
+        }
+        pollLiveStatus();
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
       }
     }
 
@@ -850,6 +1012,11 @@
         'live-wa-max-agents',
         'live-wa-scope',
         'live-wa-groups',
+        'live-wa-reset-start',
+        'live-wa-api-port',
+        'live-wa-api-user',
+        'live-wa-idx-port',
+        'live-wa-idx-user',
         'live-host',
         'live-port',
         'live-wire-format',
@@ -875,6 +1042,9 @@
       $('btn-live-ar-apply').addEventListener('click', applyActiveResponse);
       $('btn-live-answer-key').addEventListener('click', loadAnswerKey);
       $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);
+      $('btn-live-wa-storage').addEventListener('click', checkWazuhStorage);
+      $('btn-live-wa-purge-logs').addEventListener('click', purgeWazuhLogsOnly);
+      $('btn-live-wa-reset-agents').addEventListener('click', resetWazuhAgentsToOne);
       $('btn-live-rules-gen').addEventListener('click', generateLiveRules);
       $('btn-live-rules-dl-wazuh').addEventListener('click', () => {
         if (lastRulesPack && lastRulesPack.wazuh_xml) {

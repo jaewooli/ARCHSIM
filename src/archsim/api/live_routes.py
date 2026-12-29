@@ -28,7 +28,14 @@ from archsim.sinks import (
     SyslogSink,
     TelemetrySink,
 )
-from archsim.wazuh_agent import WazuhAgentFleetSink, WazuhAgentScope, probe_wazuh_connection
+from archsim.wazuh_agent import (
+    WazuhAgentFleetSink,
+    WazuhAgentScope,
+    get_wazuh_storage_stats,
+    probe_wazuh_connection,
+    purge_wazuh_logs,
+    reset_wazuh_manager_agents,
+)
 
 router = APIRouter(tags=["live"])
 
@@ -57,10 +64,18 @@ class LiveStartRequest(BaseModel):
     auth_port: int = Field(default=1515, ge=1, le=65535)
     enrollment_password: str | None = Field(default=None, max_length=256)
     agent_groups: str | None = Field(default="archsim", max_length=255)
-    agent_version: str = Field(default="v4.7.0", max_length=32)
+    agent_version: str = Field(default="v4.9.2", max_length=32)
     max_agents: int = Field(default=150, ge=0, le=500)
     agent_scope: WazuhAgentScope = "os_hosts"
     agent_protocol: Literal["tcp", "udp"] = "tcp"
+    reset_before_start: bool = False
+    purge_logs_before_start: bool = False
+    api_port: int = Field(default=55000, ge=1, le=65535)
+    api_username: str | None = Field(default="wazuh-wui", max_length=128)
+    api_password: str | None = Field(default=None, max_length=256)
+    indexer_port: int = Field(default=19200, ge=1, le=65535)
+    indexer_username: str | None = Field(default="admin", max_length=128)
+    indexer_password: str | None = Field(default=None, max_length=256)
 
     url: str | None = Field(default=None, max_length=512)
     token: str | None = Field(default=None, max_length=512)
@@ -253,6 +268,104 @@ def api_live_wazuh_test(req: WazuhTestRequest) -> dict[str, Any]:
     )
 
 
+class WazuhStorageRequest(BaseModel):
+    """Request payload for inspecting Wazuh Indexer storage usage and local keystore size."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    indexer_port: int = Field(default=19200, ge=1, le=65535)
+    indexer_username: str = Field(default="admin", max_length=128)
+    indexer_password: str = Field(..., min_length=1, max_length=256)
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=8.0, gt=0.0, le=30.0)
+
+
+class WazuhCleanupRequest(BaseModel):
+    """Request payload for purging Wazuh telemetry indices and/or resetting agents back to #001."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    port: int = Field(default=1514, ge=1, le=65535)
+    auth_port: int = Field(default=1515, ge=1, le=65535)
+    api_port: int = Field(default=55000, ge=1, le=65535)
+    api_username: str = Field(default="wazuh-wui", max_length=128)
+    api_password: str | None = Field(default=None, max_length=256)
+    indexer_port: int = Field(default=19200, ge=1, le=65535)
+    indexer_username: str = Field(default="admin", max_length=128)
+    indexer_password: str | None = Field(default=None, max_length=256)
+    reset_agents: bool = False
+    restart_manager: bool = True
+    purge_alerts: bool = False
+    purge_monitoring: bool = False
+    purge_archives: bool = False
+    clear_local_keystore: bool = False
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=15.0, gt=0.0, le=60.0)
+
+
+@router.post("/api/v1/live/wazuh/storage")
+def api_live_wazuh_storage(req: WazuhStorageRequest) -> dict[str, Any]:
+    """Return Wazuh Indexer ``wazuh-*`` storage stats and local keystore usage."""
+    try:
+        return get_wazuh_storage_stats(
+            req.host,
+            indexer_port=req.indexer_port,
+            indexer_username=req.indexer_username,
+            indexer_password=req.indexer_password,
+            verify_tls=req.verify_tls,
+            timeout=req.timeout_seconds,
+        )
+    except SinkError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=_scrub_secret(str(exc), req.indexer_password),
+        ) from exc
+
+
+@router.post("/api/v1/live/wazuh/cleanup")
+def api_live_wazuh_cleanup(req: WazuhCleanupRequest) -> dict[str, Any]:
+    """Purge selected Wazuh telemetry indices and/or delete all agents + restart manager (#001)."""
+    result: dict[str, Any] = {"ok": True, "host": req.host.strip()}
+    try:
+        if req.reset_agents:
+            LIVE_MANAGER.stop()
+        if req.purge_alerts or req.purge_monitoring or req.purge_archives or (req.clear_local_keystore and not req.reset_agents):
+            if req.purge_alerts or req.purge_monitoring or req.purge_archives:
+                if not req.indexer_password:
+                    raise HTTPException(status_code=422, detail="indexer_password is required to purge Wazuh logs.")
+                result["logs"] = purge_wazuh_logs(
+                    req.host,
+                    indexer_port=req.indexer_port,
+                    indexer_username=req.indexer_username,
+                    indexer_password=req.indexer_password,
+                    purge_alerts=req.purge_alerts,
+                    purge_monitoring=req.purge_monitoring,
+                    purge_archives=req.purge_archives,
+                    clear_local_keystore=req.clear_local_keystore and not req.reset_agents,
+                    auth_port=req.auth_port,
+                    verify_tls=req.verify_tls,
+                    timeout=req.timeout_seconds,
+                )
+        if req.reset_agents:
+            if not req.api_password:
+                raise HTTPException(status_code=422, detail="api_password is required to reset Wazuh agents.")
+            result["agents"] = reset_wazuh_manager_agents(
+                req.host,
+                api_port=req.api_port,
+                auth_port=req.auth_port,
+                remoted_port=req.port,
+                api_username=req.api_username,
+                api_password=req.api_password,
+                restart_manager=req.restart_manager,
+                verify_tls=req.verify_tls,
+                timeout=req.timeout_seconds,
+            )
+    except SinkError as exc:
+        raise HTTPException(
+            status_code=422,
+            detail=_scrub_secret(str(exc), req.api_password, req.indexer_password),
+        ) from exc
+    return result
+
+
 @router.post("/api/v1/live/start")
 def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     """Start (or restart) a continuous `now`-anchored live telemetry stream."""
@@ -260,6 +373,34 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     custom_map = _load_custom_map(req.custom_scenarios_yaml, req.custom_scenarios_yaml_list)
     sink: TelemetrySink | None = None
     try:
+        if req.sink_type == "wazuh-agent" and (req.reset_before_start or req.purge_logs_before_start):
+            if not req.host or not req.host.strip():
+                raise HTTPException(status_code=422, detail="Wazuh Agent Fleet sink requires a non-empty 'host'.")
+            LIVE_MANAGER.stop()
+            if req.purge_logs_before_start and req.indexer_password:
+                purge_wazuh_logs(
+                    req.host.strip(),
+                    indexer_port=req.indexer_port,
+                    indexer_username=(req.indexer_username or "admin").strip() or "admin",
+                    indexer_password=req.indexer_password,
+                    purge_alerts=True,
+                    purge_monitoring=True,
+                    purge_archives=True,
+                    verify_tls=req.verify_tls,
+                    timeout=max(10.0, req.timeout_seconds),
+                )
+            if req.reset_before_start and req.api_password:
+                reset_wazuh_manager_agents(
+                    req.host.strip(),
+                    api_port=req.api_port,
+                    auth_port=req.auth_port,
+                    remoted_port=req.port if req.port != 514 else 1514,
+                    api_username=(req.api_username or "wazuh-wui").strip() or "wazuh-wui",
+                    api_password=req.api_password,
+                    restart_manager=True,
+                    verify_tls=req.verify_tls,
+                    timeout=max(10.0, req.timeout_seconds),
+                )
         sink = _build_live_sink(req)
         try:
             status = LIVE_MANAGER.start(
@@ -283,7 +424,15 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
     except SinkError as exc:
         raise HTTPException(
             status_code=422,
-            detail=_scrub_secret(str(exc), req.token, req.password, req.api_key, req.enrollment_password),
+            detail=_scrub_secret(
+                str(exc),
+                req.token,
+                req.password,
+                req.api_key,
+                req.enrollment_password,
+                req.api_password,
+                req.indexer_password,
+            ),
         ) from exc
     except LLMError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

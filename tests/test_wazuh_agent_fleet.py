@@ -805,3 +805,104 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
         sink_strat.close()
     finally:
         mgr.stop()
+
+
+def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify managed PaaS/SaaS vendor classification and reset/storage/purge helpers & API routes."""
+    import httpx
+
+    from archsim.wazuh_agent import (
+        classify_wazuh_collection_role,
+        get_wazuh_storage_stats,
+        purge_wazuh_logs,
+        reset_wazuh_manager_agents,
+    )
+
+    # 1. Managed PaaS/SaaS cannot run OS agents; self-hosted equivalents can
+    assert classify_wazuh_collection_role("database", "aws_rds") == "agentless_collector"
+    assert classify_wazuh_collection_role("database", "postgresql") == "wazuh_agent"
+    assert classify_wazuh_collection_role("cicd", "github_actions") == "agentless_collector"
+    assert classify_wazuh_collection_role("cicd", "jenkins") == "wazuh_agent"
+    assert classify_wazuh_collection_role("data_warehouse", "snowflake") == "agentless_collector"
+    assert classify_wazuh_collection_role("cache", "aws_elasticache") == "agentless_collector"
+
+    # 2. Seed a fake keystore file to verify clear() removes it
+    ks_dir = tmp_path / "ks_clean"
+    ks = WazuhKeyStore("127.0.0.1", 1515, base_dir=ks_dir)
+    ks.put(WazuhAgentCredentials(agent_id="196", name="prod_eks-01", ip="any", raw_key="a" * 64))
+    ks.save()
+    assert ks.path.is_file()
+
+    calls: list[tuple[str, str]] = []
+
+    def _mock_handler(request: httpx.Request) -> httpx.Response:
+        calls.append((request.method, str(request.url)))
+        path = request.url.path
+        if path == "/security/user/authenticate":
+            return httpx.Response(200, text="mock-jwt-token")
+        if path == "/agents" and request.method == "DELETE":
+            return httpx.Response(200, json={"data": {"affected_items": ["196", "197"]}})
+        if path == "/manager/restart" and request.method == "PUT":
+            return httpx.Response(200, json={"data": {"affected_items": ["manager"]}})
+        if path.startswith("/_cat/indices/wazuh-"):
+            return httpx.Response(
+                200,
+                json=[
+                    {"index": "wazuh-alerts-4.x-2026.12.28", "docs.count": "1000", "store.size": "10485760", "health": "green"},
+                    {"index": "wazuh-monitoring-2026.53w", "docs.count": "200", "store.size": "1048576", "health": "green"},
+                ],
+            )
+        if request.method == "DELETE" and path.startswith("/wazuh-"):
+            return httpx.Response(200, json={"acknowledged": True})
+        return httpx.Response(404)
+
+    real_client_cls = httpx.Client
+    transport = httpx.MockTransport(_mock_handler)
+    monkeypatch.setattr(
+        httpx,
+        "Client",
+        lambda *args, **kwargs: real_client_cls(transport=transport, **{k: v for k, v in kwargs.items() if k != "transport"}),
+    )
+
+    stats = get_wazuh_storage_stats("127.0.0.1", indexer_password="secret", keystore_dir=ks_dir)
+    assert stats["alerts_docs"] == 1000
+    assert stats["monitoring_docs"] == 200
+    assert stats["total_wazuh_mb"] == 11.0
+    assert stats["local_keystore_files"] == 1
+
+    purged = purge_wazuh_logs("127.0.0.1", indexer_password="secret", purge_alerts=True, purge_monitoring=True, purge_archives=True, keystore_dir=ks_dir)
+    assert "wazuh-alerts-*" in purged["deleted_patterns"]
+    assert "wazuh-monitoring-*" in purged["deleted_patterns"]
+    assert purged["freed_mb_estimate"] == 11.0
+    # Safety: never deletes .kibana or .opendistro_security
+    assert not any(".kibana" in url or ".opendistro_security" in url for _, url in calls)
+
+    reset_res = reset_wazuh_manager_agents(
+        "127.0.0.1",
+        api_password="api-secret",
+        restart_manager=True,
+        wait_ready_seconds=0.0,
+        keystore_dir=ks_dir,
+    )
+    assert reset_res["deleted_agents"] == 2
+    assert reset_res["cleared_keystore"] is True
+    assert reset_res["restarted_manager"] is True
+    assert not ks.path.is_file()
+
+    # 3. FastAPI routes smoke test
+    client = TestClient(app_mod.app)
+    r_st = client.post("/api/v1/live/wazuh/storage", json={"host": "127.0.0.1", "indexer_password": "secret"})
+    assert r_st.status_code == 200 and r_st.json()["alerts_docs"] == 1000
+    r_cl = client.post(
+        "/api/v1/live/wazuh/cleanup",
+        json={
+            "host": "127.0.0.1",
+            "indexer_password": "secret",
+            "api_password": "api-secret",
+            "purge_alerts": True,
+            "purge_monitoring": True,
+            "reset_agents": True,
+            "restart_manager": False,
+        },
+    )
+    assert r_cl.status_code == 200 and r_cl.json()["logs"]["freed_mb_estimate"] == 11.0 and r_cl.json()["agents"]["deleted_agents"] == 2

@@ -106,11 +106,20 @@
     'bastion', 'active_directory', 'database', 'data_warehouse', 'cache', 'cicd',
   ]);
 
+  const MANAGED_AGENTLESS_VENDORS = new Set([
+    'aws_rds', 'rds', 'gcp_cloudsql', 'azure_sql', 'aws_dynamodb', 'dynamodb',
+    'snowflake', 'gcp_bigquery', 'bigquery', 'aws_redshift', 'redshift',
+    'aws_elasticache', 'github_actions', 'circleci', 'aws_lambda',
+    'gcp_cloud_functions', 'azure_functions', 'aws_fargate',
+  ]);
+
   function getWazuhCollectionRole(comp) {
     if (!comp) return 'agentless_collector';
     const tp = String(comp.type || '').toLowerCase();
     if (tp.startsWith('endpoint:')) return 'wazuh_agent';
     if (SIEM_MANAGER_TYPES.has(tp)) return 'siem_manager';
+    const vd = String(comp.vendor || '').toLowerCase();
+    if (vd && MANAGED_AGENTLESS_VENDORS.has(vd)) return 'agentless_collector';
     if (WAZUH_AGENT_OS_TYPES.has(tp)) return 'wazuh_agent';
     return 'agentless_collector';
   }

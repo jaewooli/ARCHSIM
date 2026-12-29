@@ -322,7 +322,7 @@ def compute_fleet_sizing(spec: ArchitectureSpec, prediction: PredictionResult) -
         by_component[comp.id] = {
             "count": count,
             "role": role,
-            "wazuh_collection_role": classify_wazuh_collection_role(comp.type.value),
+            "wazuh_collection_role": classify_wazuh_collection_role(comp.type.value, comp.vendor),
             "rarity": rarity,
             "type": comp.type.value,
             "zone": comp.zone.value,

@@ -392,10 +392,49 @@
                   <label class="field-label" for="live-wa-groups">Agent Group</label>
                   <input id="live-wa-groups" class="input mono" type="text" value="archsim">
                 </div>
-                <div style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px;">
+                <div style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                   <button id="btn-live-wa-test" class="btn btn-secondary btn-mini" type="button">Test 1515/1514 Connection</button>
                   <span class="muted" style="font-size:11px;">Verifies authd (1515 TLS) &amp; remoted (1514 TCP) before starting.</span>
                 </div>
+                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                  <input id="live-wa-reset-start" type="checkbox">
+                  <span data-i18n="live.wa_reset_start">Reset existing agents (#001) &amp; clear old logs before starting</span>
+                </label>
+                <details style="grid-column: 1 / -1; margin-top:4px; border:1px solid var(--border); border-radius:6px; padding:6px 10px;">
+                  <summary style="cursor:pointer; font-size:12px; font-weight:600;" data-i18n="live.wa_cleanup_title">Wazuh Reset (#001) &amp; Log Storage Cleanup</summary>
+                  <div class="grid-2" style="margin-top:8px;">
+                    <div>
+                      <label class="field-label" for="live-wa-api-port">Manager API Port (55000)</label>
+                      <input id="live-wa-api-port" class="input mono" type="number" min="1" max="65535" value="55000">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-api-user">Manager API User</label>
+                      <input id="live-wa-api-user" class="input mono" type="text" value="wazuh-wui">
+                    </div>
+                    <div style="grid-column: 1 / -1;">
+                      <label class="field-label" for="live-wa-api-pass">Manager API Password (for #001 reset)</label>
+                      <input id="live-wa-api-pass" class="input" type="password" autocomplete="off">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-idx-port">Indexer Port (19200 / 9200)</label>
+                      <input id="live-wa-idx-port" class="input mono" type="number" min="1" max="65535" value="19200">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-idx-user">Indexer User</label>
+                      <input id="live-wa-idx-user" class="input mono" type="text" value="admin">
+                    </div>
+                    <div style="grid-column: 1 / -1;">
+                      <label class="field-label" for="live-wa-idx-pass">Indexer Password (for storage / log purge)</label>
+                      <input id="live-wa-idx-pass" class="input" type="password" autocomplete="off">
+                    </div>
+                  </div>
+                  <div class="btn-group" style="margin-top:8px; flex-wrap:wrap;">
+                    <button id="btn-live-wa-storage" class="btn btn-secondary btn-mini" type="button" data-i18n="live.wa_btn_storage">Check Storage</button>
+                    <button id="btn-live-wa-purge-logs" class="btn btn-secondary btn-mini" type="button" data-i18n="live.wa_btn_purge">Purge Logs</button>
+                    <button id="btn-live-wa-reset-agents" class="btn btn-secondary btn-mini" type="button" data-i18n="live.wa_btn_reset">Reset Agents (#001)</button>
+                  </div>
+                  <pre id="live-wa-storage-info" class="code-box mono hidden" style="margin-top:8px; max-height:150px; overflow:auto; font-size:11px;"></pre>
+                </details>
               </div>
               <div id="live-syslog-fields" class="grid-2 hidden" style="margin-top:8px;">
                 <div>

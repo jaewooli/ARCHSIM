@@ -622,7 +622,15 @@ def cmd_live(
         "--agent-scope",
         help="Wazuh collection mode: os_hosts (realistic: OS hosts + 1 collector) | all_assets (enroll network/cloud devices too).",
     ),
-    agent_version: str = typer.Option("v4.7.0", "--agent-version", help="Reported Wazuh agent version."),
+    agent_version: str = typer.Option("v4.9.2", "--agent-version", help="Reported Wazuh agent version."),
+    reset_agents: bool = typer.Option(False, "--reset-agents", help="Delete all existing Wazuh agents and restart manager so IDs reset to 001."),
+    api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port (for --reset-agents)."),
+    api_username: str = typer.Option("wazuh-wui", "--api-username", help="Wazuh Manager API username."),
+    api_password: str | None = typer.Option(None, "--api-password", help="Wazuh Manager API password (for --reset-agents)."),
+    purge_logs: bool = typer.Option(False, "--purge-logs", help="Delete existing wazuh-alerts/monitoring/statistics/archives indices before starting."),
+    indexer_port: int = typer.Option(19200, "--indexer-port", help="Wazuh Indexer port (for --purge-logs)."),
+    indexer_username: str = typer.Option("admin", "--indexer-username", help="Wazuh Indexer username."),
+    indexer_password: str | None = typer.Option(None, "--indexer-password", help="Wazuh Indexer password (for --purge-logs)."),
     export_fmt: ExportFormat | None = typer.Option(
         None,
         "--format",
@@ -668,13 +676,38 @@ def cmd_live(
         if sink == "preview-only":
             sink_client = MemoryRingSink(maxlen=500)
         elif sink == "wazuh-agent":
-            from archsim.wazuh_agent import WazuhAgentFleetSink
+            from archsim.wazuh_agent import WazuhAgentFleetSink, purge_wazuh_logs, reset_wazuh_manager_agents
 
             if ":" in resolved_target and not resolved_target.startswith("["):
                 wa_host, wa_port_s = resolved_target.rsplit(":", 1)
                 wa_port = int(wa_port_s) if wa_port_s.isdigit() else 1514
             else:
                 wa_host, wa_port = resolved_target, 1514
+            if purge_logs:
+                if not indexer_password:
+                    raise SinkError("--purge-logs requires --indexer-password.")
+                res_p = purge_wazuh_logs(
+                    wa_host.strip(),
+                    indexer_port=indexer_port,
+                    indexer_username=indexer_username,
+                    indexer_password=indexer_password,
+                    verify_tls=not insecure,
+                )
+                console.print(f"[yellow]Purged Wazuh indices:[/yellow] {res_p['deleted_patterns']} (~{res_p['freed_mb_estimate']} MB)")
+            if reset_agents:
+                if not api_password:
+                    raise SinkError("--reset-agents requires --api-password.")
+                res_r = reset_wazuh_manager_agents(
+                    wa_host.strip(),
+                    api_port=api_port,
+                    auth_port=auth_port,
+                    remoted_port=wa_port,
+                    api_username=api_username,
+                    api_password=api_password,
+                    restart_manager=True,
+                    verify_tls=not insecure,
+                )
+                console.print(f"[yellow]Reset Wazuh agents to #001:[/yellow] deleted={res_r['deleted_agents']} ready={res_r['manager_ready']}")
             sink_client = WazuhAgentFleetSink(
                 manager_host=wa_host.strip(),
                 port=wa_port,

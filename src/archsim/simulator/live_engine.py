@@ -464,7 +464,7 @@ class LiveSessionManager:
             if comp.type == AssetType.WORKSTATION and has_actor_endpoints:
                 continue
             pool = ctx.instance_pools.get(comp.id, [])
-            role = classify_wazuh_collection_role(comp.type.value)
+            role = classify_wazuh_collection_role(comp.type.value, comp.vendor)
             for ep in pool:
                 if ep.instance_id not in seen_host_ids:
                     seen_host_ids.add(ep.instance_id)
@@ -475,6 +475,7 @@ class LiveSessionManager:
                             "ip": ep.ip_address,
                             "fqdn": ep.fqdn or ep.instance_id,
                             "type": comp.type.value,
+                            "vendor": comp.vendor,
                             "collection_role": role,
                             "subnet_cidr": _ip_subnet24(ep.ip_address),
                         }

@@ -34,6 +34,7 @@ from datetime import timezone
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
@@ -76,17 +77,43 @@ WAZUH_AGENT_OS_TYPES: frozenset[str] = frozenset(
         "cicd",
     }
 )
+# Managed PaaS / SaaS vendors where you cannot install an OS-level Wazuh agent (collect via API/CloudTrail/collector)
+MANAGED_AGENTLESS_VENDORS: frozenset[str] = frozenset(
+    {
+        "aws_rds",
+        "rds",
+        "gcp_cloudsql",
+        "azure_sql",
+        "aws_dynamodb",
+        "dynamodb",
+        "snowflake",
+        "gcp_bigquery",
+        "bigquery",
+        "aws_redshift",
+        "redshift",
+        "aws_elasticache",
+        "github_actions",
+        "circleci",
+        "aws_lambda",
+        "gcp_cloud_functions",
+        "azure_functions",
+        "aws_fargate",
+    }
+)
 COLLECTOR_AGENT_NAME = "archsim-log-collector"
 MAX_WAZUH_VIRTUAL_AGENTS = 500
 
 
-def classify_wazuh_collection_role(asset_type: str) -> WazuhCollectionRole:
-    """Classify how a real-world Wazuh deployment collects telemetry from an asset type."""
+def classify_wazuh_collection_role(asset_type: str, vendor: str | None = None) -> WazuhCollectionRole:
+    """Classify how a real-world Wazuh deployment collects telemetry from an asset type/vendor."""
     low = (asset_type or "").strip().lower()
     if low.startswith("endpoint:"):
         return "wazuh_agent"
     if low in SIEM_MANAGER_TYPES:
         return "siem_manager"
+    v_low = (vendor or "").strip().lower()
+    if v_low and v_low in MANAGED_AGENTLESS_VENDORS:
+        return "agentless_collector"
     if low in WAZUH_AGENT_OS_TYPES:
         return "wazuh_agent"
     return "agentless_collector"
@@ -238,7 +265,7 @@ def enroll_wazuh_agent(
     agent_name: str,
     password: str | None = None,
     groups: str | None = None,
-    agent_version: str = "v4.7.0",
+    agent_version: str = "v4.9.2",
     verify_tls: bool = False,
     timeout: float = 10.0,
 ) -> WazuhAgentCredentials:
@@ -362,8 +389,20 @@ class WazuhKeyStore:
             except OSError:
                 pass
 
+    def clear(self) -> bool:
+        """Clear cached agent keys in memory and delete the disk keystore file."""
+        with self._lock:
+            self._entries.clear()
+            existed = self.path.is_file()
+            try:
+                if existed:
+                    self.path.unlink()
+            except OSError:
+                return False
+            return existed
 
-def build_agent_startup_msg(agent_version: str = "v4.7.0") -> bytes:
+
+def build_agent_startup_msg(agent_version: str = "v4.9.2") -> bytes:
     """Build Wazuh ``#!-agent startup`` control message."""
     return f'#!-agent startup {{"version":"{agent_version}"}}'.encode()
 
@@ -373,7 +412,7 @@ def build_agent_shutdown_msg() -> bytes:
     return b"#!-agent shutdown "
 
 
-def build_agent_keepalive_msg(creds: WazuhAgentCredentials, agent_version: str = "v4.7.0") -> bytes:
+def build_agent_keepalive_msg(creds: WazuhAgentCredentials, agent_version: str = "v4.9.2") -> bytes:
     """Build an OS-authentic Wazuh keep-alive message matching ``parse_uname_string`` and ``_agent_ip``."""
     os_low = creds.os_profile.lower()
     if "win" in os_low:
@@ -444,6 +483,295 @@ def probe_wazuh_connection(
         "authd_error": authd_error,
         "remoted_ok": remoted_ok,
         "remoted_error": remoted_error,
+    }
+
+
+def _default_keystore_dir(base_dir: Path | None = None) -> Path:
+    if base_dir is not None:
+        return base_dir
+    env_dir = os.environ.get("ARCHSIM_WAZUH_KEYSTORE_DIR", "").strip()
+    return Path(env_dir) if env_dir else (Path.home() / ".archsim" / "wazuh_agents")
+
+
+def _local_keystore_usage(base_dir: Path | None = None) -> tuple[int, int]:
+    ks_dir = _default_keystore_dir(base_dir)
+    if not ks_dir.is_dir():
+        return 0, 0
+    total_bytes = 0
+    count = 0
+    try:
+        for p in ks_dir.iterdir():
+            if p.is_file():
+                total_bytes += p.stat().st_size
+                count += 1
+    except OSError:
+        pass
+    return total_bytes, count
+
+
+def reset_wazuh_manager_agents(
+    host: str,
+    *,
+    api_port: int = 55000,
+    auth_port: int = 1515,
+    remoted_port: int = 1514,
+    api_username: str = "wazuh-wui",
+    api_password: str,
+    restart_manager: bool = True,
+    wait_ready_seconds: float = 60.0,
+    verify_tls: bool = False,
+    timeout: float = 10.0,
+    keystore_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Delete all agents via Wazuh Manager API, clear local keystore, and restart manager so IDs reset to 001."""
+    cleaned = host.strip()
+    if not cleaned:
+        raise SinkError("Wazuh manager host must not be empty.")
+    if not api_password:
+        raise SinkError("Wazuh Manager API password is required to reset agents.")
+
+    base_url = f"https://{cleaned}:{api_port}"
+    try:
+        with httpx.Client(verify=verify_tls, timeout=timeout) as client:
+            r_auth = client.post(
+                f"{base_url}/security/user/authenticate",
+                params={"raw": "true"},
+                auth=(api_username, api_password),
+            )
+            if r_auth.status_code != 200 or not r_auth.text.strip():
+                raise SinkError(f"Wazuh Manager API auth failed (HTTP {r_auth.status_code}).")
+            token = r_auth.text.strip()
+            headers = {"Authorization": f"Bearer {token}"}
+
+            r_del = client.delete(
+                f"{base_url}/agents",
+                params={"agents_list": "all", "status": "all", "older_than": "0s"},
+                headers=headers,
+            )
+            if r_del.status_code >= 400:
+                raise SinkError(f"Wazuh agent bulk delete failed (HTTP {r_del.status_code}): {r_del.text[:200]}")
+            del_payload = r_del.json() if r_del.content else {}
+            affected = del_payload.get("data", {}).get("affected_items", []) if isinstance(del_payload, dict) else []
+            deleted_count = len(affected) if isinstance(affected, list) else 0
+
+            restarted = False
+            if restart_manager:
+                r_rst = client.put(f"{base_url}/manager/restart", headers=headers)
+                if r_rst.status_code >= 400:
+                    raise SinkError(f"Wazuh manager restart failed (HTTP {r_rst.status_code}): {r_rst.text[:200]}")
+                restarted = True
+    except httpx.HTTPError as exc:
+        raise SinkError(f"Wazuh Manager API request failed ({base_url}): {exc}") from exc
+
+    ks = WazuhKeyStore(cleaned, auth_port, base_dir=keystore_dir)
+    cleared_ks = ks.clear()
+
+    manager_ready = not restarted
+    if restarted and wait_ready_seconds > 0:
+        deadline = time.monotonic() + wait_ready_seconds
+        saw_down = False
+        time.sleep(min(2.0, wait_ready_seconds))
+        while time.monotonic() < deadline:
+            api_up = False
+            try:
+                with httpx.Client(verify=verify_tls, timeout=2.5) as probe_client:
+                    r_p_auth = probe_client.post(
+                        f"{base_url}/security/user/authenticate",
+                        params={"raw": "true"},
+                        auth=(api_username, api_password),
+                    )
+                    if r_p_auth.status_code == 200 and r_p_auth.text.strip():
+                        p_tok = r_p_auth.text.strip()
+                        r_st = probe_client.get(
+                            f"{base_url}/manager/status",
+                            headers={"Authorization": f"Bearer {p_tok}"},
+                        )
+                        if r_st.status_code == 200:
+                            st_items = r_st.json().get("data", {}).get("affected_items", [])
+                            if st_items and all(
+                                st_items[0].get(d) == "running"
+                                for d in ("wazuh-authd", "wazuh-remoted", "wazuh-db")
+                            ):
+                                api_up = True
+            except httpx.HTTPError:
+                saw_down = True
+
+            if not api_up:
+                saw_down = True
+            elif saw_down or (time.monotonic() + 20.0) >= deadline:
+                probe = probe_wazuh_connection(
+                    cleaned,
+                    port=remoted_port,
+                    auth_port=auth_port,
+                    verify_tls=verify_tls,
+                    timeout=2.5,
+                )
+                if probe["ok"]:
+                    manager_ready = True
+                    break
+            time.sleep(1.5)
+
+    return {
+        "ok": True,
+        "host": cleaned,
+        "deleted_agents": deleted_count,
+        "cleared_keystore": cleared_ks,
+        "restarted_manager": restarted,
+        "manager_ready": manager_ready,
+    }
+
+
+def get_wazuh_storage_stats(
+    host: str,
+    *,
+    indexer_port: int = 19200,
+    indexer_username: str = "admin",
+    indexer_password: str,
+    verify_tls: bool = False,
+    timeout: float = 8.0,
+    keystore_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Query Wazuh Indexer ``wazuh-*`` index sizes/doc counts and local ArchSim keystore usage."""
+    cleaned = host.strip()
+    if not cleaned:
+        raise SinkError("Wazuh indexer host must not be empty.")
+    if not indexer_password:
+        raise SinkError("Wazuh Indexer password is required to inspect storage.")
+
+    base_url = f"https://{cleaned}:{indexer_port}"
+    try:
+        with httpx.Client(verify=verify_tls, timeout=timeout, auth=(indexer_username, indexer_password)) as client:
+            resp = client.get(f"{base_url}/_cat/indices/wazuh-*", params={"format": "json", "bytes": "b"})
+            if resp.status_code == 404:
+                raw_indices: list[dict[str, Any]] = []
+            elif resp.status_code >= 400:
+                raise SinkError(f"Wazuh Indexer query failed (HTTP {resp.status_code}): {resp.text[:200]}")
+            else:
+                parsed = resp.json()
+                raw_indices = parsed if isinstance(parsed, list) else []
+    except httpx.HTTPError as exc:
+        raise SinkError(f"Wazuh Indexer request failed ({base_url}): {exc}") from exc
+
+    indices_out: list[dict[str, Any]] = []
+    alerts_bytes = 0
+    alerts_docs = 0
+    monitoring_bytes = 0
+    monitoring_docs = 0
+    total_bytes = 0
+    for item in raw_indices:
+        if not isinstance(item, dict):
+            continue
+        idx_name = str(item.get("index") or "")
+        size_b = int(item.get("store.size") or 0)
+        docs = int(item.get("docs.count") or 0)
+        total_bytes += size_b
+        if idx_name.startswith("wazuh-alerts-"):
+            alerts_bytes += size_b
+            alerts_docs += docs
+        elif idx_name.startswith(("wazuh-monitoring-", "wazuh-statistics-")):
+            monitoring_bytes += size_b
+            monitoring_docs += docs
+        indices_out.append(
+            {
+                "index": idx_name,
+                "docs_count": docs,
+                "store_bytes": size_b,
+                "store_mb": round(size_b / (1024 * 1024), 2),
+                "health": str(item.get("health") or ""),
+            }
+        )
+    indices_out.sort(key=lambda x: x["store_bytes"], reverse=True)
+    ks_bytes, ks_files = _local_keystore_usage(keystore_dir)
+    return {
+        "ok": True,
+        "host": cleaned,
+        "indexer_port": indexer_port,
+        "alerts_bytes": alerts_bytes,
+        "alerts_docs": alerts_docs,
+        "monitoring_bytes": monitoring_bytes,
+        "monitoring_docs": monitoring_docs,
+        "total_wazuh_bytes": total_bytes,
+        "total_wazuh_mb": round(total_bytes / (1024 * 1024), 2),
+        "local_keystore_bytes": ks_bytes,
+        "local_keystore_files": ks_files,
+        "indices": indices_out,
+    }
+
+
+def purge_wazuh_logs(
+    host: str,
+    *,
+    indexer_port: int = 19200,
+    indexer_username: str = "admin",
+    indexer_password: str,
+    purge_alerts: bool = True,
+    purge_monitoring: bool = True,
+    purge_archives: bool = True,
+    clear_local_keystore: bool = False,
+    auth_port: int = 1515,
+    verify_tls: bool = False,
+    timeout: float = 15.0,
+    keystore_dir: Path | None = None,
+) -> dict[str, Any]:
+    """Delete safe Wazuh telemetry indices (never ``.kibana*`` or security indices) to free disk space."""
+    cleaned = host.strip()
+    if not cleaned:
+        raise SinkError("Wazuh indexer host must not be empty.")
+    if not indexer_password:
+        raise SinkError("Wazuh Indexer password is required to purge logs.")
+
+    patterns: list[str] = []
+    if purge_alerts:
+        patterns.append("wazuh-alerts-*")
+    if purge_monitoring:
+        patterns.extend(("wazuh-monitoring-*", "wazuh-statistics-*"))
+    if purge_archives:
+        patterns.append("wazuh-archives-*")
+
+    before_stats = get_wazuh_storage_stats(
+        cleaned,
+        indexer_port=indexer_port,
+        indexer_username=indexer_username,
+        indexer_password=indexer_password,
+        verify_tls=verify_tls,
+        timeout=timeout,
+        keystore_dir=keystore_dir,
+    )
+    freed_est = 0
+    for idx in before_stats["indices"]:
+        name = idx["index"]
+        if (
+            (purge_alerts and name.startswith("wazuh-alerts-"))
+            or (purge_monitoring and name.startswith(("wazuh-monitoring-", "wazuh-statistics-")))
+            or (purge_archives and name.startswith("wazuh-archives-"))
+        ):
+            freed_est += int(idx["store_bytes"])
+
+    deleted_patterns: list[str] = []
+    base_url = f"https://{cleaned}:{indexer_port}"
+    try:
+        with httpx.Client(verify=verify_tls, timeout=timeout, auth=(indexer_username, indexer_password)) as client:
+            for pat in patterns:
+                resp = client.delete(f"{base_url}/{pat}")
+                if resp.status_code == 404:
+                    continue
+                if resp.status_code >= 400:
+                    raise SinkError(f"Failed deleting '{pat}' (HTTP {resp.status_code}): {resp.text[:200]}")
+                deleted_patterns.append(pat)
+    except httpx.HTTPError as exc:
+        raise SinkError(f"Wazuh Indexer purge failed ({base_url}): {exc}") from exc
+
+    cleared_ks = False
+    if clear_local_keystore:
+        cleared_ks = WazuhKeyStore(cleaned, auth_port, base_dir=keystore_dir).clear()
+
+    return {
+        "ok": True,
+        "host": cleaned,
+        "deleted_patterns": deleted_patterns,
+        "freed_bytes_estimate": freed_est,
+        "freed_mb_estimate": round(freed_est / (1024 * 1024), 2),
+        "cleared_keystore": cleared_ks,
     }
 
 
@@ -562,7 +890,7 @@ class VirtualWazuhAgent:
         port: int = 1514,
         *,
         protocol: Literal["tcp", "udp"] = "tcp",
-        agent_version: str = "v4.7.0",
+        agent_version: str = "v4.9.2",
         timeout_seconds: float = 5.0,
         on_active_response: Callable[[str, str, str], None] | None = None,
     ) -> None:
@@ -758,7 +1086,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         protocol: Literal["tcp", "udp"] = "tcp",
         enrollment_password: str | None = None,
         agent_groups: str | None = "archsim",
-        agent_version: str = "v4.7.0",
+        agent_version: str = "v4.9.2",
         max_agents: int = 150,
         agent_scope: WazuhAgentScope = "os_hosts",
         keepalive_interval: float = 20.0,
@@ -821,7 +1149,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         agentless_hosts: list[dict[str, str]] = []
 
         for host_meta in virtual_hosts:
-            role = classify_wazuh_collection_role(host_meta.get("type") or "")
+            role = classify_wazuh_collection_role(host_meta.get("type") or "", host_meta.get("vendor"))
             if role == "siem_manager":
                 siem_managers.append(host_meta)
             elif role == "wazuh_agent":
@@ -920,7 +1248,7 @@ class WazuhAgentFleetSink(TelemetrySink):
                 role_label = (
                     "collector"
                     if is_collector
-                    else classify_wazuh_collection_role(host_meta.get("type") or "")
+                    else classify_wazuh_collection_role(host_meta.get("type") or "", host_meta.get("vendor"))
                 )
                 groups = collector_groups if is_collector else self.agent_groups
 
