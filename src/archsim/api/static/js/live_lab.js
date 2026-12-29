@@ -16,6 +16,8 @@
         const prefs = {
           sink_type: $('live-sink-type').value,
           speed: $('live-speed').value,
+          max_duration: $('live-max-duration').value,
+          rules_coexist: $('live-rules-coexist').checked,
           strip_labels: $('live-strip-labels').checked,
           wa_host: $('live-wa-host').value,
           wa_port: $('live-wa-port').value,
@@ -56,6 +58,8 @@
         };
         setVal('live-sink-type', p.sink_type);
         setVal('live-speed', p.speed);
+        setVal('live-max-duration', p.max_duration);
+        setChk('live-rules-coexist', p.rules_coexist);
         setChk('live-strip-labels', p.strip_labels);
         setVal('live-wa-host', p.wa_host);
         setVal('live-wa-port', p.wa_port);
@@ -284,8 +288,17 @@
       }
       const stateKpi = $('live-kpi-state');
       if (stateKpi) {
-        stateKpi.textContent = running ? 'LIVE' : 'STOPPED';
-        stateKpi.style.color = running ? '#16a34a' : 'var(--text-muted)';
+        if (running && st.remaining_seconds !== null && st.remaining_seconds !== undefined) {
+          const mins = Math.max(0, Math.ceil(st.remaining_seconds / 60));
+          stateKpi.textContent = st.remaining_seconds < 60 ? 'LIVE (<1m)' : `LIVE (${mins}m)`;
+          stateKpi.style.color = '#16a34a';
+        } else if (running) {
+          stateKpi.textContent = 'LIVE';
+          stateKpi.style.color = '#16a34a';
+        } else {
+          stateKpi.textContent = st && st.auto_stopped ? 'AUTO-STOP' : 'STOPPED';
+          stateKpi.style.color = 'var(--text-muted)';
+        }
       }
       const hostsKpi = $('live-kpi-hosts');
       if (hostsKpi) {
@@ -519,6 +532,11 @@
         use_llm: false,
         sink_type: sinkType,
         speed: parseFloat($('live-speed').value || '1') || 1.0,
+        max_duration_minutes: (() => {
+          const raw = $('live-max-duration').value;
+          const val = raw === '' ? 60 : parseFloat(raw);
+          return Number.isNaN(val) ? 60 : Math.max(0, Math.min(1440, val));
+        })(),
         strip_labels: $('live-strip-labels').checked,
         export_format: $('live-export-format').value || 'wazuh',
         line_format: $('live-wire-format').value || 'wazuh_raw',
@@ -778,6 +796,7 @@
             format: $('input-format').value,
             custom_scenarios_yaml: state.customScenarioYaml || null,
             rule_format: 'both',
+            parent_rule_id: $('live-rules-coexist').checked ? 100500 : null,
           }),
         });
         lastRulesPack = res;
@@ -822,6 +841,8 @@
       });
       [
         'live-speed',
+        'live-max-duration',
+        'live-rules-coexist',
         'live-strip-labels',
         'live-wa-host',
         'live-wa-port',

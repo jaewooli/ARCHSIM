@@ -410,3 +410,35 @@ def test_api_live_drill_start_stop_and_conflict() -> None:
         assert r_stop.json()["drill"]["active"] is False
     finally:
         client.post("/api/v1/live/stop")
+
+
+def test_live_session_auto_stop_timer() -> None:
+    """Verify max_duration_minutes reports remaining_seconds and auto-stops the session cleanly."""
+    import time as _time
+
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    mgr = LiveSessionManager()
+    try:
+        st = mgr.start(
+            spec,
+            ScaleConfig(preset="tiny", volume_profile="compact", seed=7),
+            MemoryRingSink(maxlen=50),
+            tick_seconds=0.1,
+            max_duration_minutes=0.01,  # 0.6s
+            use_llm=False,
+        )
+        assert st["running"] is True
+        assert st["max_duration_minutes"] == 0.01
+        assert st["remaining_seconds"] is not None and 0.0 < st["remaining_seconds"] <= 1.0
+        deadline = _time.monotonic() + 3.0
+        while _time.monotonic() < deadline:
+            cur = mgr.status()
+            if not cur["running"]:
+                break
+            _time.sleep(0.1)
+        final = mgr.status()
+        assert final["running"] is False
+        assert final["auto_stopped"] is True
+        assert final["remaining_seconds"] is None
+    finally:
+        mgr.stop()

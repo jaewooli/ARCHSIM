@@ -7,9 +7,9 @@ Docker 환경에서 원클릭으로 단일 노드 Wazuh 4.9.2 실습 환경을 �
 ```bash
 docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
 ```
-- 토폴로지/시나리오 맞춤형 탐지 룰을 추가로 생성하려면:
+- 토폴로지/시나리오 맞춤형 탐지 룰을 추가로 생성하려면 (`parent_rule_id=100500`으로 기본 `archsim_rules.xml`과 충돌 없이 공존 가능):
   ```bash
-  .venv/bin/archsim rules examples/enterprise_saas.yaml --format wazuh --out archsim_generated_rules.xml --no-llm
+  .venv/bin/archsim rules examples/enterprise_saas.yaml --format wazuh --parent-rule-id 100500 --out z_archsim_generated_rules.xml --no-llm
   ```
 - Manager의 `1515/tcp` (`wazuh-authd`) 및 `1514/tcp` (`wazuh-remoted`) 포트가 ArchSim에서 접근 가능해야 합니다.
   - **Windows / WSL2 참고**: Hyper-V가 `1441–1640` 또는 `9173–9272` 포트를 예약해 바인딩이 거부될 경우(`netsh interface ipv4 show excludedportrange protocol=tcp`), Compose 호스트 포트를 `11514:1514`, `11515:1515`, `19200:9200`, `8443:5601`으로 매핑하고 ArchSim에 해당 포트를 입력하세요.
@@ -30,7 +30,11 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
    - **Remoted Port (1514)**: `1514`
    - **Authd Port (1515)**: `1515`
    - **Enrollment Password**: `authd.pass` 사용 시 입력 (미사용 시 비워둠)
-   - **Virtual Agents Count**: 등록할 가상 에이전트 수 (기본 `30`, 최대 `200`)
+   - **Virtual Agents Limit (0 = Auto All, max 500)**: 등록할 가상 에이전트 한도 (기본 `150`, `0` = 전체 자동 등록, 최대 `500`)
+   - **Collection Scope**:
+     - `OS Hosts + Collector (Realistic)` (기본): `siem` 매니저(`#000`) 제외, OS 서버 + 모든 개별 PC(`endpoint:*`)만 개별 에이전트로 등록하고 WAF/ALB/S3/Okta/IAM 등 에이전트리스 장비는 `archsim-log-collector` 1대(`/var/log/collector/<장비명>/...`)로 전달
+     - `All Assets (incl. Network/Cloud)`: 네트워크·클라우드 자산까지 개별 에이전트로 등록 (`siem`은 여전히 제외)
+   - **Auto-Stop Timer**: 디스크 보호용 자동 종료 시간 (기본 `60분`, `30분`/`3시간`/`무제한` 선택 가능)
    - **Agent Group**: `archsim`
 4. **Test 1515/1514 Connection** 버튼으로 Manager의 `wazuh-authd(1515)` 및 `wazuh-remoted(1514)` 포트 연결을 사전 점검합니다 (`POST /api/v1/live/wazuh/test`).
 5. **Start Live Stream**을 클릭합니다.
@@ -42,9 +46,10 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
   --target 127.0.0.1:1514 \
   --auth-port 1515 \
   --agent-groups archsim \
-  --max-agents 20 \
+  --agent-scope os_hosts \
+  --max-agents 150 \
   --scale small \
-  --volume realistic \
+  --volume compact \
   --no-llm
 ```
 
@@ -57,7 +62,7 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
 3. **키 캐시 & 재연결**: 발급된 키와 RIDS 카운터는 `~/.archsim/wazuh_agents/<host>_<auth_port>.json` (`0600`)에 자동 저장되어 재시작 시 중복 등록 없이 바로 재연결됩니다.
 
 ## 4. ArchSim 커스텀 탐지 룰 설치 (`archsim_rules.xml`)
-> **중요**: `archsim_rules.xml`(기본 부모 룰 `100500`)과 `archsim rules`로 생성한 `archsim_generated_rules.xml`(부모 룰 `100600`)은 모두 `<decoded_as>json</decoded_as><location>/var/log/archsim</location>`을 매칭하므로 **둘 중 하나만 설치**하세요 (둘 다 넣으면 `100600`이 `100500`을 가립니다).
+> **공존 설정**: 기본 `archsim_rules.xml`(부모 룰 `100500`)과 추가 생성한 룰팩을 함께 쓰려면 웹 대시보드의 **Coexist with base archsim_rules.xml (`parent_rule_id = 100500`)** 체크박스 또는 CLI `--parent-rule-id 100500` 옵션을 사용하고 파일명을 `z_archsim_generated_rules.xml`처럼 `archsim_rules.xml` 뒤에 로드되도록 배치하세요.
 
 Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim_rules.xml) (`100500`–`100512`, `type="pcre2"` 검증 완료)을 설치합니다.
 ```bash

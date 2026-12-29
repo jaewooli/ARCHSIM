@@ -44,11 +44,16 @@ Register virtual infrastructure hosts directly inside Wazuh Dashboard's **Endpoi
   --target 127.0.0.1:1514 \
   --auth-port 1515 \
   --agent-groups archsim \
-  --max-agents 20 \
+  --agent-scope os_hosts \
+  --max-agents 150 \
   --scale small \
-  --volume realistic \
+  --volume compact \
   --no-llm
 ```
+
+- **Realistic collection roles (`--agent-scope os_hosts`, default)**: skips `siem` (Server `#000`), enrolls OS servers + every individual PC (`endpoint:*`, up to `500`, `0` = auto-all) as `Active` agents, and routes agentless network/cloud devices (WAF, ALB, S3, Okta, IAM, Vault, etc.) through one dedicated `archsim-log-collector` agent (`/var/log/collector/<device>/...`).
+- **Asset Graph Inspector**: auto-infers `corporate_workstations` for internal-access topologies (`EDR`, `VPN`, `IdP/SSO`, `Active Directory`, `Email Gateway`, `DLP`), allocates department-aligned `/24` VLANs, and supports interactive VLAN / department / role filtering and live hostname search.
+- **Safety & coexistence**: Live SIEM Lab includes a configurable **Auto-Stop Timer** (`max_duration_minutes`, default `60` min) and optional `parent_rule_id=100500` coexistence when generating Wazuh Rules Packs.
 
 See [docs/WAZUH_LAB_GUIDE.md](docs/WAZUH_LAB_GUIDE.md) for custom rules ([labs/wazuh/archsim_rules.xml](labs/wazuh/archsim_rules.xml)), connection probing, and Active Response setup.
 

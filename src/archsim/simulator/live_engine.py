@@ -410,6 +410,9 @@ class LiveSessionManager:
         self._baseline_seq = 0
         self._last_error: str | None = None
         self._last_tick_at: str | None = None
+        self._max_duration_minutes: float = 0.0
+        self._auto_stop_mono: float | None = None
+        self._auto_stopped: bool = False
 
     def start(
         self,
@@ -420,6 +423,7 @@ class LiveSessionManager:
         speed: float = 1.0,
         tick_seconds: float = 1.0,
         strip_labels: bool = True,
+        max_duration_minutes: float = 0.0,
         use_llm: bool = False,
         allow_fallback: bool = True,
         custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
@@ -429,6 +433,8 @@ class LiveSessionManager:
             raise ValueError("speed must be > 0.")
         if tick_seconds <= 0:
             raise ValueError("tick_seconds must be > 0.")
+        if max_duration_minutes < 0:
+            raise ValueError("max_duration_minutes must be >= 0.")
 
         self.stop()
 
@@ -554,6 +560,13 @@ class LiveSessionManager:
             self._baseline_seq = 0
             self._last_error = None
             self._last_tick_at = None
+            self._max_duration_minutes = float(max_duration_minutes)
+            self._auto_stop_mono = (
+                self._started_mono + self._max_duration_minutes * 60.0
+                if self._max_duration_minutes > 0
+                else None
+            )
+            self._auto_stopped = False
 
             self._thread = threading.Thread(
                 target=self._run_loop,
@@ -820,6 +833,24 @@ class LiveSessionManager:
 
     def _run_loop(self, stop_ev: threading.Event) -> None:
         while not stop_ev.is_set():
+            with self._lock:
+                auto_stop_at = self._auto_stop_mono
+            if auto_stop_at is not None and time.monotonic() >= auto_stop_at:
+                with self._lock:
+                    sink = self._sink
+                    self._running = False
+                    self._thread = None
+                    self._sink = None
+                    self._auto_stop_mono = None
+                    self._auto_stopped = True
+                    self._drill_active = False
+                    stop_ev.set()
+                if sink is not None:
+                    try:
+                        sink.close()
+                    except Exception:
+                        pass
+                return
             t0 = time.monotonic()
             try:
                 self._tick_once()
@@ -1110,6 +1141,13 @@ class LiveSessionManager:
                 "siem_servers": list(self._siem_servers),
                 "virtual_hosts": list(self._virtual_hosts[:60]),
                 "virtual_agents": virtual_agents,
+                "max_duration_minutes": self._max_duration_minutes,
+                "remaining_seconds": (
+                    round(max(0.0, self._auto_stop_mono - time.monotonic()), 1)
+                    if self._running and self._auto_stop_mono is not None
+                    else None
+                ),
+                "auto_stopped": self._auto_stopped,
                 "last_error": self._last_error,
                 "active_responses": self._active_responses.snapshot(),
                 "injections": injections_list,
