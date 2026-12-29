@@ -679,7 +679,17 @@ def cmd_live(
     index: str = typer.Option("archsim-live", "--index", help="Target index name for Splunk/OpenSearch."),
     sourcetype: str = typer.Option("archsim:live", "--sourcetype", help="Splunk HEC sourcetype."),
     insecure: bool = typer.Option(False, "--insecure", help="Disable TLS certificate verification."),
-    use_llm: bool = typer.Option(False, "--llm/--no-llm", help="Use configured LLM."),
+    telemetry_plan_in: Path | None = typer.Option(
+        None,
+        "--telemetry-plan-in",
+        help="Path to a saved TelemetryPlan JSON file (reuses LLM log traffic candidates).",
+    ),
+    telemetry_plan_out: Path | None = typer.Option(
+        None,
+        "--telemetry-plan-out",
+        help="Write the active TelemetryPlan JSON (LLM log traffic candidates) to this file.",
+    ),
+    use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM to generate log traffic candidates (default: on, with fallback)."),
     strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail if LLM fails or is unconfigured."),
     seed: int = typer.Option(42, "--seed", help="Random seed."),
 ) -> None:
@@ -764,6 +774,11 @@ def cmd_live(
         volume_profile=volume,
         seed=seed,
     )
+    loaded_plan = None
+    if telemetry_plan_in is not None:
+        from archsim.llm_content import TelemetryPlan
+        loaded_plan = TelemetryPlan.model_validate_json(telemetry_plan_in.read_text(encoding="utf-8"))
+
     manager = LiveSessionManager()
     try:
         st = manager.start(
@@ -775,9 +790,18 @@ def cmd_live(
             events_per_agent_per_min=events_per_agent_min,
             max_events_per_tick=max_events_per_tick,
             strip_labels=strip_labels,
+            telemetry_plan=loaded_plan,
             use_llm=use_llm,
             allow_fallback=not strict_llm,
         )
+        if telemetry_plan_out is not None:
+            tp_payload = manager.get_telemetry_plan()
+            if tp_payload is not None:
+                telemetry_plan_out.parent.mkdir(parents=True, exist_ok=True)
+                telemetry_plan_out.write_text(
+                    json.dumps(tp_payload["telemetry_plan"], indent=2, ensure_ascii=False),
+                    encoding="utf-8",
+                )
     except SinkError as exc:
         sink_client.close()
         console.print(f"[bold red]Sink Error:[/bold red] {exc}")

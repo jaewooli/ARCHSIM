@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from archsim.api.replay_routes import _resolve_replay_spec, _scrub_secret, _validate_sink_url
 from archsim.exporters import ExportFormat
 from archsim.llm import LLMError
+from archsim.llm_content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import ArchitectureSpec, ScaleConfig
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
@@ -51,8 +52,10 @@ class LiveStartRequest(BaseModel):
     scale: ScaleConfig = Field(default_factory=ScaleConfig)
     custom_scenarios_yaml: str | None = Field(default=None, max_length=256_000)
     custom_scenarios_yaml_list: list[str] = Field(default_factory=list)
-    use_llm: bool = False
+    use_llm: bool = True
     strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
+    telemetry_plan: TelemetryPlan | None = None
 
     # Target SIEM sink
     sink_type: LiveSinkKind = "preview-only"
@@ -417,6 +420,8 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
                 events_per_agent_per_min=req.events_per_agent_per_min,
                 max_events_per_tick=req.max_events_per_tick,
                 max_duration_minutes=req.max_duration_minutes,
+                telemetry_plan=req.telemetry_plan,
+                lang=req.lang,
                 use_llm=req.use_llm,
                 allow_fallback=not req.strict_llm,
                 custom_scenarios=custom_map,
@@ -451,6 +456,64 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
 def api_live_stop() -> dict[str, Any]:
     """Stop the active live telemetry stream."""
     return {"ok": True, **LIVE_MANAGER.stop()}
+
+
+class TelemetryPlanGenerateRequest(BaseModel):
+    """Generate (or fallback-build) reusable LLM log traffic candidates for a topology."""
+
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    use_llm: bool = True
+    strict_llm: bool = False
+    lang: str = Field(default="en", max_length=8)
+
+
+@router.post("/api/v1/telemetry-plan/generate")
+def api_generate_telemetry_plan(req: TelemetryPlanGenerateRequest) -> dict[str, Any]:
+    """Generate inspectable/editable LLM log traffic candidates (TelemetryPlan)."""
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content:
+        try:
+            spec = parse_architecture_text(
+                req.content,
+                fmt=req.format,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+            )
+        except LLMError as exc:
+            raise HTTPException(status_code=502, detail=str(exc)) from exc
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        from archsim.api.replay_routes import ReplayRequest
+        spec = _resolve_replay_spec(ReplayRequest())
+    try:
+        plan = generate_telemetry_plan(
+            spec,
+            use_llm=req.use_llm,
+            allow_fallback=not req.strict_llm,
+            lang=req.lang,
+        )
+    except LLMError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return {
+        "ok": True,
+        "architecture_name": spec.name,
+        "source": plan.source,
+        "summary": summarize_telemetry_plan(plan),
+        "telemetry_plan": plan.model_dump(mode="json"),
+    }
+
+
+@router.get("/api/v1/live/telemetry-plan")
+def api_live_get_telemetry_plan() -> dict[str, Any]:
+    """Return the active live session's TelemetryPlan candidates."""
+    payload = LIVE_MANAGER.get_telemetry_plan()
+    if payload is None:
+        raise HTTPException(status_code=404, detail="No active live session telemetry plan.")
+    return {"ok": True, **payload}
 
 
 @router.get("/api/v1/live/status")

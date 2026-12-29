@@ -10,6 +10,7 @@
     let lastStatus = null;
     let lastRulesPack = null;
     let activeRulesTab = 'wazuh';
+    let fetchedLivePlan = false;
 
     function saveLivePrefs() {
       try {
@@ -381,6 +382,17 @@
       }
 
       renderLiveHostChips(st);
+      renderPlanSummary(st && st.telemetry_plan_summary);
+      if (running && !state.telemetryPlan && !fetchedLivePlan) {
+        fetchedLivePlan = true;
+        apiJson('/api/v1/live/telemetry-plan').then((p) => {
+          if (p && p.telemetry_plan) {
+            state.telemetryPlan = p.telemetry_plan;
+            state.telemetryPlanArchName = (st && st.architecture_name) || null;
+            renderPlanEditor(p.telemetry_plan, p.summary);
+          }
+        }).catch(() => {});
+      }
 
       // Wazuh snippet
       const snippetEl = $('live-wazuh-snippet');
@@ -550,7 +562,14 @@
         format: $('input-format').value,
         scale: buildScalePayload(),
         custom_scenarios_yaml: state.customScenarioYaml || null,
-        use_llm: false,
+        use_llm: Boolean($('use-llm') ? $('use-llm').checked : true),
+        lang: state.lang || 'en',
+        telemetry_plan: (
+          state.telemetryPlan &&
+          (!state.telemetryPlanArchName ||
+            !(state.architecture && state.architecture.name) ||
+            state.telemetryPlanArchName === state.architecture.name)
+        ) ? state.telemetryPlan : null,
         sink_type: sinkType,
         speed: parseFloat($('live-speed').value || '1') || 1.0,
         max_duration_minutes: (() => {
@@ -1100,6 +1119,111 @@
         activeRulesTab = 'sigma';
         renderRulesPreview();
       });
+      $('btn-live-plan-gen').addEventListener('click', generateTelemetryPlanUI);
+      $('btn-live-plan-apply').addEventListener('click', () => {
+        const ta = $('live-plan-json');
+        const raw = ta ? ta.value.trim() : '';
+        if (!raw) {
+          showLiveMsg(false, t('live.plan_invalid_json', { err: 'empty' }));
+          return;
+        }
+        try {
+          const parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== 'object') throw new Error('Expected JSON object');
+          state.telemetryPlan = parsed;
+          state.telemetryPlanArchName = (state.architecture && state.architecture.name) || null;
+          const dlBtn = $('btn-live-plan-dl');
+          if (dlBtn) dlBtn.disabled = false;
+          showLiveMsg(true, t('live.plan_applied'));
+        } catch (err) {
+          showLiveMsg(false, t('live.plan_invalid_json', { err: err.message || String(err) }));
+        }
+      });
+      $('btn-live-plan-dl').addEventListener('click', () => {
+        if (state.telemetryPlan) {
+          downloadTextFile('archsim_telemetry_plan.json', JSON.stringify(state.telemetryPlan, null, 2), 'application/json');
+        }
+      });
+      $('btn-live-plan-clear').addEventListener('click', () => {
+        state.telemetryPlan = null;
+        state.telemetryPlanArchName = null;
+        fetchedLivePlan = false;
+        const wrap = $('live-plan-summary');
+        if (wrap) wrap.innerHTML = '';
+        renderPlanEditor(null, null);
+        showLiveMsg(true, t('live.plan_cleared'));
+      });
+    }
+
+    function renderPlanSummary(summary) {
+      const badge = $('live-plan-badge');
+      const wrap = $('live-plan-summary');
+      const dlBtn = $('btn-live-plan-dl');
+      if (dlBtn) dlBtn.disabled = !state.telemetryPlan;
+      if (!summary) {
+        if (badge && !state.telemetryPlan) {
+          badge.textContent = 'Not Loaded';
+          badge.className = 'pill mono muted';
+        }
+        return;
+      }
+      const isLlm = summary.source === 'llm';
+      if (badge) {
+        badge.textContent = isLlm ? 'LLM' : 'Fallback';
+        badge.className = isLlm ? 'pill mono' : 'pill mono muted';
+        badge.style.borderColor = isLlm ? 'rgba(22,163,74,0.55)' : '';
+        badge.style.color = isLlm ? '#16a34a' : '';
+      }
+      if (wrap) {
+        const items = [
+          `${summary.industry || 'general'}`,
+          `URIs ${summary.http_uri_count || 0}`,
+          `SQL ${summary.sql_query_count || 0}`,
+          `Procs ${summary.process_count || 0}`,
+          `Cloud ${summary.cloud_op_count || 0}`,
+          `Episodes ${summary.episode_count || 0}`,
+          `Payloads ${summary.attack_payload_count || 0}`,
+        ];
+        wrap.innerHTML = items.map((s) => `<span class="pill mono" style="font-size:11px;">${escapeHtml(s)}</span>`).join('');
+      }
+    }
+
+    function renderPlanEditor(planObj, summary) {
+      const ta = $('live-plan-json');
+      if (ta) {
+        ta.value = planObj ? JSON.stringify(planObj, null, 2) : '';
+      }
+      renderPlanSummary(summary || null);
+    }
+
+    async function generateTelemetryPlanUI() {
+      const input = ($('arch-input').value || '').trim();
+      if (!input && !state.architecture) {
+        showLiveMsg(false, t('live.err_empty_arch'));
+        return;
+      }
+      try {
+        const useLlm = Boolean($('use-llm') ? $('use-llm').checked : true);
+        const body = {
+          content: state.architecture ? null : input,
+          format: $('input-format').value || 'auto',
+          architecture: state.architecture || null,
+          use_llm: useLlm,
+          lang: state.lang || 'en',
+        };
+        showLiveMsg(true, 'Generating TelemetryPlan...');
+        const res = await apiJson('/api/v1/telemetry-plan/generate', {
+          method: 'POST',
+          body: JSON.stringify(body),
+        });
+        state.telemetryPlan = res.telemetry_plan || null;
+        state.telemetryPlanArchName = res.architecture_name || null;
+        fetchedLivePlan = true;
+        renderPlanEditor(state.telemetryPlan, res.summary);
+        showLiveMsg(true, t('live.plan_generated', { source: res.source || 'fallback' }));
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
     }
 
     function onViewActivated() {

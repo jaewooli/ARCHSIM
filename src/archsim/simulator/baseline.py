@@ -353,13 +353,14 @@ def generate_baseline_event(
             severity = Severity.LOW
         else:
             if actor.endpoint is None:
-                proc_pool = BENIGN_UNIX_DEV_PROCS
+                proc_pool = tuple(domain_ctx.benign_unix_processes) + BENIGN_UNIX_DEV_PROCS
             elif os_type == "windows":
-                proc_pool = BENIGN_WIN_DEV_PROCS if is_dev else BENIGN_WIN_OFFICE_PROCS
+                base_win = BENIGN_WIN_DEV_PROCS if is_dev else BENIGN_WIN_OFFICE_PROCS
+                proc_pool = tuple(domain_ctx.benign_win_processes) + base_win
             elif os_type == "macos":
-                proc_pool = BENIGN_UNIX_DEV_PROCS if is_dev else BENIGN_MAC_OFFICE_PROCS
+                proc_pool = (tuple(domain_ctx.benign_unix_processes) + BENIGN_UNIX_DEV_PROCS) if is_dev else BENIGN_MAC_OFFICE_PROCS
             else:
-                proc_pool = BENIGN_UNIX_DEV_PROCS
+                proc_pool = tuple(domain_ctx.benign_unix_processes) + BENIGN_UNIX_DEV_PROCS
             parent, proc, cmd = rng.choice(proc_pool)
         event_type = "process_creation"
         action = "process_start"
@@ -606,7 +607,8 @@ def generate_baseline_event(
             elif "secret_read" in typical and rng.random() < 0.5:
                 api_call, resource_arn = ("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:ci/deploy")
             else:
-                api_call, resource_arn = rng.choice(BENIGN_IAM_OPS)
+                iam_pool = tuple(domain_ctx.cloud_operations) + BENIGN_IAM_OPS if domain_ctx.cloud_operations else BENIGN_IAM_OPS
+                api_call, resource_arn = rng.choice(iam_pool)
             event_type = "iam_audit"
             action = api_call
             details = {
@@ -628,7 +630,8 @@ def generate_baseline_event(
         elif "secret_read" in typical and rng.random() < 0.5:
             api_call, resource_arn = ("secretsmanager:GetSecretValue", "arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:ci/deploy")
         else:
-            api_call, resource_arn = rng.choice(BENIGN_CLOUD_OPS)
+            cloud_pool = tuple(domain_ctx.cloud_operations) + BENIGN_CLOUD_OPS if domain_ctx.cloud_operations else BENIGN_CLOUD_OPS
+            api_call, resource_arn = rng.choice(cloud_pool)
             resource_arn = resource_arn.replace("corp-app-assets", comp_plan.storage_bucket)
         event_type = "cloud_api_audit"
         action = api_call

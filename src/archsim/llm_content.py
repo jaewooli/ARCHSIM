@@ -87,6 +87,9 @@ class DomainContext(BaseModel):
             "Q4_Summary.xlsx", "Operations_Guide.pdf", "notes.md", "deploy.yaml", "invoice_042.pdf",
         ]
     )
+    benign_win_processes: list[tuple[str, str, str]] = Field(default_factory=list)
+    benign_unix_processes: list[tuple[str, str, str]] = Field(default_factory=list)
+    cloud_operations: list[tuple[str, str]] = Field(default_factory=list)
     actor_weight_multipliers: dict[str, float] = Field(default_factory=dict)
 
 
@@ -247,6 +250,21 @@ _INDUSTRY_PRESETS: dict[str, tuple[DomainContext, ComponentTelemetrySpec]] = {
             sso_apps=["Core Banking Console", "Vault UI", "Compliance Portal"],
             git_repos=["finbank/ledger-core", "finbank/payment-gateway"],
             benign_filenames=["Daily_Settlement.xlsx", "Wire_Audit_2026.pdf", "ledger_reconcile.csv"],
+            benign_win_processes=[
+                ("explorer.exe", "EXCEL.EXE", r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE Daily_Settlement.xlsx"),
+                ("explorer.exe", "ledger-sync.exe", r"C:\Program Files\FinBank\ledger-sync.exe --reconcile"),
+                ("pwsh.exe", "settlement-cli.exe", "settlement-cli.exe export --format csv"),
+            ],
+            benign_unix_processes=[
+                ("systemd", "ledger-core", "/opt/finbank/ledger-core --mode=worker"),
+                ("cron", "reconcile-job", "/usr/local/bin/reconcile-job --daily"),
+                ("zsh", "psql", "psql -h ledger-db.internal -c 'SELECT count(*) FROM ledger_entries;'"),
+            ],
+            cloud_operations=[
+                ("kms:Sign", "arn:aws:kms:ap-northeast-2:123456789012:key/settlement-signer"),
+                ("s3:PutObject", "arn:aws:s3:::finbank-settlement-archive/daily/report.csv"),
+                ("rds:DescribeDBInstances", "arn:aws:rds:ap-northeast-2:123456789012:db:ledger-prod"),
+            ],
         ),
         ComponentTelemetrySpec(
             http_auth_paths=[("GET", "/api/v1/accounts", 200), ("POST", "/api/v1/transfers", 201), ("GET", "/healthz", 200)],
@@ -266,6 +284,18 @@ _INDUSTRY_PRESETS: dict[str, tuple[DomainContext, ComponentTelemetrySpec]] = {
             service_names=["ehr-api", "fhir-router", "dicom-ingestor"],
             sso_apps=["EHR Portal", "PACS Viewer", "HIPAA Vault"],
             benign_filenames=["Patient_Schedule.xlsx", "Clinical_Handover.pdf", "lab_export.csv"],
+            benign_win_processes=[
+                ("explorer.exe", "EHRViewer.exe", r"C:\Program Files\MedHealth\EHRViewer.exe --ward=main"),
+                ("explorer.exe", "dicom-agent.exe", r"C:\Program Files\MedHealth\dicom-agent.exe --sync"),
+            ],
+            benign_unix_processes=[
+                ("systemd", "fhir-router", "/opt/medhealth/fhir-router --listen=:8080"),
+                ("systemd", "dicom-ingestor", "/opt/medhealth/dicom-ingestor --queue=radiology"),
+            ],
+            cloud_operations=[
+                ("s3:PutObject", "arn:aws:s3:::medhealth-dicom-archive/studies/scan.dcm"),
+                ("kms:Decrypt", "arn:aws:kms:ap-northeast-2:123456789012:key/hipaa-phi"),
+            ],
         ),
         ComponentTelemetrySpec(
             http_auth_paths=[("GET", "/api/v1/patients/summary", 200), ("POST", "/api/v1/appointments", 201), ("GET", "/healthz", 200)],
@@ -285,6 +315,18 @@ _INDUSTRY_PRESETS: dict[str, tuple[DomainContext, ComponentTelemetrySpec]] = {
             service_names=["catalog-api", "checkout-svc", "fulfillment-worker"],
             sso_apps=["Merchant Admin", "Fulfillment Ops", "Slack"],
             benign_filenames=["Inventory_Sheet.xlsx", "Order_Receipts_Q4.pdf", "promo_plan.csv"],
+            benign_win_processes=[
+                ("explorer.exe", "EXCEL.EXE", r"C:\Program Files\Microsoft Office\root\Office16\EXCEL.EXE Inventory_Sheet.xlsx"),
+                ("explorer.exe", "MerchantPOS.exe", r"C:\Program Files\ShopFront\MerchantPOS.exe --sync-orders"),
+            ],
+            benign_unix_processes=[
+                ("systemd", "checkout-svc", "/opt/shopfront/checkout-svc --port=8080"),
+                ("cron", "receipt-batch", "/usr/local/bin/receipt-batch --emit-tax"),
+            ],
+            cloud_operations=[
+                ("sqs:SendMessage", "arn:aws:sqs:ap-northeast-2:123456789012:order-fulfillment"),
+                ("s3:PutObject", "arn:aws:s3:::shopfront-media-assets/catalog/item.webp"),
+            ],
         ),
         ComponentTelemetrySpec(
             http_auth_paths=[("GET", "/api/v1/cart", 200), ("POST", "/api/v1/orders", 201), ("GET", "/healthz", 200)],
@@ -321,6 +363,9 @@ Given an infrastructure architecture (components + edges + description), return 
     "email_subjects": ["Realistic business/sales/tax/ops email subjects"],
     "benign_domains": ["hostname.tld", ...],
     "benign_filenames": ["Realistic_Business_Doc.xlsx", "Tax_Receipt_Batch.pdf", "..."],
+    "benign_win_processes": [["parent.exe", "app.exe", "C:\\Program Files\\Vendor\\app.exe --arg"]],
+    "benign_unix_processes": [["systemd", "svc-worker", "/opt/app/svc-worker --mode=prod"]],
+    "cloud_operations": [["s3:GetObject", "arn:aws:s3:::bucket/path"], ["kms:Decrypt", "arn:aws:kms:region:123456789012:key/alias"]],
     "actor_weight_multipliers": {
       "external_customer": 1.0,
       "external_anonymous": 1.0,
@@ -715,6 +760,115 @@ def _sanitize_db_queries(
     return out or list(fallback)
 
 
+_DANGEROUS_PROC_RE = re.compile(
+    r"(?:mimikatz|encodedcommand|rm\s+-rf|nc\s+-e|curl.*\|.*sh|vssadmin|powershell.*-enc|cobalt|beacon)",
+    re.IGNORECASE,
+)
+
+
+def _sanitize_process_tuples(
+    raw: Any,
+    fallback: list[tuple[str, str, str]],
+    *,
+    is_win: bool = False,
+) -> list[tuple[str, str, str]]:
+    if not isinstance(raw, list):
+        return list(fallback)
+    out: list[tuple[str, str, str]] = []
+    for item in raw[:12]:
+        if isinstance(item, (list, tuple)) and len(item) == 3:
+            rp, rn, rc = item
+        elif isinstance(item, dict):
+            rp, rn, rc = item.get("parent"), item.get("process"), item.get("cmd")
+        else:
+            continue
+        if not (isinstance(rp, str) and isinstance(rn, str) and isinstance(rc, str)):
+            continue
+        parent = rp.strip()[:64]
+        proc = rn.strip()[:64]
+        cmd = rc.strip()[:220]
+        if not (parent and proc and cmd):
+            continue
+        if any(x in cmd for x in ("\n", "\r")) or _DANGEROUS_PROC_RE.search(cmd) or _DANGEROUS_PROC_RE.search(proc):
+            continue
+        if has_leak_marker(parent) or has_leak_marker(proc) or has_leak_marker(cmd):
+            continue
+        if not is_win and "c:\\" in cmd.lower():
+            continue
+        entry = (parent, proc, cmd)
+        if entry not in out:
+            out.append(entry)
+    return out or list(fallback)
+
+
+def _sanitize_cloud_ops(
+    raw: Any,
+    fallback: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    if not isinstance(raw, list):
+        return list(fallback)
+    out: list[tuple[str, str]] = []
+    for item in raw[:16]:
+        if isinstance(item, (list, tuple)) and len(item) == 2:
+            ra, rr = item
+        elif isinstance(item, dict):
+            ra, rr = item.get("action"), item.get("resource")
+        else:
+            continue
+        if not (isinstance(ra, str) and isinstance(rr, str)):
+            continue
+        act = ra.strip()[:80]
+        res = rr.strip()[:180]
+        if not (act and res) or any(ch in act or ch in res for ch in ("\n", "\r")):
+            continue
+        if has_leak_marker(act) or has_leak_marker(res):
+            continue
+        entry = (act, res)
+        if entry not in out:
+            out.append(entry)
+    return out or list(fallback)
+
+
+def summarize_telemetry_plan(plan: TelemetryPlan) -> dict[str, Any]:
+    """Build a compact UI/API summary of all LLM/fallback log traffic candidates in a TelemetryPlan."""
+    http_uri_count = sum(
+        len(c.http_public_paths) + len(c.http_auth_paths)
+        for c in plan.components.values()
+    )
+    sql_query_count = sum(
+        len(c.db_read_queries) + len(c.db_write_queries)
+        for c in plan.components.values()
+    )
+    ap = plan.attack_payloads
+    attack_payload_count = (
+        len(ap.sqli_uris)
+        + len(ap.ssrf_uris)
+        + len(ap.phish_subjects)
+        + len(ap.phish_attachments)
+        + len(ap.exfil_sql_queries)
+        + len(ap.c2_domains)
+        + len(ap.ransomware_target_files)
+        + len(ap.container_escape_images)
+        + len(ap.impersonated_sso_apps)
+        + len(ap.exfil_archive_names)
+    )
+    return {
+        "source": plan.source,
+        "industry": plan.domain.industry,
+        "business_model": plan.domain.business_model,
+        "service_summary": plan.domain.service_summary,
+        "workflows": list(plan.domain.business_workflows),
+        "workflow_count": len(plan.domain.business_workflows),
+        "component_count": len(plan.components),
+        "http_uri_count": http_uri_count,
+        "sql_query_count": sql_query_count,
+        "episode_count": sum(len(v) for v in plan.episodes.values()),
+        "attack_payload_count": attack_payload_count,
+        "process_count": len(plan.domain.benign_win_processes) + len(plan.domain.benign_unix_processes),
+        "cloud_op_count": len(plan.domain.cloud_operations),
+    }
+
+
 def _sanitize_telemetry_plan(
     raw: dict[str, Any],
     spec: ArchitectureSpec,
@@ -803,6 +957,9 @@ def _sanitize_telemetry_plan(
         email_subjects=_sanitize_str_list(raw_dom.get("email_subjects"), fb_dom.email_subjects),
         benign_domains=_sanitize_str_list(raw_dom.get("benign_domains"), fb_dom.benign_domains, domain_only=True),
         benign_filenames=benign_filenames,
+        benign_win_processes=_sanitize_process_tuples(raw_dom.get("benign_win_processes"), fb_dom.benign_win_processes, is_win=True),
+        benign_unix_processes=_sanitize_process_tuples(raw_dom.get("benign_unix_processes"), fb_dom.benign_unix_processes, is_win=False),
+        cloud_operations=_sanitize_cloud_ops(raw_dom.get("cloud_operations"), fb_dom.cloud_operations),
         actor_weight_multipliers=actor_weight_multipliers,
     )
 

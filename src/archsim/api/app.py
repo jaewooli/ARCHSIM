@@ -29,7 +29,7 @@ from archsim.api.workspace_routes import router as workspace_router
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
 from archsim.llm import LLMConfig, LLMError
-from archsim.llm_content import generate_telemetry_plan
+from archsim.llm_content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import ArchitectureSpec, AssetType, NetworkZone, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
@@ -183,6 +183,7 @@ class SimulateRequest(_BaseSimulateRequest):
     include_architecture: bool = False
     candidates: int = Field(default=1, ge=1, le=5)
     lang: str = Field(default="en", max_length=8)
+    telemetry_plan: TelemetryPlan | None = None
 
 
 class StreamSimulateRequest(_BaseSimulateRequest):
@@ -674,11 +675,15 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
     evaluated: list[dict[str, Any]] = []
     try:
         # Generate LLM telemetry plan once for the shared topology (instead of repeating per candidate)
-        shared_plan = generate_telemetry_plan(
-            spec,
-            use_llm=req.use_llm,
-            allow_fallback=not req.strict_llm,
-            lang=req.lang,
+        shared_plan = (
+            req.telemetry_plan
+            if req.telemetry_plan is not None
+            else generate_telemetry_plan(
+                spec,
+                use_llm=req.use_llm,
+                allow_fallback=not req.strict_llm,
+                lang=req.lang,
+            )
         )
         for strat in strategies:
             run_seed = strat["seed"]
@@ -780,6 +785,8 @@ def api_simulate(req: SimulateRequest) -> dict[str, Any]:
         "selected_seed": winner["seed"],
         "selected_strategy": winner["strategy_id"],
         "telemetry_plan_source": winner["telemetry_plan_source"],
+        "telemetry_plan_summary": summarize_telemetry_plan(shared_plan),
+        "telemetry_plan": shared_plan.model_dump(mode="json"),
         "domain_profile": {
             "source": shared_plan.source,
             "industry": shared_plan.domain.industry,

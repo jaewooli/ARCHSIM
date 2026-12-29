@@ -31,6 +31,7 @@ from archsim.guardrails import (
     sanitize_correlation_id,
     sanitize_event_details,
 )
+from archsim.llm_content import DomainContext, TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import (
     ActorCategory,
     ActorNature,
@@ -48,8 +49,9 @@ from archsim.models import (
 from archsim.simulator import _apply_defense_outcome, _prepare_simulation_context
 from archsim.simulator.baseline import generate_baseline_event, select_weighted_log_source
 from archsim.simulator.cross_hop import expand_downstream_hops, expand_threat_ingress_hops
-from archsim.simulator.gray_area import diurnal_hour_weight
+from archsim.simulator.gray_area import diurnal_hour_weight, iter_gray_area_events
 from archsim.simulator.infra_noise import _pick_bg_event
+from archsim.simulator.sessions import generate_baseline_session
 from archsim.simulator.threats import generate_threat_chain
 from archsim.simulator.world_state import (
     WorldStateTracker,
@@ -59,7 +61,6 @@ from archsim.simulator.world_state import (
 from archsim.sinks import SinkError, TelemetrySink
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
     from archsim.simulator.context import TopologyContext
     from archsim.simulator.dsl import CustomAttackScenario
 
@@ -334,8 +335,10 @@ def _generate_endpoint_bg_event(
     ts: datetime,
     seq: int,
     seed: int,
-    corporate_domain: str,
+    domain: DomainContext | str,
 ) -> SecurityEvent:
+    corporate_domain = domain if isinstance(domain, str) else (domain.corporate_domain or 'internal.local')
+    dom_ctx = None if isinstance(domain, str) else domain
     """Generate realistic OS-native background telemetry for one corporate workstation agent."""
     ep = actor.endpoint
     assert ep is not None
@@ -361,7 +364,8 @@ def _generate_endpoint_bg_event(
             action = "logoff"
             details = {**base_details, "event_id": 4634, "logon_type": 3, "channel": "Security"}
         elif pick == 2:
-            proc = rng.choice(("svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"))
+            win_pool = [p[1] for p in (dom_ctx.benign_win_processes if dom_ctx else [])] + ["svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"]
+            proc = rng.choice(win_pool)
             src = LogSourceType.EDR_PROCESS
             event_type = "windows_process_create"
             action = "process_start"
@@ -373,7 +377,8 @@ def _generate_endpoint_bg_event(
                 "channel": "Security",
             }
         elif pick == 3:
-            proc = rng.choice(("svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"))
+            win_pool = [p[1] for p in (dom_ctx.benign_win_processes if dom_ctx else [])] + ["svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"]
+            proc = rng.choice(win_pool)
             src = LogSourceType.EDR_PROCESS
             event_type = "sysmon_process_create"
             action = "process_start"
@@ -403,7 +408,8 @@ def _generate_endpoint_bg_event(
                 **base_details,
                 "event_id": 22,
                 "query_name": rng.choice(
-                    (f"portal.{corporate_domain}", f"metrics.{corporate_domain}", "settings-win.data.microsoft.com")
+                    [f"portal.{corporate_domain}", f"metrics.{corporate_domain}", "settings-win.data.microsoft.com"]
+                     + (list(dom_ctx.benign_domains[:6]) if dom_ctx else [])
                 ),
                 "channel": "Microsoft-Windows-Sysmon/Operational",
             }
@@ -411,7 +417,10 @@ def _generate_endpoint_bg_event(
     else:
         pick = seq % 3
         if pick == 0:
-            proc = rng.choice(("launchd", "osqueryd")) if "mac" in os_low else rng.choice(("systemd", "cron", "osqueryd"))
+            unix_base = ["launchd", "osqueryd"] if "mac" in os_low else ["systemd", "cron", "osqueryd"]
+            if dom_ctx and dom_ctx.benign_unix_processes:
+                unix_base = [p[1] for p in dom_ctx.benign_unix_processes[:6]] + unix_base
+            proc = rng.choice(unix_base)
             src = LogSourceType.EDR_PROCESS
             event_type = "endpoint_daemon_process"
             action = "process_start"
@@ -430,7 +439,8 @@ def _generate_endpoint_bg_event(
             src = LogSourceType.EDR_NETWORK
             event_type = "endpoint_edr_checkin"
             action = "connect"
-            details = {**base_details, "dst_port": 443, "protocol": "tcp", "domain": f"edr.{corporate_domain}"}
+            target_dom = rng.choice([f"edr.{corporate_domain}"] + (list(dom_ctx.benign_domains[:6]) if dom_ctx else []))
+            details = {**base_details, "dst_port": 443, "protocol": "tcp", "domain": target_dom}
         vendor = ep.edr_vendor or "crowdstrike"
 
     return SecurityEvent(
@@ -517,6 +527,10 @@ class LiveSessionManager:
         self._recent_events: deque[dict[str, Any]] = deque(maxlen=200)
         self._attack_queue: list[tuple[float, int, str, SecurityEvent]] = []
         self._queue_seq = 0
+        self._episode_queue: list[tuple[float, int, SecurityEvent]] = []
+        self._ep_queue_seq = 0
+        self._gray_area_pool: deque[SecurityEvent] = deque()
+        self._tick_counter = 0
         self._injections: dict[str, InjectedAttackRecord] = {}
         self._injection_order: list[str] = []
         self._injection_custom_map: dict[str, dict[str, CustomAttackScenario]] = {}
@@ -556,7 +570,9 @@ class LiveSessionManager:
         events_per_agent_per_min: float | None = None,
         max_events_per_tick: int = 1500,
         max_duration_minutes: float = 0.0,
-        use_llm: bool = False,
+        telemetry_plan: TelemetryPlan | None = None,
+        lang: str = "en",
+        use_llm: bool = True,
         allow_fallback: bool = True,
         custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
     ) -> dict[str, Any]:
@@ -574,13 +590,18 @@ class LiveSessionManager:
 
         self.stop()
 
+        resolved_plan = (
+            telemetry_plan
+            if telemetry_plan is not None
+            else generate_telemetry_plan(spec, use_llm=use_llm, allow_fallback=allow_fallback, lang=lang)
+        )
         cfg, plan, pred, rng, ctx, _start_dt, _window_sec, _end_dt = _prepare_simulation_context(
             spec,
             scale,
             prediction=None,
-            telemetry_plan=None,
+            telemetry_plan=resolved_plan,
             llm_client=None,
-            use_llm=use_llm,
+            use_llm=False,
             allow_fallback=allow_fallback,
             custom_scenarios=custom_scenarios,
         )
@@ -695,6 +716,10 @@ class LiveSessionManager:
             self._recent_events.clear()
             self._attack_queue.clear()
             self._queue_seq = 0
+            self._episode_queue.clear()
+            self._ep_queue_seq = 0
+            self._gray_area_pool.clear()
+            self._tick_counter = 0
             self._injections.clear()
             self._injection_order.clear()
             self._injection_custom_map.clear()
@@ -905,9 +930,49 @@ class LiveSessionManager:
                     _, processed_rip = self._active_responses.evaluate_event(rip_ev)
                     batch.append(processed_rip)
 
-            # Phase B: Live multi-host baseline actor events + infra background noise
+            # Phase B0: Pop due steps from multi-step live baseline episodes
+            self._tick_counter += 1
+            while self._episode_queue and self._episode_queue[0][0] <= now_mono:
+                _ep_at, _ep_seq, ep_raw_ev = heapq.heappop(self._episode_queue)
+                ep_item = ep_raw_ev.model_copy(update={"timestamp": now})
+                _, processed_ep_step = self._active_responses.evaluate_event(ep_item)
+                batch.append(processed_ep_step)
+
+            # Phase B1: Live multi-host stateful episodes + direct baseline events
             baseline_count, bg_count = self._compute_tick_counts(now)
-            for _ in range(baseline_count):
+            max_ep_q = max(200, self._max_events_per_tick * 4)
+            ep_launch_count = max(1, baseline_count // 3) if (self._benign_actors and len(self._episode_queue) < max_ep_q) else 0
+            direct_count = max(0, baseline_count - ep_launch_count)
+
+            for _ in range(ep_launch_count):
+                if not self._benign_actors:
+                    break
+                actor = rng.choice(self._benign_actors)
+                self._baseline_seq += 1
+                sess_events = generate_baseline_session(
+                    rng,
+                    spec,
+                    actor,
+                    now,
+                    now + timedelta(seconds=60),
+                    ctx=ctx,
+                    max_steps=4,
+                    session_idx=self._baseline_seq,
+                    telemetry_plan=plan,
+                )
+                if sess_events:
+                    attach_session_fingerprints(sess_events, actor)
+                    _, processed_first = self._active_responses.evaluate_event(sess_events[0])
+                    batch.append(processed_first)
+                    cum_delay = 0.0
+                    for step_ev in sess_events[1:]:
+                        if len(self._episode_queue) >= max_ep_q:
+                            break
+                        cum_delay += rng.uniform(1.5, 4.0)
+                        self._ep_queue_seq += 1
+                        heapq.heappush(self._episode_queue, (now_mono + min(12.0, cum_delay), self._ep_queue_seq, step_ev))
+
+            for _ in range(direct_count):
                 if not self._benign_actors:
                     break
                 actor = rng.choice(self._benign_actors)
@@ -945,6 +1010,36 @@ class LiveSessionManager:
                     _, processed_item = self._active_responses.evaluate_event(item)
                     batch.append(processed_item)
 
+            # Phase B2: Periodic false-positive-inducing benign (gray-area) anomalies
+            is_gray_tick = (self._tick_counter % 15 == 0) or (
+                self._tick_counter == 3 and cfg.volume_profile != VolumeProfile.COMPACT
+            )
+            if is_gray_tick and self._benign_actors:
+                if not self._gray_area_pool:
+                    try:
+                        ga_events = list(
+                            iter_gray_area_events(
+                                rng,
+                                spec,
+                                self._benign_actors,
+                                cfg,
+                                ctx,
+                                now,
+                                600,
+                                telemetry_plan=plan,
+                            )
+                        )
+                        self._gray_area_pool.extend(ga_events[:40])
+                    except Exception:
+                        pass
+                emit_ga = 2 if cfg.volume_profile != VolumeProfile.COMPACT else 1
+                for _ in range(emit_ga):
+                    if not self._gray_area_pool:
+                        break
+                    ga_ev = self._gray_area_pool.popleft().model_copy(update={"timestamp": now})
+                    _, processed_ga = self._active_responses.evaluate_event(ga_ev)
+                    batch.append(processed_ga)
+
             # Round-robin background logs across BOTH individual workstation agents and server instances
             noise_targets: list[tuple[Any, Any]] = []
             for comp in spec.components:
@@ -963,13 +1058,12 @@ class LiveSessionManager:
                 ep_bg_count = 0
                 comp_bg_count = bg_count if noise_targets else 0
 
-            corp_domain = getattr(plan.domain, "corporate_domain", "internal.local")
             for _ in range(ep_bg_count):
                 ep_actor = ep_actors[self._ep_bg_cursor % len(ep_actors)]
                 self._ep_bg_cursor += 1
                 self._bg_seq += 1
                 ep_ts = now + timedelta(milliseconds=rng.randint(0, 400))
-                ep_ev = _generate_endpoint_bg_event(rng, ep_actor, ep_ts, self._bg_seq, cfg.seed, corp_domain)
+                ep_ev = _generate_endpoint_bg_event(rng, ep_actor, ep_ts, self._bg_seq, cfg.seed, plan.domain)
                 _, processed_ep = self._active_responses.evaluate_event(ep_ev)
                 batch.append(processed_ep)
 
@@ -1358,6 +1452,9 @@ class LiveSessionManager:
                     else 0.0
                 ),
                 "max_events_per_tick": self._max_events_per_tick,
+                "telemetry_plan_source": self._plan.source if self._plan is not None else "fallback",
+                "telemetry_plan_summary": summarize_telemetry_plan(self._plan) if self._plan is not None else None,
+                "queued_episode_steps": len(self._episode_queue),
                 "queued_attack_steps": len(self._attack_queue),
                 "virtual_host_count": len(self._virtual_hosts),
                 "os_host_count": sum(1 for h in self._virtual_hosts if h.get("collection_role") == "wazuh_agent"),
@@ -1378,6 +1475,17 @@ class LiveSessionManager:
                 "drill": self._drill_snapshot_locked(mask_blind=True),
                 "recent_events": recent_list,
                 "wazuh_setup": build_wazuh_setup_snippet(port=self._sink_port),
+            }
+
+    def get_telemetry_plan(self) -> dict[str, Any] | None:
+        """Return the active session's TelemetryPlan candidates (LLM or fallback)."""
+        with self._lock:
+            if self._plan is None:
+                return None
+            return {
+                "source": self._plan.source,
+                "summary": summarize_telemetry_plan(self._plan),
+                "telemetry_plan": self._plan.model_dump(mode="json"),
             }
 
     def answer_key(self) -> dict[str, Any]:

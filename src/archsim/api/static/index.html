@@ -604,6 +604,24 @@
 
           <section class="card" style="margin-top:14px;">
             <div class="card-header">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h2 data-i18n="live.plan_title">LLM Log Traffic Candidates (TelemetryPlan)</h2>
+                <span id="live-plan-badge" class="pill mono muted">Not Loaded</span>
+              </div>
+              <div class="btn-group">
+                <button id="btn-live-plan-gen" class="btn btn-primary btn-mini" type="button" data-i18n="live.plan_gen">Generate with LLM</button>
+                <button id="btn-live-plan-apply" class="btn btn-secondary btn-mini" type="button" data-i18n="live.plan_apply">Apply Edited JSON</button>
+                <button id="btn-live-plan-dl" class="btn btn-secondary btn-mini" type="button" data-i18n="live.plan_dl" disabled>Download JSON</button>
+                <button id="btn-live-plan-clear" class="btn btn-secondary btn-mini" type="button" data-i18n="live.plan_clear">Clear</button>
+              </div>
+            </div>
+            <div id="live-plan-summary" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px;"></div>
+            <textarea id="live-plan-json" class="input mono" rows="8" style="width:100%;font-size:11px;resize:vertical;" data-i18n-placeholder="live.plan_empty" placeholder="No TelemetryPlan loaded yet. Click Generate with LLM (or start Live Stream) to inspect and keep your log traffic candidates."></textarea>
+            <div class="muted" style="font-size:11px;margin-top:6px;" data-i18n="live.plan_hint">Keep, edit, or download these domain-tailored URIs, SQL, processes, cloud ops, episodes, and attack payloads. Live Stream &amp; Batch Simulation automatically reuse the active plan.</div>
+          </section>
+
+          <section class="card" style="margin-top:14px;">
+            <div class="card-header">
               <h2 data-i18n="live.feed_title">Live Emulated Hosts &amp; Telemetry Feed</h2>
               <button id="btn-live-answer-key" class="btn btn-secondary btn-mini" type="button" data-i18n="live.answer_key">Reveal Answer Key (IoCs)</button>
             </div>

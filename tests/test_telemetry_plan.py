@@ -242,6 +242,7 @@ def test_offline_domain_fallback_and_strict_llm_error_handling():
         generate_telemetry_plan(fintech_spec, llm_client=failing, use_llm=True, allow_fallback=False)
 
     # API /api/v1/simulate & /api/v1/predict return 502 when strict_llm=True and LLM disabled
+
     client = TestClient(app)
     for endpoint in ("/api/v1/predict", "/api/v1/simulate"):
         r = client.post(
@@ -328,3 +329,64 @@ def test_llm_business_context_actor_multipliers_and_expanded_payloads():
 
     assert _cnt(pred_llm, ActorCategory.INTERNAL_EMPLOYEE) > _cnt(pred_default, ActorCategory.INTERNAL_EMPLOYEE)
     assert _cnt(pred_llm, ActorCategory.EXTERNAL_CUSTOMER) < _cnt(pred_default, ActorCategory.EXTERNAL_CUSTOMER)
+
+
+def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
+    """Verify OS processes & cloud ops sanitization and POST /api/v1/telemetry-plan/generate."""
+    from fastapi.testclient import TestClient
+
+    from archsim.api.app import app
+    from archsim.llm_content import _sanitize_cloud_ops, _sanitize_process_tuples, summarize_telemetry_plan
+
+    clean_win = _sanitize_process_tuples(
+        [
+            ["explorer.exe", "tax-pos.exe", r"C:\Program Files\Hanbit\tax-pos.exe --emit"],
+            ["pwsh.exe", "mimikatz.exe", "mimikatz sekurlsa::logonpasswords"],  # must be blocked
+            ["cmd.exe", "evil.exe", "powershell -EncodedCommand ABC"],  # must be blocked
+            ["attacker_node", "bad.exe", "bad.exe"],  # leak marker blocked
+        ],
+        fallback=[],
+        is_win=True,
+    )
+    assert len(clean_win) == 1 and clean_win[0][1] == "tax-pos.exe"
+
+    clean_unix = _sanitize_process_tuples(
+        [
+            ["systemd", "erp-worker", "/opt/hanbit/erp-worker --prod"],
+            ["bash", "wiper", "rm -rf /"],  # must be blocked
+            ["cmd.exe", "win.exe", r"C:\Windows\win.exe"],  # windows path blocked on unix
+        ],
+        fallback=[],
+        is_win=False,
+    )
+    assert len(clean_unix) == 1 and clean_unix[0][1] == "erp-worker"
+
+    clean_cloud = _sanitize_cloud_ops(
+        [
+            ["kms:Sign", "arn:aws:kms:ap-northeast-2:123456789012:key/tax-signer"],
+            ["s3:GetObject", "arn:aws:s3:::attacker-leak/file"],  # leak marker blocked
+        ],
+        fallback=[],
+    )
+    assert len(clean_cloud) == 1 and clean_cloud[0][0] == "kms:Sign"
+
+    from pathlib import Path
+
+    client = TestClient(app)
+    examples_dir = Path(__file__).resolve().parent.parent / "examples"
+    content = (examples_dir / "enterprise_saas.yaml").read_text(encoding="utf-8")
+    r = client.post(
+        "/api/v1/telemetry-plan/generate",
+        json={"content": content, "format": "topology", "use_llm": False},
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["ok"] is True
+    assert body["source"] == "fallback"
+    assert body["summary"]["http_uri_count"] > 0
+    assert body["summary"]["episode_count"] > 0
+    assert body["summary"]["attack_payload_count"] > 0
+    assert "telemetry_plan" in body
+    assert summarize_telemetry_plan(
+        __import__("archsim.llm_content", fromlist=["TelemetryPlan"]).TelemetryPlan.model_validate(body["telemetry_plan"])
+    )["component_count"] == body["summary"]["component_count"]

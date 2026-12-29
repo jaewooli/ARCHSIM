@@ -496,3 +496,71 @@ def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
         assert st2["max_events_per_tick"] == 1500
     finally:
         mgr2.stop()
+
+
+def test_live_reuses_telemetry_plan_and_runs_episodes_and_gray_area() -> None:
+    """Verify live session preserves supplied LLM TelemetryPlan, exposes it via API, and queues episodes."""
+    from archsim.llm_content import build_fallback_telemetry_plan
+
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    custom_plan = build_fallback_telemetry_plan(spec)
+    custom_plan.source = "llm"
+    custom_plan.domain.industry = "tax-erp-custom"
+    custom_plan.domain.benign_win_processes = [
+        ("explorer.exe", "TaxReceiptPOS.exe", r"C:\Program Files\TaxPOS\TaxReceiptPOS.exe --issue"),
+    ]
+    custom_plan.domain.benign_unix_processes = [
+        ("systemd", "tax-batch-worker", "/opt/taxpos/tax-batch-worker --daily"),
+    ]
+    custom_plan.domain.cloud_operations = [
+        ("kms:Sign", "arn:aws:kms:ap-northeast-2:123456789012:key/tax-receipt"),
+    ]
+
+    client = TestClient(app_mod)
+    client.post("/api/v1/live/stop")
+    try:
+        r = client.post(
+            "/api/v1/live/start",
+            json={
+                "architecture": spec.model_dump(mode="json"),
+                "sink_type": "preview-only",
+                "scale": {"preset": "tiny", "volume_profile": "realistic", "seed": 11},
+                "tick_seconds": 1.0,
+                "telemetry_plan": custom_plan.model_dump(mode="json"),
+                "use_llm": False,
+            },
+        )
+        assert r.status_code == 200
+        st = r.json()
+        assert st["telemetry_plan_source"] == "llm"
+        assert st["telemetry_plan_summary"]["industry"] == "tax-erp-custom"
+        assert st["telemetry_plan_summary"]["process_count"] == 2
+        assert st["telemetry_plan_summary"]["cloud_op_count"] == 1
+
+        gp = client.get("/api/v1/live/telemetry-plan")
+        assert gp.status_code == 200
+        assert gp.json()["source"] == "llm"
+        assert gp.json()["telemetry_plan"]["domain"]["industry"] == "tax-erp-custom"
+
+        # Run 3 ticks on a local manager to confirm episodes queue & gray-area events emit
+        mgr = LiveSessionManager()
+        sink = MemoryRingSink(maxlen=500)
+        try:
+            mgr.start(
+                spec,
+                ScaleConfig(preset="small", volume_profile="realistic", seed=11),
+                sink,
+                telemetry_plan=custom_plan,
+                tick_seconds=1.0,
+                strip_labels=False,
+                use_llm=False,
+            )
+            for _ in range(3):
+                mgr._tick_once()
+            st_after = mgr.status()
+            assert st_after["queued_episode_steps"] > 0
+            assert len(sink.captured) >= 15
+        finally:
+            mgr.stop()
+    finally:
+        client.post("/api/v1/live/stop")

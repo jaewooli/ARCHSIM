@@ -156,6 +156,8 @@
     lastSimRanking: [],
     lastTopoVerify: null,
     lastScVerify: null,
+    telemetryPlan: null,
+    telemetryPlanArchName: null,
     llmModalMode: 'rule',
   };
 
@@ -1162,6 +1164,10 @@
       state.lastSelectedSeed = resp.selected_seed !== undefined ? resp.selected_seed : null;
       state.lastTelemetryPlanSource = resp.telemetry_plan_source || 'fallback';
       state.lastDomainProfile = resp.domain_profile || null;
+      if (resp.telemetry_plan) {
+        state.telemetryPlan = resp.telemetry_plan;
+        state.telemetryPlanArchName = (resp.architecture && resp.architecture.name) || (state.architecture && state.architecture.name) || null;
+      }
       state.exportFormat = resp.export_format || exportFormat;
       state.events = normalizeEventsPayload(resp);
       renderSimVerifyPill(state.lastSimVerify);
@@ -2607,6 +2613,10 @@
         state.lastSelectedSeed = resp.selected_seed !== undefined ? resp.selected_seed : null;
         state.lastTelemetryPlanSource = resp.telemetry_plan_source || 'fallback';
         state.lastDomainProfile = resp.domain_profile || null;
+        if (resp.telemetry_plan) {
+          state.telemetryPlan = resp.telemetry_plan;
+          state.telemetryPlanArchName = (resp.architecture && resp.architecture.name) || (state.architecture && state.architecture.name) || null;
+        }
         state.exportFormat = resp.export_format || 'json';
         state.events = normalizeEventsPayload(resp);
         renderSimVerifyPill(state.lastSimVerify);
