@@ -1,6 +1,6 @@
 # ArchSim V2 Core Roadmap (정예 9개 과제 — 전원 완료)
 
-> **기준 시점**: `v1.0.3` (정예 9개 과제 + 보너스 Wazuh 4.x Virtual Agent Fleet & Shift-Left CI/CD Security Gate 완료)  
+> **기준 시점**: `v1.1.0` (정예 9개 과제 + Wazuh 4.9.2 Virtual Agent Fleet 심층 모듈 + LLM-First `TelemetryPlan` 후보 + Shift-Left CI/CD Security Gate 완료)  
 > **최종 비전**: 물리 서버 10~20대를 직접 띄우지 않고도, **ArchSim이 가상 인프라 전체를 실시간으로 연기해 로그를 흘려보내고, 사용자가 Wazuh 등 실제 보안 솔루션에서 탐지·분석·대응(방어 실습)을 수행할 수 있게 하는 것**.  
 > **역할 경계**: **ArchSim = 가상 인프라 기반 실시간/배치 보안 로그 생성기 + 외부 대응 조치 반영** / **외부 SIEM·SOC(Wazuh·Splunk·Elastic) = 탐지·분석·대응 실행**.
 

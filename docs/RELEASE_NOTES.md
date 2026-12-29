@@ -1,3 +1,28 @@
+# archsim v1.1.0 Release Notes
+
+**Release Date:** `2026-12-29`  
+**Package Version:** `1.1.0`
+
+## Highlights (`v1.1.0`)
+
+- **Wazuh 4.9.2 Agent Deep Module Emulation (`src/archsim/wazuh_modules.py`)**:
+  - **`Syscollector` DBSync (`d:syscollector:`)**: Emits all 7 inventory tables (`osinfo`, `hwinfo`, `network_iface`, `network_address`, `ports` from topology `edges.allowed_ports`, `packages` with CVE-to-vulnerable-package mapping, and `processes`) directly into Wazuh DB.
+  - **`FIM / Syscheck` (`8:syscheck:`)**: Emits `scan_start`/`scan_end` markers on connect and real-time `added`/`modified`/`deleted` events (with MD5/SHA1/SHA256 hashes, `old_attributes`, and `changed_attributes`) for file-tampering/ransomware/webshell events while excluding passive `file_read`/`fim_syscheck_scan` scans.
+  - **`SCA` (`p:sca:`)**: Emits OS-tailored CIS benchmark checks & compliance scores (`cis_ubuntu22-04`, `cis_win11_enterprise`, `cis_apple_macOS_14`) reflecting asset misconfigurations (`imds_v1`, `mfa_enforced: false`, `ssh_password_auth`, `privileged`, `unencrypted`, `edr_enabled`, vulnerabilities).
+  - Fixed collector-path detection blind spots in [labs/wazuh/archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`) and `src/archsim/rules_gen.py` to match `/var/log/collector/` paths, and added a `severity` guard on rule `100511` to eliminate benign PowerShell false positives.
+- **Realistic Wazuh Fleet Operations & Disk Protection**:
+  - Separated OS host agents (servers + per-device PCs up to `500`, auto-inferred `corporate_workstations` with department `/24` VLANs and interactive Inspector filtering) from managed PaaS/network/cloud agentless sources routed through `archsim-log-collector` (`/var/log/collector/<device>/...`), excluding `siem` Server `#000`.
+  - Added pure-HTTP clean `#001` agent reset (`reset_wazuh_manager_agents`), Wazuh Indexer storage stats & safe log purge (`get_wazuh_storage_stats`, `purge_wazuh_logs`), Live Lab auto-stop safety timer (`max_duration_minutes`, default `60` min), and `DISABLE_VULN_DETECTION=1` CVE-feed disk guard in [labs/wazuh/start-wazuh-lab.sh](../labs/wazuh/start-wazuh-lab.sh).
+- **Per-Agent High-EPS Engine & Coalesced TCP Batching**:
+  - Replaced legacy fixed per-tick caps with a realistic **`events_per_agent_per_min` × active agents** rate model (default `15`/`60`/`240 /min/agent` by volume profile, configurable up to `1,200 /min/agent` and `5,000 events/tick`), plus round-robin Windows Security/Sysmon & macOS/Linux endpoint OS background noise.
+  - Optimized `wazuh_agent.py` with `zlib level=1`, per-agent coalesced TCP `send_messages_batch`, and single-`select()` socket draining (verified live on real Wazuh 4.9.2 at `184+ EPS`, `discarded_count=0`, `89/89` agents active).
+- **LLM-First `TelemetryPlan` Candidates Viewer/Editor & Live Flow**:
+  - Made `use_llm=True` the default across Batch & Live (graceful offline fallback when unconfigured), and expanded LLM-generated `TelemetryPlan` candidates to include domain-tailored `benign_win_processes`, `benign_unix_processes`, and `cloud_operations`.
+  - Added `POST /api/v1/telemetry-plan/generate`, `GET /api/v1/live/telemetry-plan`, CLI `--telemetry-plan-in`/`--telemetry-plan-out`, and a Dashboard **LLM Log Traffic Candidates** panel to generate, inspect, edit, download, and reuse candidates.
+  - Upgraded Live SIEM Lab to run stateful multi-step work episodes (`_episode_queue`) and periodic false-positive-inducing gray-area benign anomalies.
+
+---
+
 # archsim v1.0.3 Release Notes
 
 **Release Date:** `2026-12-28`  
