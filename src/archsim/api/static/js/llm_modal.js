@@ -106,22 +106,30 @@
     return st;
   }
 
+  let _llmModalUserInteracted = false;
+
   async function openLlmModal() {
+    _llmModalUserInteracted = false;
     $('llm-config-modal').classList.remove('hidden');
     $('llm-modal-msg').classList.add('hidden');
     try {
       const st = await refreshOllamaModelsList();
+      if ($('llm-config-modal').classList.contains('hidden')) return;
       if (st.llm_model && st.mode === 'ollama') {
         $('llm-ollama-model').value = st.llm_model;
       } else if (st.mode && st.mode !== 'rule' && st.mode !== 'ollama') {
         if ($('llm-api-provider')) $('llm-api-provider').value = st.mode;
         if (st.llm_model) $('llm-api-model').value = st.llm_model;
         if (st.llm_base_url) $('llm-api-base-url').value = st.llm_base_url;
+      }
+      if (!_llmModalUserInteracted) {
+        selectLlmModalMode(st.mode || 'rule');
+      }
+      if (st.mode && st.mode !== 'rule' && st.mode !== 'ollama') {
         fetchLiveApiModels(true).catch(() => {});
       }
-      selectLlmModalMode(st.mode || 'rule');
     } catch (_) {
-      selectLlmModalMode('rule');
+      if (!_llmModalUserInteracted) selectLlmModalMode('rule');
     }
   }
 

@@ -20,6 +20,9 @@
   - Made `use_llm=True` the default across Batch & Live (graceful offline fallback when unconfigured), and expanded LLM-generated `TelemetryPlan` candidates to include domain-tailored `benign_win_processes`, `benign_unix_processes`, and `cloud_operations`.
   - Added `POST /api/v1/telemetry-plan/generate`, `GET /api/v1/live/telemetry-plan`, CLI `--telemetry-plan-in`/`--telemetry-plan-out`, and a Dashboard **LLM Log Traffic Candidates** panel to generate, inspect, edit, download, and reuse candidates.
   - Upgraded Live SIEM Lab to run stateful multi-step work episodes (`_episode_queue`) and periodic false-positive-inducing gray-area benign anomalies.
+- **Native OS Event Formats, Virtual IDS (`Suricata EVE` / `Zeek JSON`) & Defense Mission Packs with AAR (`#13–#14`)**:
+  - Added `src/archsim/exporters/ids_native.py` supporting Windows `EventChannel` (`f:EventChannel:`), Linux `auditd`/`sudo`/`pam_unix`, `Suricata EVE JSON`, and `Zeek JSON` across CLI, API (`/api/v1/simulate`, `/api/v1/simulate/stream`, `/api/v1/export/preview`), `SyslogSink`, and Dashboard UI (with real Wazuh 4.9.2 signal-to-noise tuning eliminating `92652`/`92653`/`60109`/benign FIM `550` false positives).
+  - Added `src/archsim/missions.py` with 5 curated Defense Mission Lab Packs (`en`/`ko`/`ja`) and automated AAR scoring (`S`–`F`, MTTR, early interception %, Crown Jewel protection, FP action penalties, Markdown export) via `archsim missions`, `--mission`, `--aar-out`, `GET /api/v1/live/aar`, and Live SIEM Lab UI.
 
 ---
 
@@ -36,7 +39,7 @@
   - Added continuous **Live SIEM Lab** (`archsim live`, `src/archsim/simulator/live_engine.py`, `src/archsim/api/live_routes.py`) with live attack injection, Ground-Truth export, and Active Response containment (`block_ip`, `isolate_host`, `lock_user`).
 - **Wazuh 4.x Native Virtual Agent Fleet (`1515/1514`) & Custom Rules Pack**:
   - Added `src/archsim/wazuh_agent.py` implementing byte-exact Wazuh `v4.9.2` TLS enrollment (`1515/tcp`), AES-256-CBC remoted framing (`1514/tcp|udp`), key persistence (`~/.archsim/wazuh_agents/`, `0600`), auto-reconnect with `#!-agent startup` + keepalive, `POST /api/v1/live/wazuh/test` probe, and native inbound `#!-execd` Active Response auto-blocking.
-  - Added [labs/wazuh/archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100512`), [labs/wazuh/archsim-active-response.sh](../labs/wazuh/archsim-active-response.sh), and [docs/WAZUH_LAB_GUIDE.md](WAZUH_LAB_GUIDE.md).
+  - Added [labs/wazuh/archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100514`), [labs/wazuh/archsim-active-response.sh](../labs/wazuh/archsim-active-response.sh), and [docs/WAZUH_LAB_GUIDE.md](WAZUH_LAB_GUIDE.md).
 - **Shift-Left CI/CD Security Gate (`archsim audit`)**:
   - Added `src/archsim/audit.py`, `archsim audit` CLI (`--format markdown|sarif|json`, `--fail-on`, exit code `0`/`2`), `POST /api/v1/audit`, and ready-to-use GitHub Actions workflow [labs/cicd/archsim-security-gate.yml](../labs/cicd/archsim-security-gate.yml).
 

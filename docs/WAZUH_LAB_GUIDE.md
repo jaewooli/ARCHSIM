@@ -57,9 +57,9 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
 1. **Endpoints → Summary**: 가상 호스트 수만큼 `Active` 🟢 에이전트가 표시됩니다.
    - Linux 서버는 `Ubuntu 22.04.4 LTS`, Windows 단말은 `Microsoft Windows 11 Pro`, macOS는 `Darwin 23.5.0`으로 등록됩니다.
    - 각 에이전트에는 고유 `id` (`001`~), `name`, 가상 `ip` (`#"_agent_ip":...`)가 부여됩니다.
-2. **Threat Hunting / Events**: `agent.name`별로 실제 웹(`nginx`), 방화벽(`paloalto`), SSH(`sshd`), Windows JSON(`/var/log/archsim-win.json`), 일반 JSON(`/var/log/archsim.json`) 로그가 실시간으로 수집됩니다.
-   - Windows JSON 텔레메트리는 Wazuh reserved `EventChannel`(XML 전용)과 충돌하지 않도록 `1:/var/log/archsim-win.json:` 경로로 전송됩니다.
-   - 기본 `archsim_rules.xml` (`100500`) 및 `archsim rules` 생성 룰은 `/var/log/archsim`뿐 아니라 `archsim-log-collector` 전달 경로(`/var/log/collector/<장비명>/...`)도 모두 매칭합니다.
+2. **Threat Hunting / Events**: `agent.name`별로 실제 웹(`nginx`), 방화벽(`paloalto`), SSH(`sshd`), Windows `EventChannel` (`f:EventChannel:` XML-in-JSON, 기본 ON / `--no-native-formats` 시 `/var/log/archsim-win.json`), Linux `auditd`/`sudo`/`pam_unix`, 가상 IDS `Suricata EVE`/`Zeek JSON` 로그가 실시간으로 수집됩니다.
+   - 기본 `archsim_rules.xml` (`100500`–`100517`) 및 `archsim rules` 생성 룰은 `/var/log/archsim`뿐 아니라 `archsim-log-collector` 전달 경로(`/var/log/collector/<장비명>/...`)도 모두 매칭합니다.
+   - **Indexer 포트 안내**: `labs/wazuh/docker-compose.wazuh.yml` 및 `wazuh-docker` v4.9.2 기본 포트는 **`9200`**입니다(리버스 프록시/포트포워딩 환경에서 `19200`을 쓰는 경우 `--indexer-port 19200` 지정).
 3. **가상 에이전트 심층 모듈 (`Syscollector` · `FIM` · `SCA`, 기본 ON)**:
    - OS 호스트 에이전트(`archsim-log-collector` 제외)는 연결 시 `d:syscollector:` DBSync 7종 테이블(OS/하드웨어/인터페이스/IP/오픈 포트/패키지+CVE 매핑/프로세스), `p:sca:` CIS 벤치마크 체크·요약(자산 설정 오류·취약점 반영), `8:syscheck:` FIM 스캔 마커를 전송합니다.
    - 스트리밍 중 `edr_file` 또는 랜섬웨어/웹쉘/`/etc/passwd` 변조 이벤트가 발생하면 실시간 `8:syscheck:` FIM `added`/`modified`/`deleted` 이벤트(MD5/SHA1/SHA256 해시 포함)도 함께 전송됩니다.
@@ -72,7 +72,7 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
 ## 4. ArchSim 커스텀 탐지 룰 설치 (`archsim_rules.xml`)
 > **공존 설정**: 기본 `archsim_rules.xml`(부모 룰 `100500`)과 추가 생성한 룰팩을 함께 쓰려면 웹 대시보드의 **Coexist with base archsim_rules.xml (`parent_rule_id = 100500`)** 체크박스 또는 CLI `--parent-rule-id 100500` 옵션을 사용하고 파일명을 `z_archsim_generated_rules.xml`처럼 `archsim_rules.xml` 뒤에 로드되도록 배치하세요.
 
-Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim_rules.xml) (`100500`–`100512`, `type="pcre2"` 검증 완료)을 설치합니다.
+Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100517`, `type="pcre2"` 검증 완료)을 설치합니다.
 ```bash
 cp labs/wazuh/archsim_rules.xml /var/ossec/etc/rules/archsim_rules.xml
 chown root:wazuh /var/ossec/etc/rules/archsim_rules.xml
@@ -83,7 +83,7 @@ systemctl restart wazuh-manager
 ## 5. Wazuh Active Response 양방향 차단 연동 (네이티브 `#!-execd` & Webhook)
 - **네이티브 `#!-execd` 자동 차단 (별도 스크립트 불필요)**: `wazuh-agent` 싱크는 `1514/tcp` 수신 스트림을 논블로킹으로 감시하여 Wazuh Manager가 직접 내려보내는 `#!-execd` Active Response 명령(`block_ip` 등)을 인프로세스로 즉시 파싱·반영합니다.
 - **서버 측 Webhook 스크립트 연동 (선택)**:
-1. [archsim-active-response.sh](file:///home/jaeu1341/42_ARCHSIM/labs/wazuh/archsim-active-response.sh)를 Wazuh Manager의 `/var/ossec/active-response/bin/`에 복사합니다.
+1. [archsim-active-response.sh](../labs/wazuh/archsim-active-response.sh)를 Wazuh Manager의 `/var/ossec/active-response/bin/`에 복사합니다.
    ```bash
    cp labs/wazuh/archsim-active-response.sh /var/ossec/active-response/bin/
    chmod 750 /var/ossec/active-response/bin/archsim-active-response.sh

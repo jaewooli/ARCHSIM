@@ -217,7 +217,11 @@ class OpenAICompatibleLLMClient:
         try:
             resp = self._sdk.chat.completions.create(**kwargs)
         except openai.APIStatusError as exc:
-            raise LLMError(f"LLM HTTP {exc.status_code}: {str(exc)[:300]}") from exc
+            err_msg = str(exc)[:300]
+            sec = self.config.api_key.get_secret_value() if self.config.api_key is not None else ""
+            if sec:
+                err_msg = err_msg.replace(sec, "***")
+            raise LLMError(f"LLM HTTP {exc.status_code}: {err_msg}") from exc
         except openai.OpenAIError as exc:
             raise LLMError(f"LLM request failed: {exc}") from exc
 

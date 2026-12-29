@@ -129,7 +129,10 @@ def _load_hcl2_text(text: str) -> dict[str, Any]:
     if not text.strip():
         return {}
     safe_text = text.replace("$${", "__ARCHSIM_ESC_DOLLAR__").replace("%%{", "__ARCHSIM_ESC_PCT__")
-    parsed = hcl2.loads(safe_text, serialization_options=_HCL2_OPTS)
+    try:
+        parsed = hcl2.loads(safe_text, serialization_options=_HCL2_OPTS)
+    except Exception as exc:
+        raise ValueError(f"Invalid Terraform HCL syntax: {exc}") from exc
     if not isinstance(parsed, dict):
         return {}
 
@@ -1092,10 +1095,21 @@ def _extract_json_ref_text(val: Any) -> str:
     return "\n".join(chunks)
 
 
+def _resolve_allowed_module_root(base_dir: Path) -> Path:
+    resolved = base_dir.resolve()
+    for candidate in (resolved, *resolved.parents):
+        if (candidate / ".git").exists():
+            return candidate
+    if len(resolved.parent.parts) > 2:
+        return resolved.parent
+    return resolved
+
+
 def _parse_config_unit(
     data: dict[str, Any],
     *,
     base_dir: Path | None,
+    allowed_root: Path | None = None,
     variable_overrides: dict[str, Any],
     module_prefix: str,
     used_ids: set[str],
@@ -1253,6 +1267,10 @@ def _parse_config_unit(
 
             if base_dir is not None and source.startswith(("./", "../")):
                 mod_dir = (base_dir / source).resolve()
+                root_boundary = allowed_root if allowed_root is not None else _resolve_allowed_module_root(base_dir)
+                if not mod_dir.is_relative_to(root_boundary):
+                    warnings.append(f"Skipped local module '{mname}' ({source}): path escapes root directory.")
+                    continue
                 if mod_dir in visited_dirs or depth >= _MAX_MODULE_DEPTH:
                     warnings.append(f"Skipped local module '{mname}' ({source}): cycle or max depth reached.")
                     continue
@@ -1268,6 +1286,7 @@ def _parse_config_unit(
                         c_comps, c_edges, c_warns, c_envs = _parse_config_unit(
                             mod_data,
                             base_dir=mod_dir,
+                            allowed_root=root_boundary,
                             variable_overrides=mod_overrides,
                             module_prefix=child_prefix,
                             used_ids=used_ids,
@@ -1357,9 +1376,11 @@ def parse_terraform_json_config(
 ) -> ArchitectureSpec:
     """Parse Terraform JSON Configuration (`.tf.json`) into an ArchitectureSpec."""
     visited_dirs: set[Path] = {base_dir.resolve()} if base_dir is not None else set()
+    allowed_root = _resolve_allowed_module_root(base_dir) if base_dir is not None else None
     components, edges, warnings, envs = _parse_config_unit(
         data,
         base_dir=base_dir,
+        allowed_root=allowed_root,
         variable_overrides={},
         module_prefix="",
         used_ids=set(),
@@ -1399,9 +1420,11 @@ def parse_terraform_text(
 
     data = _load_hcl2_text(text)
     visited_dirs: set[Path] = {base_dir.resolve()} if base_dir is not None else set()
+    allowed_root = _resolve_allowed_module_root(base_dir) if base_dir is not None else None
     components, edges, warnings, envs = _parse_config_unit(
         data,
         base_dir=base_dir,
+        allowed_root=allowed_root,
         variable_overrides={},
         module_prefix="",
         used_ids=set(),

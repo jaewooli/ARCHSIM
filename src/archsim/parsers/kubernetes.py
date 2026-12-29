@@ -309,8 +309,13 @@ def _resolve_k8s_env(labels: dict[str, str], ns: str) -> str | None:
 
 def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architecture") -> ArchitectureSpec:
     """Parse multi-document Kubernetes YAML manifests into an ArchitectureSpec (2-pass)."""
-    raw_docs = list(yaml.safe_load_all(text))
+    try:
+        raw_docs = list(yaml.safe_load_all(text))
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid Kubernetes YAML syntax: {exc}") from exc
     docs = _flatten_manifests(raw_docs)
+    if text.strip() and not docs:
+        raise ValueError("Kubernetes input must contain at least one valid resource mapping.")
 
     components: list[InfraComponent] = []
     edges: list[InfraEdge] = []

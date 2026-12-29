@@ -564,7 +564,7 @@
     const isLastBucket =
       bucket && state.timelineBuckets.length > 0 && state.selectedBucketIdx === state.timelineBuckets.length - 1;
     state.events.forEach((ev, idx) => {
-      if (nature === 'malicious' && (!ev.gtKnown || !ev.isMalicious)) return;
+      if (nature === 'malicious' && !ev.isMalicious) return;
       if (nature === 'benign' && (!ev.gtKnown || ev.isMalicious)) return;
       if (src !== 'all' && ev.source !== src) return;
       if (sev !== 'all' && ev.severity !== sev) return;

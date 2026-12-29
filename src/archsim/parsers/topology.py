@@ -193,14 +193,17 @@ def parse_topology_dict(
 
 def parse_topology_text(text: str, source_format: str = "topology_yaml") -> ArchitectureSpec:
     stripped = text.strip()
-    if stripped.startswith("{"):
-        try:
-            data = json.loads(stripped)
-            source_format = "topology_json"
-        except json.JSONDecodeError:
+    try:
+        if stripped.startswith("{"):
+            try:
+                data = json.loads(stripped)
+                source_format = "topology_json"
+            except json.JSONDecodeError:
+                data = yaml.safe_load(stripped)
+        else:
             data = yaml.safe_load(stripped)
-    else:
-        data = yaml.safe_load(stripped)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid topology YAML syntax: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("components"), list):
         raise ValueError("Topology input must be a mapping containing a 'components' list.")
     return parse_topology_dict(data, source_format=source_format)

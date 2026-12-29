@@ -75,7 +75,7 @@ class LiveStartRequest(BaseModel):
     api_port: int = Field(default=55000, ge=1, le=65535)
     api_username: str | None = Field(default="wazuh-wui", max_length=128)
     api_password: str | None = Field(default=None, max_length=256)
-    indexer_port: int = Field(default=19200, ge=1, le=65535)
+    indexer_port: int = Field(default=9200, ge=1, le=65535)
     indexer_username: str | None = Field(default="admin", max_length=128)
     indexer_password: str | None = Field(default=None, max_length=256)
 
@@ -86,7 +86,7 @@ class LiveStartRequest(BaseModel):
     username: str | None = Field(default=None, max_length=128)
     password: str | None = Field(default=None, max_length=256)
     api_key: str | None = Field(default=None, max_length=512)
-    verify_tls: bool = True
+    verify_tls: bool = False
     export_format: ExportFormat = "wazuh"
 
     strip_labels: bool = True
@@ -277,7 +277,7 @@ class WazuhStorageRequest(BaseModel):
     """Request payload for inspecting Wazuh Indexer storage usage and local keystore size."""
 
     host: str = Field(..., min_length=1, max_length=255)
-    indexer_port: int = Field(default=19200, ge=1, le=65535)
+    indexer_port: int = Field(default=9200, ge=1, le=65535)
     indexer_username: str = Field(default="admin", max_length=128)
     indexer_password: str = Field(..., min_length=1, max_length=256)
     verify_tls: bool = False
@@ -293,7 +293,7 @@ class WazuhCleanupRequest(BaseModel):
     api_port: int = Field(default=55000, ge=1, le=65535)
     api_username: str = Field(default="wazuh-wui", max_length=128)
     api_password: str | None = Field(default=None, max_length=256)
-    indexer_port: int = Field(default=19200, ge=1, le=65535)
+    indexer_port: int = Field(default=9200, ge=1, le=65535)
     indexer_username: str = Field(default="admin", max_length=128)
     indexer_password: str | None = Field(default=None, max_length=256)
     reset_agents: bool = False
@@ -332,23 +332,27 @@ def api_live_wazuh_cleanup(req: WazuhCleanupRequest) -> dict[str, Any]:
     try:
         if req.reset_agents:
             LIVE_MANAGER.stop()
-        if req.purge_alerts or req.purge_monitoring or req.purge_archives or (req.clear_local_keystore and not req.reset_agents):
-            if req.purge_alerts or req.purge_monitoring or req.purge_archives:
-                if not req.indexer_password:
-                    raise HTTPException(status_code=422, detail="indexer_password is required to purge Wazuh logs.")
-                result["logs"] = purge_wazuh_logs(
-                    req.host,
-                    indexer_port=req.indexer_port,
-                    indexer_username=req.indexer_username,
-                    indexer_password=req.indexer_password,
-                    purge_alerts=req.purge_alerts,
-                    purge_monitoring=req.purge_monitoring,
-                    purge_archives=req.purge_archives,
-                    clear_local_keystore=req.clear_local_keystore and not req.reset_agents,
-                    auth_port=req.auth_port,
-                    verify_tls=req.verify_tls,
-                    timeout=req.timeout_seconds,
-                )
+        if req.purge_alerts or req.purge_monitoring or req.purge_archives:
+            if not req.indexer_password:
+                raise HTTPException(status_code=422, detail="indexer_password is required to purge Wazuh logs.")
+            result["logs"] = purge_wazuh_logs(
+                req.host,
+                indexer_port=req.indexer_port,
+                indexer_username=req.indexer_username,
+                indexer_password=req.indexer_password,
+                purge_alerts=req.purge_alerts,
+                purge_monitoring=req.purge_monitoring,
+                purge_archives=req.purge_archives,
+                clear_local_keystore=req.clear_local_keystore and not req.reset_agents,
+                auth_port=req.auth_port,
+                verify_tls=req.verify_tls,
+                timeout=req.timeout_seconds,
+            )
+        elif req.clear_local_keystore and not req.reset_agents:
+            from archsim.wazuh_agent import WazuhKeyStore
+
+            cleared = WazuhKeyStore(req.host.strip(), req.auth_port).clear()
+            result["logs"] = {"ok": True, "cleared_keystore": cleared, "deleted_patterns": [], "freed_mb_estimate": 0.0}
         if req.reset_agents:
             if not req.api_password:
                 raise HTTPException(status_code=422, detail="api_password is required to reset Wazuh agents.")
@@ -381,6 +385,10 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
         if req.sink_type == "wazuh-agent" and (req.reset_before_start or req.purge_logs_before_start):
             if not req.host or not req.host.strip():
                 raise HTTPException(status_code=422, detail="Wazuh Agent Fleet sink requires a non-empty 'host'.")
+            if req.purge_logs_before_start and not req.indexer_password:
+                raise HTTPException(status_code=422, detail="indexer_password is required when purge_logs_before_start is enabled.")
+            if req.reset_before_start and not req.api_password:
+                raise HTTPException(status_code=422, detail="api_password is required when reset_before_start is enabled.")
             LIVE_MANAGER.stop()
             if req.purge_logs_before_start and req.indexer_password:
                 purge_wazuh_logs(
@@ -447,7 +455,7 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
-    return {"ok": True, **status}
+    return {"ok": True, **status, "architecture": LIVE_MANAGER.active_architecture()}
 
 
 @router.post("/api/v1/live/stop")
@@ -546,7 +554,7 @@ def api_live_reinject(req: LiveReinjectRequest) -> dict[str, Any]:
     except RuntimeError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     except KeyError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=404, detail=str(exc.args[0]) if exc.args else str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"ok": True, "injection": rec}
@@ -557,6 +565,8 @@ def api_live_apply_action(req: LiveActionRequest) -> dict[str, Any]:
     """Apply a SIEM/SOAR/Wazuh Active Response mitigation (`block_ip`, `isolate_host`, `lock_user`)."""
     try:
         rule = LIVE_MANAGER.apply_action(req.action_type, req.target, req.reason)
+    except RuntimeError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     return {"ok": True, "rule": rule, "active_responses": LIVE_MANAGER.status()["active_responses"]}
@@ -633,6 +643,7 @@ def api_live_start_mission(req: LiveMissionStartRequest) -> dict[str, Any]:
     start_req = LiveStartRequest(
         **{
             **req.model_dump(exclude={"mission_id"}),
+            "architecture": None,
             "content": mission.topology_yaml,
             "format": "topology",
             "strip_labels": True,
@@ -641,7 +652,14 @@ def api_live_start_mission(req: LiveMissionStartRequest) -> dict[str, Any]:
     )
     res = api_live_start(start_req)
     briefing = LIVE_MANAGER.schedule_mission_stages(mission.mission_id, lang=req.lang)
-    return {**res, "mission": briefing, "status": LIVE_MANAGER.status()}
+    fresh_status = LIVE_MANAGER.status()
+    return {
+        **res,
+        **fresh_status,
+        "architecture": LIVE_MANAGER.active_architecture(),
+        "mission": {**briefing, "topology_yaml": mission.topology_yaml},
+        "status": fresh_status,
+    }
 
 
 @router.get("/api/v1/live/aar")

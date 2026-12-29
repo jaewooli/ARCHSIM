@@ -90,7 +90,7 @@
         body.sink_type = proto;
         body.host = host;
         body.port = port;
-        const allowedWire = ['syslog', 'cef', 'wazuh_raw', 'nginx', 'firewall'];
+        const allowedWire = ['syslog', 'cef', 'wazuh_raw', 'nginx', 'firewall', 'suricata', 'zeek'];
         const selectedWire = $('replay-syslog-format').value;
         body.line_format = allowedWire.includes(selectedWire) ? selectedWire : 'syslog';
       } else if (activeSinkTab === 'splunk') {

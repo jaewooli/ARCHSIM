@@ -218,11 +218,11 @@
           .map(([k, v]) => `<span class="sim-cand-pill is-winner">${escapeHtml(k)} ×${escapeHtml(v)}</span>`)
           .join('');
         domainProfileEl.innerHTML =
-          `<div class="sim-score-head"><strong>${escapeHtml(badgeText)}</strong>` +
+          `<div class="sim-score-headline"><strong>${escapeHtml(badgeText)}</strong>` +
           `<span class="badge mono">${escapeHtml(dp.industry || 'general')} · ${escapeHtml(dp.business_model || 'general')} · ${escapeHtml(dp.corporate_domain || '')}</span></div>` +
           (dp.service_summary ? `<div class="muted" style="margin-top:4px;font-size:12px">${escapeHtml(dp.service_summary)}</div>` : '') +
-          (wfChips ? `<div class="sim-cand-pills" style="margin-top:6px">${wfChips}</div>` : '') +
-          (multEntries ? `<div class="sim-cand-pills" style="margin-top:4px">${multEntries}</div>` : '');
+          (wfChips ? `<div class="sim-score-pills" style="margin-top:6px">${wfChips}</div>` : '') +
+          (multEntries ? `<div class="sim-score-pills" style="margin-top:4px">${multEntries}</div>` : '');
         domainProfileEl.classList.remove('hidden');
       } else {
         domainProfileEl.classList.add('hidden');
@@ -319,7 +319,7 @@
       return hhmm ? `${who} · ${hhmm}` : who;
     };
     sel.innerHTML = camps
-      .map((c, i) => `<option value="${i}">#${i + 1} [${fmtOutcomeTag(c)}] ${escapeHtml(c.scenario_name)} · ${escapeHtml(fmtActorTag(c))} (${c.step_count})</option>`)
+      .map((c, i) => `<option value="${i}">#${i + 1} [${escapeHtml(fmtOutcomeTag(c))}] ${escapeHtml(c.scenario_name)} · ${escapeHtml(fmtActorTag(c))} (${c.step_count})</option>`)
       .join('');
     sel.value = String(state.simCampaignIdx);
 

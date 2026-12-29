@@ -1,4 +1,4 @@
-# ArchSim V2 Core Roadmap (정예 9개 과제 — 전원 완료)
+# ArchSim V2 Core Roadmap (전체 14개 과제 — 전원 완료)
 
 > **기준 시점**: `v1.1.0` (정예 9개 과제 + Wazuh 4.9.2 Virtual Agent Fleet 심층 모듈 + LLM-First `TelemetryPlan` 후보 + Shift-Left CI/CD Security Gate 완료)  
 > **최종 비전**: 물리 서버 10~20대를 직접 띄우지 않고도, **ArchSim이 가상 인프라 전체를 실시간으로 연기해 로그를 흘려보내고, 사용자가 Wazuh 등 실제 보안 솔루션에서 탐지·분석·대응(방어 실습)을 수행할 수 있게 하는 것**.  
@@ -51,14 +51,14 @@
 
 ### 10. Wazuh 4.x Native Virtual Agent Fleet (`1515/1514`) & 커스텀 룰팩 — ✅ 완료
 - `src/archsim/wazuh_agent.py`: 별도 에이전트 컨테이너 없이 `1515/tcp` TLS 등록 + `1514/tcp|udp` AES-256-CBC 암호화 스트리밍으로 Wazuh `Endpoints` 탭에 `Active` 에이전트 직접 등록.
-- `POST /api/v1/live/wazuh/test` 연결 진단, 네이티브 `#!-execd` Active Response 자동 차단, `labs/wazuh/archsim-active-response.sh`, `labs/wazuh/archsim_rules.xml` (`100500`–`100512`), `docs/WAZUH_LAB_GUIDE.md` 제공.
+- `POST /api/v1/live/wazuh/test` 연결 진단, 네이티브 `#!-execd` Active Response 자동 차단, `labs/wazuh/archsim-active-response.sh`, `labs/wazuh/archsim_rules.xml` (`100500`–`100517`), `docs/WAZUH_LAB_GUIDE.md` 제공.
 
 ### 11. Shift-Left CI/CD Security Gate (`archsim audit`) — ✅ 완료
 - `src/archsim/audit.py`, `archsim audit` CLI, `POST /api/v1/audit`, `labs/cicd/archsim-security-gate.yml`: 아키텍처 불변식·노출·CVE·설정 오류·SG 포트·BFS 공격 경로를 분석해 GitHub PR **Markdown** 및 **SARIF v2.1.0** 리포트 생성 및 `--fail-on` CI 게이트 종료 코드(`0`/`2`) 지원.
 
 ---
 
-## E. 향후 고도화 백로그 (기록)
+## E. 심층 고도화 확장 (완료)
 
 ### 12. Wazuh Agent 심층 모듈 완전 모방 (`syscollector` · `syscheck/FIM` · `SCA`) — ✅ 완료
 - `src/archsim/wazuh_modules.py` 구현 및 `src/archsim/wazuh_agent.py` · `live_engine.py` · `live_routes.py` · `cli.py` · Dashboard UI 연동 완료 (기본 ON, `--no-agent-modules` / UI 체크박스 토글 지원):

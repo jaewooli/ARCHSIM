@@ -574,7 +574,7 @@ def build_sca_messages(
             "IMDSv1 exposes IAM credentials to unauthenticated local HTTP requests.",
             "Set HttpTokens=required and disable IMDSv1 on workload launch templates.",
             "c:curl -sf http://169.254.169.254/latest/meta-data/ -> !r:ami-id",
-            not _flag_true("imds_v1"),
+            not (_flag_true("imds_v1") or _flag_false("imds_v2_required")),
         ),
         (
             10002,
@@ -610,7 +610,13 @@ def build_sca_messages(
             "Unencrypted data or disabled EDR increases breach impact and dwell time.",
             "Enable disk/volume encryption and verify EDR sensor service status.",
             "c:security-baseline-check -> r:compliant",
-            not (_flag_true("unencrypted") or _flag_false("edr_enabled") or _flag_true("public_bucket")),
+            not (
+                _flag_true("unencrypted")
+                or _flag_false("encrypted")
+                or _flag_false("edr_enabled")
+                or _flag_true("public_bucket")
+                or _flag_true("public_access")
+            ),
         ),
         (
             10006,

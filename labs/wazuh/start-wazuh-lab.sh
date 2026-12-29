@@ -18,7 +18,7 @@ if [ ! -d "$LAB_DIR" ]; then
   git clone --branch v4.9.2 --depth 1 https://github.com/wazuh/wazuh-docker.git "$LAB_DIR"
 fi
 
-# Ensure Dashboard port 8443 and safe JVM heap (-Xms1g -Xmx1g)
+# Expose Dashboard on port 8443
 sed -i 's/443:5601/8443:5601/g' "$SINGLE_DIR/docker-compose.yml"
 
 if [ ! -d "$SINGLE_DIR/config/wazuh_indexer_ssl_certs" ]; then
@@ -59,6 +59,13 @@ if os.environ.get("DISABLE_VULN_DETECTION", "1") == "1":
     txt = re.sub(
         r"(<vulnerability-detection>[\s\S]*?<enabled>)yes(</enabled>)",
         r"\1no\2",
+        txt,
+        count=1,
+    )
+else:
+    txt = re.sub(
+        r"(<vulnerability-detection>[\s\S]*?<enabled>)no(</enabled>)",
+        r"\1yes\2",
         txt,
         count=1,
     )

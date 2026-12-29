@@ -120,8 +120,12 @@
 
 .split-explorer {
   display: grid;
-  grid-template-columns: 1.55fr 1fr;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
   gap: 12px;
+}
+
+.split-explorer > * {
+  min-width: 0;
 }
 
 .table-wrap {
@@ -169,9 +173,11 @@
   display: inline-block;
   padding: 1px 6px;
   border-radius: 6px;
-  border: 1px solid transparent;
+  border: 1px solid var(--border);
   font-size: 10.5px;
   font-weight: 600;
+  color: var(--text);
+  background: var(--bg-elevated);
 }
 
 .pill-mal {
@@ -302,9 +308,13 @@
 
 .scope-grid {
   display: grid;
-  grid-template-columns: 1.2fr 1fr;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
   gap: 14px;
   align-items: start;
+}
+
+.scope-grid > * {
+  min-width: 0;
 }
 
 .scope-right {
@@ -358,8 +368,18 @@ select {
 
 .grid-3 {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .split-explorer,
+  .scope-grid,
+  .live-grid-2,
+  .grid-2,
+  .grid-3 {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 .range-row {
@@ -1009,7 +1029,7 @@ select {
   padding: 3px 9px;
   border-radius: 999px;
   font-size: 11px;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   border: 1px solid var(--border);
   background: var(--bg-subtle);
   color: var(--text-muted);
@@ -1095,7 +1115,7 @@ select {
   border: 1px solid var(--border);
   background: var(--bg-card);
   font-size: 11.5px;
-  font-family: var(--mono);
+  font-family: var(--font-mono);
   color: var(--text-muted);
   transition: all 0.2s ease;
 }

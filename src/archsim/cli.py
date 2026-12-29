@@ -333,8 +333,11 @@ def cmd_generate(
     (out_dir / "actors.json").write_text(stream.prediction.model_dump_json(indent=2), encoding="utf-8")
 
     events_file = out_dir / f"events{export_extension(export_fmt)}"
-    write_events_stream(stream, events_file, fmt=export_fmt, strip_labels=strip_labels)
-    summary = stream.summary or stream.current_summary()
+    try:
+        write_events_stream(stream, events_file, fmt=export_fmt, strip_labels=strip_labels)
+        summary = stream.summary or stream.current_summary()
+    finally:
+        stream.close()
     (out_dir / "summary.json").write_text(summary.model_dump_json(indent=2), encoding="utf-8")
 
     console.print(f"[bold green]Simulation complete![/bold green] Output written to [cyan]{out_dir.resolve()}[/cyan]")
@@ -550,14 +553,17 @@ def cmd_replay(
                 allow_fallback=not strict_llm,
                 custom_scenarios=custom_map or None,
             )
-            event_iter = islice(stream, max_events) if max_events is not None else stream
-            report = replay_events(
-                event_iter,
-                sink_client,
-                speed=speed,
-                batch_size=batch_size,
-                max_sleep_seconds=max_sleep,
-            )
+            try:
+                event_iter = islice(stream, max_events) if max_events is not None else stream
+                report = replay_events(
+                    event_iter,
+                    sink_client,
+                    speed=speed,
+                    batch_size=batch_size,
+                    max_sleep_seconds=max_sleep,
+                )
+            finally:
+                stream.close()
     except LLMError as exc:
         console.print(f"[bold red]LLM Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
@@ -658,7 +664,7 @@ def cmd_live(
     api_username: str = typer.Option("wazuh-wui", "--api-username", help="Wazuh Manager API username."),
     api_password: str | None = typer.Option(None, "--api-password", help="Wazuh Manager API password (for --reset-agents)."),
     purge_logs: bool = typer.Option(False, "--purge-logs", help="Delete existing wazuh-alerts/monitoring/statistics/archives indices before starting."),
-    indexer_port: int = typer.Option(19200, "--indexer-port", help="Wazuh Indexer port (for --purge-logs)."),
+    indexer_port: int = typer.Option(9200, "--indexer-port", help="Wazuh Indexer port (for --purge-logs)."),
     indexer_username: str = typer.Option("admin", "--indexer-username", help="Wazuh Indexer username."),
     indexer_password: str | None = typer.Option(None, "--indexer-password", help="Wazuh Indexer password (for --purge-logs)."),
     export_fmt: ExportFormat | None = typer.Option(
@@ -744,11 +750,7 @@ def cmd_live(
         elif sink == "wazuh-agent":
             from archsim.wazuh_agent import WazuhAgentFleetSink, purge_wazuh_logs, reset_wazuh_manager_agents
 
-            if ":" in resolved_target and not resolved_target.startswith("["):
-                wa_host, wa_port_s = resolved_target.rsplit(":", 1)
-                wa_port = int(wa_port_s) if wa_port_s.isdigit() else 1514
-            else:
-                wa_host, wa_port = resolved_target, 1514
+            wa_host, wa_port = _parse_host_port(resolved_target, default_port=1514)
             if purge_logs:
                 if not indexer_password:
                     raise SinkError("--purge-logs requires --indexer-password.")
@@ -816,7 +818,13 @@ def cmd_live(
     loaded_plan = None
     if telemetry_plan_in is not None:
         from archsim.llm_content import TelemetryPlan
-        loaded_plan = TelemetryPlan.model_validate_json(telemetry_plan_in.read_text(encoding="utf-8"))
+
+        try:
+            loaded_plan = TelemetryPlan.model_validate_json(telemetry_plan_in.read_text(encoding="utf-8"))
+        except (OSError, ValidationError, ValueError) as exc:
+            sink_client.close()
+            console.print(f"[bold red]TelemetryPlan Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
 
     manager = LiveSessionManager()
     try:
@@ -842,8 +850,14 @@ def cmd_live(
                     encoding="utf-8",
                 )
     except SinkError as exc:
+        manager.stop()
         sink_client.close()
         console.print(f"[bold red]Sink Error:[/bold red] {exc}")
+        raise typer.Exit(code=1) from exc
+    except (LLMError, ValueError, OSError) as exc:
+        manager.stop()
+        sink_client.close()
+        console.print(f"[bold red]Live Start Error:[/bold red] {exc}")
         raise typer.Exit(code=1) from exc
     if mission_obj is not None:
         brief = manager.schedule_mission_stages(mission_obj.mission_id)
@@ -1039,7 +1053,11 @@ def cmd_rules(
 
     custom_map: dict[str, CustomAttackScenario] = {}
     for p in custom_scenario:
-        custom_map.update(load_custom_scenarios_path(p))
+        try:
+            custom_map.update(load_custom_scenarios_path(p))
+        except (OSError, ValueError, Exception) as exc:
+            console.print(f"[bold red]Scenario Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
 
     result = generate_detection_rules(
         spec,

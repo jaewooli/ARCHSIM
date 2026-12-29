@@ -288,7 +288,7 @@
   }
 
   function setBusy(busy, isSimulating = false) {
-    ['btn-predict', 'btn-simulate', 'btn-download'].forEach((id) => {
+    ['btn-predict', 'btn-simulate', 'btn-download', 'btn-replay-siem'].forEach((id) => {
       const btn = $(id);
       if (btn) btn.disabled = busy;
     });
@@ -1115,6 +1115,7 @@
           lang: state.lang,
         }),
       });
+      fetchPromise.catch(() => {});
 
       let resp;
       if (animate) {
@@ -1218,7 +1219,8 @@
       showError('Provide an architecture specification before exporting.');
       return;
     }
-    setBusy(true);
+    const dlBtn = $('btn-download');
+    if (dlBtn) dlBtn.disabled = true;
     try {
       const fmt = $('export-format').value;
       const exportScale = buildScalePayload();
@@ -1263,7 +1265,7 @@
     } catch (err) {
       showError(`Stream export failed: ${err.message}`);
     } finally {
-      setBusy(false);
+      if (dlBtn) dlBtn.disabled = false;
     }
   }
 
@@ -1450,6 +1452,10 @@
       if (resp.architecture) {
         state.architecture = resp.architecture;
         state.fleet = null;
+        state.selectedNodeId = null;
+        state.selectedZoneFilter = 'all';
+        const insp = $('node-inspector');
+        if (insp) insp.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
         renderZoneFilters();
         renderTopology({ resetLayout: true, fit: false });
       }
@@ -1637,6 +1643,10 @@
       if (resp.architecture) {
         state.architecture = resp.architecture;
         state.fleet = null;
+        state.selectedNodeId = null;
+        state.selectedZoneFilter = 'all';
+        const insp = $('node-inspector');
+        if (insp) insp.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
         renderZoneFilters();
         renderTopology({ resetLayout: true, fit: false });
       }
@@ -1898,7 +1908,28 @@
       executeSiemReplay,
       previewReplayFormat,
     } = window.createArchSimReplayModal({ state, $, t, escapeHtml, apiJson, buildScalePayload });
-    liveLab = window.createArchSimLiveLab({ state, $, t, escapeHtml, apiJson, buildScalePayload });
+    liveLab = window.createArchSimLiveLab({
+      state,
+      $,
+      t,
+      escapeHtml,
+      apiJson,
+      buildScalePayload,
+      switchView: (v) => switchView(v),
+      onArchitectureLoaded: (arch) => {
+        if (!arch) return;
+        state.architecture = arch;
+        state.fleet = null;
+        state.selectedNodeId = null;
+        state.selectedZoneFilter = 'all';
+        const insp = $('node-inspector');
+        if (insp) insp.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
+        renderZoneFilters();
+        renderTopology({ resetLayout: true, fit: false });
+        state.topoNeedsFit = true;
+        renderWorkspaceSelectors();
+      },
+    });
     liveLab.wireLiveLab();
     auditView = window.createArchSimAuditView({ state, $, t, escapeHtml, apiJson });
     auditView.wireAuditView();
@@ -2198,12 +2229,14 @@
     $('btn-save-topo').addEventListener('click', () => saveTopologyToWorkspace(null));
     $('saved-topo-select').addEventListener('change', (e) => {
       if (e.target.value) loadSelectedSavedTopology(e.target.value);
+      else renderWorkspaceSelectors();
     });
     $('btn-rename-saved-topo').addEventListener('click', () => renameSelectedSavedTopology());
     $('btn-del-saved-topo').addEventListener('click', () => deleteSelectedSavedTopology());
     $('btn-save-sc').addEventListener('click', () => saveCurrentScenarioWithPrompt());
     $('saved-sc-select').addEventListener('change', (e) => {
       if (e.target.value) loadSelectedSavedScenario(e.target.value);
+      else renderWorkspaceSelectors();
     });
     $('btn-rename-saved-sc').addEventListener('click', () => renameSelectedSavedScenario());
     $('btn-del-saved-sc').addEventListener('click', () => deleteSelectedSavedScenario());
@@ -2238,7 +2271,7 @@
       saveDraft();
       renderWorkspaceSelectors();
     });
-    ['total-actors', 'duration-min', 'events-per-actor', 'seed-input', 'export-format', 'max-events', 'strip-labels', 'use-llm'].forEach((id) => {
+    ['total-actors', 'duration-min', 'events-per-actor', 'volume-profile', 'seed-input', 'export-format', 'max-events', 'strip-labels', 'use-llm'].forEach((id) => {
       $(id).addEventListener('change', () => {
         saveDraft();
         if (id === 'export-format' || id === 'strip-labels') {
@@ -2474,9 +2507,30 @@
       renderEventTable();
     });
     $('btn-copy-event').addEventListener('click', async () => {
+      const btn = $('btn-copy-event');
       const txt = $('event-detail-pre').textContent || '';
-      if (txt && navigator.clipboard) {
-        await navigator.clipboard.writeText(txt).catch(() => {});
+      if (!txt || txt.startsWith('Select an event')) return;
+      let ok = false;
+      try {
+        if (navigator.clipboard) {
+          await navigator.clipboard.writeText(txt);
+          ok = true;
+        }
+      } catch (_) { /* fallback below */ }
+      if (!ok) {
+        const ta = document.createElement('textarea');
+        ta.value = txt;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        try { ok = document.execCommand('copy'); } catch (_) { /* ignore */ }
+        ta.remove();
+      }
+      if (ok && btn) {
+        const prev = btn.textContent;
+        btn.textContent = t('events.copied');
+        setTimeout(() => { btn.textContent = prev; }, 1400);
       }
     });
   }

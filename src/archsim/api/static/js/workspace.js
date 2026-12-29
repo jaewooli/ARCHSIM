@@ -192,8 +192,9 @@
               })
               .join('');
           if (prev && list.some((it) => it.id === prev)) topoSel.value = prev;
-          if (topoRen) topoRen.disabled = false;
-          if (topoDel) topoDel.disabled = false;
+          const hasTopoSel = Boolean(topoSel.value);
+          if (topoRen) topoRen.disabled = !hasTopoSel;
+          if (topoDel) topoDel.disabled = !hasTopoSel;
         }
       }
 
@@ -239,8 +240,9 @@
           }
           scSel.innerHTML = htmlOpts;
           if (prev && list.some((it) => it.id === prev)) scSel.value = prev;
-          if (scRen) scRen.disabled = false;
-          if (scDel) scDel.disabled = false;
+          const hasScSel = Boolean(scSel.value);
+          if (scRen) scRen.disabled = !hasScSel;
+          if (scDel) scDel.disabled = !hasScSel;
         }
       }
 
@@ -332,6 +334,7 @@
         threat_ratio: $('threat-ratio') ? $('threat-ratio').value : '2',
         duration_minutes: $('duration-min') ? $('duration-min').value : '60',
         events_per_actor: $('events-per-actor') ? $('events-per-actor').value : '4',
+        volume_profile: $('volume-profile') ? $('volume-profile').value : 'realistic',
         seed: $('seed-input') ? $('seed-input').value : '42',
         export_format: $('export-format') ? $('export-format').value : 'json',
         strip_labels: $('strip-labels') ? Boolean($('strip-labels').checked) : false,
@@ -445,6 +448,7 @@
         }
         if ($('duration-min') && sc.duration_minutes) $('duration-min').value = sc.duration_minutes;
         if ($('events-per-actor') && sc.events_per_actor) $('events-per-actor').value = sc.events_per_actor;
+        if ($('volume-profile') && sc.volume_profile) $('volume-profile').value = sc.volume_profile;
         if ($('seed-input') && sc.seed !== undefined && sc.seed !== '') $('seed-input').value = sc.seed;
         if ($('export-format') && sc.export_format) $('export-format').value = sc.export_format;
         if ($('strip-labels') && typeof sc.strip_labels === 'boolean') $('strip-labels').checked = sc.strip_labels;
@@ -481,6 +485,13 @@
       const sel = $('saved-topo-select');
       const itemId = sel && sel.value;
       if (!itemId) return;
+      const label = (sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : itemId) || itemId;
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        const msg = state.lang === 'ko'
+          ? `저장된 토폴로지 "${label}"을(를) 삭제할까요?`
+          : (state.lang === 'ja' ? `保存済みトポロジー「${label}」を削除しますか？` : `Delete saved topology "${label}"?`);
+        if (!window.confirm(msg)) return;
+      }
       try {
         await apiJson(`/api/v1/workspace/topologies/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
         await loadWorkspaceLibrary();
@@ -493,6 +504,13 @@
       const sel = $('saved-sc-select');
       const itemId = sel && sel.value;
       if (!itemId) return;
+      const label = (sel.options && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex].text : itemId) || itemId;
+      if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
+        const msg = state.lang === 'ko'
+          ? `저장된 시나리오 "${label}"을(를) 삭제할까요?`
+          : (state.lang === 'ja' ? `保存済みシナリオ「${label}」を削除しますか？` : `Delete saved scenario "${label}"?`);
+        if (!window.confirm(msg)) return;
+      }
       try {
         await apiJson(`/api/v1/workspace/scenarios/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
         await loadWorkspaceLibrary();

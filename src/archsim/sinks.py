@@ -15,6 +15,7 @@ import httpx
 from pydantic import BaseModel, Field, SecretStr
 
 from archsim.exporters import ExportFormat, event_to_record
+from archsim.exporters.ids_native import to_suricata_eve_record, to_zeek_record
 from archsim.exporters.siem_native import (
     to_firewall_line,
     to_nginx_line,
@@ -24,8 +25,8 @@ from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
 from archsim.models import SecurityEvent
 
 SinkKind = Literal["syslog-udp", "syslog-tcp", "splunk-hec", "opensearch"]
-SyslogLineFormat = Literal["syslog", "cef", "wazuh_raw", "nginx", "firewall"]
-_VALID_SYSLOG_LINE_FORMATS = frozenset({"syslog", "cef", "wazuh_raw", "nginx", "firewall"})
+SyslogLineFormat = Literal["syslog", "cef", "wazuh_raw", "nginx", "firewall", "suricata", "zeek"]
+_VALID_SYSLOG_LINE_FORMATS = frozenset({"syslog", "cef", "wazuh_raw", "nginx", "firewall", "suricata", "zeek"})
 
 
 class SinkError(RuntimeError):
@@ -226,6 +227,10 @@ class SyslogSink(TelemetrySink):
             line = to_nginx_line(ev, strip_labels=self.strip_labels)
         elif self.line_format == "firewall":
             line = to_firewall_line(ev, strip_labels=self.strip_labels)
+        elif self.line_format == "suricata":
+            line = json.dumps(to_suricata_eve_record(ev, strip_labels=self.strip_labels), ensure_ascii=False)
+        elif self.line_format == "zeek":
+            line = json.dumps(to_zeek_record(ev, strip_labels=self.strip_labels), ensure_ascii=False)
         else:
             line = to_syslog_line(ev, strip_labels=self.strip_labels)
         if self.protocol == "udp":

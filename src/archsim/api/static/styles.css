@@ -403,7 +403,24 @@ kbd {
 
 .btn:disabled {
   opacity: 0.5;
-  cursor: wait;
+  cursor: not-allowed;
+}
+
+.btn.active,
+.btn-secondary.active {
+  background: var(--primary);
+  color: var(--primary-fg);
+  border-color: var(--primary);
+}
+
+.code-box,
+.code-preview {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 10px 12px;
+  overflow: auto;
+  color: var(--text);
 }
 
 .btn-primary {

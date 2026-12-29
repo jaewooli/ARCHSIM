@@ -339,7 +339,7 @@ def _check_hardening_or_vuln(
     ev_type = ev.event_type.lower()
 
     if sc_id == "cloud_imds_ssrf" or "imds" in ev_type or "ssrf" in ev_type:
-        if "imds_v1" in vulns:
+        if "imds_v1" in vulns or meta.get("imds_v1") is True or meta.get("imds_v2_required") is False:
             return ("vuln_bypass", "imds_v1", None, None)
         if meta.get("imds_v2_required") is True or meta.get("imds_v2_enforced") is True:
             return (
@@ -361,8 +361,8 @@ def _check_hardening_or_vuln(
             )
 
     if ev.log_source == LogSourceType.K8S_AUDIT or comp.type == AssetType.KUBERNETES:
-        if "privileged_container" in vulns or "docker_sock_mount" in vulns:
-            chosen = "privileged_container" if "privileged_container" in vulns else "docker_sock_mount"
+        if "privileged_container" in vulns or "docker_sock_mount" in vulns or meta.get("privileged") is True:
+            chosen = "docker_sock_mount" if "docker_sock_mount" in vulns else "privileged_container"
             return ("vuln_bypass", chosen, None, None)
         if meta.get("pod_security_restricted") is True and (ev.details.get("privileged") or tech in ("T1610", "T1611")):
             return (

@@ -14,8 +14,9 @@ Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.t
 | **LLM-First `TelemetryPlan` Candidates** | Default LLM-backed generation of domain-specific HTTP URIs, SQL queries, OS processes (`Windows`/`Linux`), Cloud API ops, multi-step work episodes, and attack payloads (`POST /api/v1/telemetry-plan/generate`); inspect, edit, download JSON, and reuse across both Batch & Live (`--telemetry-plan-in/out`) |
 | **Actor Prediction (13 Categories)** | External Customers, Anonymous Crawlers, Internal Employees (auto-inferred `corporate_workstations` with dept `/24` VLANs), Developers, Privileged Admins, Service Accounts, CI/CD Runners, Security Agents, B2B Partners + 4 Threat Categories with collision-free hostnames, zone-aligned IPs, MACs, and EDR Agent IDs |
 | **V2 Realism & Threat Simulation** | Stateful multi-step baseline episodes, gray-area benign SOC noise, cross-hop correlation (`trace_id`, `X-Forwarded-For`), diurnal traffic curves, session fingerprints (`session_id`/`tls_ja3`), causal World State, BFS graph-traversal attack paths with SG/NetworkPolicy port checks, misconfig/CVE & Tier-0 Crown Jewel impact, adaptive evasion, cross-actor Stage-2 pivots, and multi-custom YAML scenarios |
-| **Streaming & 13 Export Formats** | Bounded-memory 64-way external merge sort or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), `wazuh`, `windows_event` (Security/Sysmon), `nginx`, `firewall` (PAN-OS), and `native` auto-router (`--strip-labels` supported across all formats) |
-| **Wazuh 4.9.2 Virtual Agent Fleet & Deep Modules** | Real-time per-agent high-EPS streaming (`events_per_agent_per_min` × active agents, coalesced TCP batching up to `5,000/tick`) over native **1515/tcp TLS enrollment + 1514/tcp AES-256-CBC** with **`Syscollector` (7 DBSync tables + CVE packages)**, **`FIM/Syscheck` (`8:syscheck:`)**, **`SCA` CIS checks (`p:sca:`)**, collector-agent split (`archsim-log-collector`), `#001` clean reset, safe log purge, and inbound `#!-execd` Active Response |
+| **Streaming & 15 Export Formats** | Bounded-memory 64-way external merge sort or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), `wazuh`, `windows_event` (Security/Sysmon), `nginx`, `firewall` (PAN-OS), `suricata` (EVE JSON), `zeek` (Network JSON), and `native` auto-router (`--strip-labels` supported across all formats) |
+| **Wazuh 4.9.2 Virtual Agent Fleet, Native OS/IDS & Deep Modules** | Real-time per-agent high-EPS streaming (`events_per_agent_per_min` × active agents, coalesced TCP batching up to `5,000/tick`) over native **1515/tcp TLS enrollment + 1514/tcp AES-256-CBC** with native **Windows `EventChannel` (`f:EventChannel:`), Linux `auditd`/`sudo`/`pam_unix`, virtual IDS (`Suricata EVE` / `Zeek JSON`)**, **`Syscollector` (7 DBSync tables + CVE packages)**, **`FIM/Syscheck` (`8:syscheck:`)**, **`SCA` CIS checks (`p:sca:`)**, collector-agent split (`archsim-log-collector`), `#001` clean reset, safe log purge, and inbound `#!-execd` Active Response |
+| **Defense Mission Lab Packs & Automated AAR** | 5 curated real-world defense missions (`en`/`ko`/`ja` ticket briefings, blind multi-stage execution, Tier-0 Crown Jewel tracking) with automated AAR scoring (`S`–`F`, MTTR, early interception %, FP penalties, Markdown export) via `archsim missions`, `--mission`, `--aar-out`, and `GET /api/v1/live/aar` |
 | **Shift-Left CI/CD Security Gate (`archsim audit`)** | Deterministic architecture & BFS attack-path auditing outputting GitHub PR **Markdown** (with IaC fix snippets), **SARIF v2.1.0**, or JSON with `--fail-on` exit-code gating (`0` pass / `2` fail), plus a dedicated **Security Audit** dashboard view |
 | **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` with **Live SIEM Lab**, **LLM Log Traffic Candidates** editor, AI Refine, compatibility auto-remap, pre-export preview, fleet-scaled SVG Asset Graph (VLAN/dept/role filtering + SIEM `#000` badge), MITRE heatmap, and runtime LLM switcher |
 
@@ -166,7 +167,7 @@ docker compose --profile demo-siem up --build -d
 
 ---
 
-## CLI Reference (All 9 Commands)
+## CLI Reference (All 10 Commands)
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
@@ -174,13 +175,14 @@ docker compose --profile demo-siem up --build -d
 | `archsim predict` | Predict 13 actor cohorts & scale distribution | `.venv/bin/archsim predict examples/enterprise_saas.yaml --scale medium --threat-ratio 0.05 --override internal_employee=300` |
 | `archsim generate` | Stream & export telemetry dataset (`architecture.json`, `actors.json`, `summary.json`, `events.*`) | `.venv/bin/archsim generate examples/enterprise_saas.yaml --scale small --format ocsf --chunk-size 5000 --out ./archsim_output` |
 | `archsim replay` | Stream/replay simulated logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
-| `archsim live` | Continuous real-time streaming (LLM-default, `--events-per-agent-min`, `--agent-modules`, `--reset-agents`, `--purge-logs`, `--telemetry-plan-in/out`) | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515 --events-per-agent-min 60` |
+| `archsim live` | Continuous real-time streaming (`--mission`, `--aar-out`, `--duration-seconds`, `--native-formats/--no-native-formats`, `--ids-sensor/--no-ids-sensor`, `--events-per-agent-min`, `--agent-modules`, `--reset-agents`, `--purge-logs`, `--telemetry-plan-in/out`) | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515 --events-per-agent-min 60` |
+| `archsim missions` | List built-in defense Mission Lab Packs (`en`/`ko`/`ja`) | `.venv/bin/archsim missions --lang ko` |
 | `archsim audit` | Shift-Left CI/CD architecture & attack-path audit (`markdown`, `sarif`, `json`) | `.venv/bin/archsim audit examples/aws_infra.tf --format sarif --fail-on high --no-llm` |
 | `archsim rules` | Generate topology- & scenario-tailored **Wazuh Custom Rules XML** and **Sigma YAML** | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --parent-rule-id 100500 --out ./rules_out --no-llm` |
 | `archsim catalog` | List scale presets (`tiny`–`enterprise`) and 11 built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
 | `archsim serve` | Launch FastAPI server + SOC Web Dashboard (`/`) + OpenAPI Docs (`/docs`) | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |
 
-Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multiplier`, `--threat-ratio`, `--scenario`, `--custom-scenario`, `--scenario-prompt`, `--duration`, `--events-per-actor`, `--volume`, `--format` (`json|ndjson|ocsf|syslog|cef|cloudtrail|okta|crowdstrike|wazuh|windows_event|nginx|firewall|native`), `--strip-labels`, `--unsorted`, `--seed`, `--llm/--no-llm`, `--strict-llm`.
+Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multiplier`, `--threat-ratio`, `--scenario`, `--custom-scenario`, `--scenario-prompt`, `--duration`, `--events-per-actor`, `--volume`, `--format` (`json|ndjson|ocsf|syslog|cef|cloudtrail|okta|crowdstrike|wazuh|windows_event|nginx|firewall|suricata|zeek|native`), `--strip-labels`, `--unsorted`, `--seed`, `--llm/--no-llm`, `--strict-llm`.
 
 ---
 
@@ -207,7 +209,7 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | `POST /api/v1/replay` | Stream simulated telemetry directly into Syslog UDP/TCP, Splunk HEC, or OpenSearch |
 | `POST /api/v1/audit` | Run Shift-Left security & attack-path audit (`json`, `markdown`, `sarif`, IaC fix snippets) |
 | `POST /api/v1/rules/generate` | Generate topology- & scenario-tailored Wazuh Custom Rules XML & Sigma YAML |
-| `GET/POST /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `inject`, `reinject`, `drill/start`, `drill/stop`, `actions`, `answer-key`, `wazuh/test`, `wazuh/storage`, `wazuh/cleanup`) |
+| `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `missions`, `missions/start`, `aar`, `inject`, `reinject`, `drill/start`, `drill/stop`, `actions`, `actions/revoke`, `answer-key`, `wazuh/test`, `wazuh/storage`, `wazuh/cleanup`) |
 | `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, and persistent local config (`0600`) |
 | `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies and custom scenarios store (`~/.archsim/workspace/`) |
 

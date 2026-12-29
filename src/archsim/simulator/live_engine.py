@@ -207,7 +207,10 @@ class InjectedAttackRecord(BaseModel):
     contained_at: str | None = None
     attacker_ips: list[str] = Field(default_factory=list)
     compromised_users: list[str] = Field(default_factory=list)
+    sanitized_users: list[str] = Field(default_factory=list)
     target_components: list[str] = Field(default_factory=list)
+    target_hosts: list[str] = Field(default_factory=list)
+    delivered_targets: list[str] = Field(default_factory=list)
     mitre_techniques: list[str] = Field(default_factory=list)
     timeline: list[dict[str, Any]] = Field(default_factory=list)
     reinjected_from: str | None = None
@@ -227,7 +230,7 @@ class ScheduledDrillStep(BaseModel):
     injection_id: str | None = None
 
 
-def build_wazuh_setup_snippet(port: int = 514, api_port: int = 8767) -> dict[str, str]:
+def build_wazuh_setup_snippet(port: int = 514, api_port: int = 8000) -> dict[str, str]:
     """Generate copy-pasteable Wazuh remote syslog & Active Response webhook snippets."""
     scheme_http = "http" + "://"
     ossec_xml = (
@@ -262,6 +265,8 @@ def _synthesize_actor_for_scenario(
     spec: ArchitectureSpec,
     seed: int,
     custom_scenarios: Mapping[str, CustomAttackScenario] | None,
+    *,
+    existing_hosts: list[dict[str, Any]] | None = None,
 ) -> MockActor:
     rng = random.Random(seed + 7919)
     custom_def = custom_scenarios.get(scenario_id) if custom_scenarios else None
@@ -288,15 +293,38 @@ def _synthesize_actor_for_scenario(
 
     endpoint: EndpointProfile | None = None
     if cat in (ActorCategory.COMPROMISED_ENDPOINT, ActorCategory.INSIDER_THREAT):
-        endpoint = EndpointProfile(
-            hostname=f"WS-LIVE-{rng.randint(10, 99)}",
-            os_type="windows",
-            os_version="Windows 11 23H2",
-            edr_vendor="crowdstrike",
-            edr_agent_id=f"aid-{seed % 10000:04d}{rng.randint(10, 99)}",
-            local_ip=src_ip,
-            mac_address=f"02:00:00:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}",
-        )
+        ep_candidates = [
+            h for h in (existing_hosts or [])
+            if str(h.get("type") or "").startswith("endpoint:")
+        ]
+        if ep_candidates:
+            chosen_ep = ep_candidates[rng.randrange(len(ep_candidates))]
+            ep_host = str(chosen_ep.get("instance_id") or chosen_ep.get("fqdn") or f"WS-LIVE-{rng.randint(10, 99)}")
+            ep_os_raw = str(chosen_ep.get("os_type") or "windows").lower()
+            ep_os: Literal["windows", "macos", "linux"] = (
+                "macos" if "mac" in ep_os_raw or "darwin" in ep_os_raw else ("linux" if "linux" in ep_os_raw else "windows")
+            )
+            ep_ip = str(chosen_ep.get("ip") or src_ip)
+            src_ip = ep_ip
+            endpoint = EndpointProfile(
+                hostname=ep_host,
+                os_type=ep_os,
+                os_version=str(chosen_ep.get("os_version") or "Windows 11 23H2"),
+                edr_vendor=str(chosen_ep.get("edr_vendor") or "crowdstrike"),
+                edr_agent_id=f"aid-{seed % 10000:04d}{rng.randint(10, 99)}",
+                local_ip=ep_ip,
+                mac_address=f"02:00:00:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}",
+            )
+        else:
+            endpoint = EndpointProfile(
+                hostname=f"WS-LIVE-{rng.randint(10, 99)}",
+                os_type="windows",
+                os_version="Windows 11 23H2",
+                edr_vendor="crowdstrike",
+                edr_agent_id=f"aid-{seed % 10000:04d}{rng.randint(10, 99)}",
+                local_ip=src_ip,
+                mac_address=f"02:00:00:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}",
+            )
 
     return MockActor(
         actor_id=f"live_threat_{seed % 10000:04d}",
@@ -345,15 +373,15 @@ def _generate_endpoint_bg_event(
     if "win" in os_low:
         pick = seq % 6
         if pick == 0:
-            src = LogSourceType.EDR_PROCESS
+            src = LogSourceType.IDP_AUTH
             event_type = "windows_logon_session"
             action = "logon"
-            details = {**base_details, "event_id": 4624, "logon_type": 3, "channel": "Security"}
+            details = {**base_details, "event_id": 4624, "logon_type": 3, "auth_protocol": "Kerberos", "channel": "Security"}
         elif pick == 1:
-            src = LogSourceType.EDR_PROCESS
+            src = LogSourceType.IDP_AUTH
             event_type = "windows_logoff_session"
             action = "logoff"
-            details = {**base_details, "event_id": 4634, "logon_type": 3, "channel": "Security"}
+            details = {**base_details, "event_id": 4634, "logon_type": 3, "auth_protocol": "Kerberos", "channel": "Security"}
         elif pick == 2:
             win_pool = [p[1] for p in (dom_ctx.benign_win_processes if dom_ctx else [])] + ["svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"]
             proc = rng.choice(win_pool)
@@ -485,6 +513,7 @@ class LiveSessionManager:
     """Thread-safe controller for a single continuous `now`-anchored SIEM telemetry lab session."""
 
     def __init__(self) -> None:
+        self._lifecycle_lock = threading.RLock()
         self._lock = threading.RLock()
         self._stop_event = threading.Event()
         self._thread: threading.Thread | None = None
@@ -581,6 +610,42 @@ class LiveSessionManager:
         if max_events_per_tick < 10:
             raise ValueError("max_events_per_tick must be >= 10.")
 
+        with self._lifecycle_lock:
+            return self._start_locked(
+                spec,
+                scale if scale is not None else ScaleConfig(),
+                sink,
+                speed=speed,
+                tick_seconds=tick_seconds,
+                strip_labels=strip_labels,
+                events_per_agent_per_min=events_per_agent_per_min,
+                max_events_per_tick=max_events_per_tick,
+                max_duration_minutes=max_duration_minutes,
+                use_llm=use_llm,
+                allow_fallback=allow_fallback,
+                lang=lang,
+                telemetry_plan=telemetry_plan,
+                custom_scenarios=custom_scenarios,
+            )
+
+    def _start_locked(
+        self,
+        spec: ArchitectureSpec,
+        scale: ScaleConfig,
+        sink: TelemetrySink,
+        *,
+        speed: float,
+        tick_seconds: float,
+        strip_labels: bool,
+        events_per_agent_per_min: float | None,
+        max_events_per_tick: int,
+        max_duration_minutes: float,
+        use_llm: bool,
+        allow_fallback: bool,
+        lang: str,
+        telemetry_plan: TelemetryPlan | None,
+        custom_scenarios: Mapping[str, CustomAttackScenario] | None,
+    ) -> dict[str, Any]:
         self.stop()
 
         resolved_plan = (
@@ -669,10 +734,6 @@ class LiveSessionManager:
         if not benign:
             benign = list(pred.actors)
 
-        set_ar_cb = getattr(sink, "set_active_response_callback", None)
-        if callable(set_ar_cb):
-            set_ar_cb(lambda act, tgt, rsn: self.apply_action(act, tgt, rsn))
-
         provision_fn = getattr(sink, "provision_hosts", None)
         if callable(provision_fn):
             provision_fn(virtual_hosts)
@@ -756,6 +817,16 @@ class LiveSessionManager:
                 daemon=True,
             )
             self._thread.start()
+
+        set_ar_cb = getattr(sink, "set_active_response_callback", None)
+        if callable(set_ar_cb):
+            def _handle_ar_callback(act: str, tgt: str, rsn: str) -> None:
+                if act.startswith("revoke:"):
+                    self.revoke_action(act[len("revoke:") :], tgt)  # type: ignore[arg-type]
+                else:
+                    self.apply_action(act, tgt, rsn)  # type: ignore[arg-type]
+
+            set_ar_cb(_handle_ar_callback)
 
         return self.status()
 
@@ -862,7 +933,9 @@ class LiveSessionManager:
                         step.injection_id = str(inj_rec["injection_id"])
                     except (ValueError, RuntimeError):
                         step.status = "cancelled"
-                if not any(s.status == "scheduled" for s in self._drill_steps):
+                if not any(s.status == "scheduled" for s in self._drill_steps) and not any(
+                    r.from_drill and r.status == "running" for r in self._injections.values()
+                ):
                     self._drill_active = False
 
             while self._attack_queue and self._attack_queue[0][0] <= now_mono:
@@ -892,17 +965,26 @@ class LiveSessionManager:
                     )
                     if mitigated:
                         ar_act = str(processed_ev.details.get("active_response_action") or "mitigated")
-                        rec.blocked_steps += 1
+                        remaining = max(0, rec.total_steps - rec.delivered_steps)
+                        rec.blocked_steps = min(rec.total_steps, rec.blocked_steps + 1 + remaining)
                         if rec.contained_at is None:
                             rec.contained_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
                         rec.status = "contained_by_soar"
                         rec.blocked_by_action = ar_act
                         self._contained_injections.add(inj_id)
-                    elif rec.delivered_steps >= rec.total_steps and rec.status == "running":
-                        rec.status = "completed"
+                    else:
+                        if processed_ev.dst_component and processed_ev.dst_component not in rec.delivered_targets:
+                            rec.delivered_targets.append(processed_ev.dst_component)
+                        if rec.delivered_steps >= rec.total_steps and rec.status == "running":
+                            rec.status = "completed"
 
                 if not mitigated:
                     self._world_state.observe(processed_ev)
+
+            if self._drill_active and not any(s.status == "scheduled" for s in self._drill_steps) and not any(
+                r.from_drill and r.status == "running" for r in self._injections.values()
+            ):
+                self._drill_active = False
 
             if self._world_state.incidents:
                 ripples = list(
@@ -1081,7 +1163,8 @@ class LiveSessionManager:
 
         if sink is None or not batch:
             return
-        if strip_labels:
+        sink_strips_wire = bool(getattr(sink, "strip_labels", False))
+        if strip_labels and not sink_strips_wire:
             valid_cats = {c.value for c in ActorCategory}
             ship_batch: list[SecurityEvent] = []
             for ev in batch:
@@ -1142,6 +1225,9 @@ class LiveSessionManager:
                     self._sink = None
                     self._auto_stop_mono = None
                     self._auto_stopped = True
+                    for step in self._drill_steps:
+                        if step.status == "scheduled":
+                            step.status = "cancelled"
                     self._drill_active = False
                     stop_ev.set()
                 if sink is not None:
@@ -1187,7 +1273,13 @@ class LiveSessionManager:
 
             chosen_seed = seed if seed is not None else random.SystemRandom().randint(1000, 999_999)
             sc_rng = random.Random(chosen_seed)
-            threat_actor = _synthesize_actor_for_scenario(scenario_id, spec, chosen_seed, merged_custom or None)
+            threat_actor = _synthesize_actor_for_scenario(
+                scenario_id,
+                spec,
+                chosen_seed,
+                merged_custom or None,
+                existing_hosts=self._virtual_hosts,
+            )
 
             now = datetime.now(timezone.utc)
             chain_events = generate_threat_chain(
@@ -1230,11 +1322,29 @@ class LiveSessionManager:
                 self._queue_seq += 1
                 heapq.heappush(self._attack_queue, (deliver_at, self._queue_seq, inj_id, ev))
 
-            attacker_ips = sorted({ev.src_ip for ev in chain_events if ev.src_ip and not ev.src_ip.startswith("10.")})
-            if not attacker_ips:
-                attacker_ips = [threat_actor.source_ip]
+            attacker_ip_set = {ev.src_ip for ev in chain_events if ev.src_ip and not ev.src_ip.startswith("10.")}
+            if threat_actor.source_ip:
+                attacker_ip_set.add(threat_actor.source_ip)
+            attacker_ips = sorted(attacker_ip_set)
             comp_users = sorted({ev.username for ev in chain_events if ev.username and ev.username != "anonymous"})
+            sanitized_users = sorted(
+                {
+                    sanitize_actor_identity(ev.actor_id, ev.username, True)[1]
+                    for ev in chain_events
+                    if ev.username and ev.username != "anonymous"
+                }
+            )
             targets = sorted({ev.dst_component for ev in chain_events if ev.dst_component})
+            target_host_set: set[str] = set()
+            for ev in chain_events:
+                if ev.dst_component:
+                    target_host_set.add(ev.dst_component)
+                if ev.hostname:
+                    target_host_set.add(ev.hostname)
+                inst = ev.details.get("dst_instance")
+                if isinstance(inst, str) and inst:
+                    target_host_set.add(inst)
+            target_hosts = sorted(target_host_set)
             techs = sorted({str(ev.labels.get("mitre_technique")) for ev in chain_events if ev.labels.get("mitre_technique")})
 
             rec = InjectedAttackRecord(
@@ -1247,7 +1357,9 @@ class LiveSessionManager:
                 delivered_steps=0,
                 attacker_ips=attacker_ips,
                 compromised_users=comp_users,
+                sanitized_users=sanitized_users,
                 target_components=targets,
+                target_hosts=target_hosts,
                 mitre_techniques=techs,
                 reinjected_from=reinjected_from,
                 from_drill=from_drill,
@@ -1281,27 +1393,49 @@ class LiveSessionManager:
         target: str,
         reason: str = "SIEM/SOAR Active Response",
     ) -> dict[str, Any]:
-        rule = self._active_responses.apply_action(action_type, target, reason)
-        rec_dict = rule.model_dump(mode="json")
         with self._lock:
+            if not self._running:
+                raise RuntimeError("No active live session. Start a live session first.")
+            rule = self._active_responses.apply_action(action_type, target, reason)
+            rec_dict = rule.model_dump(mode="json")
             matched_ids: list[str] = []
             for iid, inj in self._injections.items():
+                host_match = (
+                    rule.target in inj.target_components
+                    or rule.target in inj.target_hosts
+                    or any(rule.target.startswith(f"{c}-") for c in inj.target_components)
+                )
+                user_match = rule.target in inj.compromised_users or rule.target in inj.sanitized_users
                 if (
                     (action_type == "block_ip" and rule.target in inj.attacker_ips)
-                    or (action_type == "lock_user" and rule.target in inj.compromised_users)
-                    or (action_type == "isolate_host" and rule.target in inj.target_components)
+                    or (action_type == "lock_user" and user_match)
+                    or (action_type == "isolate_host" and host_match)
                 ):
                     matched_ids.append(iid)
                     if inj.status == "running":
+                        remaining = max(0, inj.total_steps - inj.delivered_steps)
+                        inj.blocked_steps = min(inj.total_steps, inj.blocked_steps + remaining)
                         inj.status = "contained_by_soar"
                         inj.blocked_by_action = action_type
                         if inj.contained_at is None:
                             inj.contained_at = rule.applied_at
                         self._contained_injections.add(iid)
-            self._action_history.append({**rec_dict, "matched_injection_ids": matched_ids})
+            if not any(
+                a.get("action_type") == action_type and a.get("target") == rule.target
+                for a in self._action_history
+            ):
+                self._action_history.append({**rec_dict, "matched_injection_ids": matched_ids})
+            if self._drill_active and not any(s.status == "scheduled" for s in self._drill_steps) and not any(
+                r.from_drill and r.status == "running" for r in self._injections.values()
+            ):
+                self._drill_active = False
         return rec_dict
 
     def set_mission(self, mission_id: str | None, *, lang: str = "en") -> None:
+        if mission_id is not None:
+            from archsim.missions import get_mission
+
+            get_mission(mission_id)
         with self._lock:
             self._active_mission_id = mission_id
             self._mission_lang = lang
@@ -1439,6 +1573,7 @@ class LiveSessionManager:
                     )
                 )
 
+            self._active_mission_id = None
             self._drill_id = f"drill-{uuid.uuid4().hex[:8]}"
             self._drill_active = True
             self._drill_blind = blind
@@ -1468,7 +1603,12 @@ class LiveSessionManager:
                 if mask_blind and rec_dict.get("from_drill"):
                     rec_dict["scenario_id"] = "<hidden — blind drill>"
                     rec_dict["attacker_ips"] = []
+                    rec_dict["compromised_users"] = []
+                    rec_dict["sanitized_users"] = []
+                    rec_dict["target_components"] = []
+                    rec_dict["target_hosts"] = []
                     rec_dict["mitre_techniques"] = []
+                    rec_dict["timeline"] = []
                 injections_list.append(rec_dict)
             sink_obj = self._sink
             agent_summary_fn = getattr(sink_obj, "agent_summary", None) if sink_obj is not None else None
@@ -1521,9 +1661,21 @@ class LiveSessionManager:
                 "injections": injections_list,
                 "drill": self._drill_snapshot_locked(mask_blind=True),
                 "mission": mission_brief,
+                "crown_jewels": (
+                    sorted(c.id for c in self._spec.components if c.criticality == "tier0_crown_jewel")
+                    if self._spec is not None
+                    else []
+                ),
                 "recent_events": recent_list,
                 "wazuh_setup": build_wazuh_setup_snippet(port=self._sink_port),
             }
+
+    def active_architecture(self) -> dict[str, Any] | None:
+        """Return the active live session's ArchitectureSpec JSON snapshot, if running."""
+        with self._lock:
+            if self._spec is None:
+                return None
+            return self._spec.model_dump(mode="json")
 
     def get_telemetry_plan(self) -> dict[str, Any] | None:
         """Return the active session's TelemetryPlan candidates (LLM or fallback)."""

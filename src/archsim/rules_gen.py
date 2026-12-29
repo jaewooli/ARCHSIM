@@ -88,7 +88,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             target_assets=(AssetType.WEB_APP, AssetType.API_GATEWAY, AssetType.LOAD_BALANCER),
         ),
     ),
-    "k8s_secrets_and_imds": (
+    "compromised_workload_k8s_secrets": (
         _BuiltinSigProfile(
             log_source=LogSourceType.K8S_AUDIT,
             severity="high",
@@ -120,7 +120,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             target_assets=(AssetType.OBJECT_STORAGE, AssetType.DLP),
         ),
     ),
-    "ransomware_propagation": (
+    "ransomware_encryption_chain": (
         _BuiltinSigProfile(
             log_source=LogSourceType.EDR_PROCESS,
             severity="critical",
@@ -136,7 +136,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             target_assets=(AssetType.EDR, AssetType.WORKSTATION, AssetType.VM_SERVER),
         ),
     ),
-    "cicd_supply_chain": (
+    "cicd_supply_chain_compromise": (
         _BuiltinSigProfile(
             log_source=LogSourceType.CICD_AUDIT,
             severity="high",

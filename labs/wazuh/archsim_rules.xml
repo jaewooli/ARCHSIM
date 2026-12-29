@@ -165,4 +165,41 @@
     <group>edr,phishing,c2,</group>
   </rule>
 
+  <!-- 100515: DNS Tunneling / TXT Exfiltration (refines 100506 & 100513) -->
+  <rule id="100515" level="12">
+    <if_sid>100506,100513</if_sid>
+    <match type="pcre2">dns_tunnel|txt_exfil|T1071\.004|T1048\.003</match>
+    <description>ArchSim: DNS Tunneling or TXT query exfiltration detected.</description>
+    <mitre>
+      <id>T1071.004</id>
+      <id>T1048.003</id>
+    </mitre>
+    <group>dns,exfiltration,</group>
+  </rule>
+
+  <!-- 100516: Container Escape / Privileged Pod hostPath / nsenter -->
+  <rule id="100516" level="12">
+    <if_sid>100513</if_sid>
+    <match type="pcre2">hostPath|nsenter|container_escape|/host/etc/shadow|T1611|T1610</match>
+    <description>ArchSim: Container escape or privileged hostPath pod detected.</description>
+    <mitre>
+      <id>T1610</id>
+      <id>T1611</id>
+      <id>T1003.008</id>
+    </mitre>
+    <group>kubernetes,container_escape,privilege_escalation,</group>
+  </rule>
+
+  <!-- 100517: CI/CD Pipeline Poisoning / Supply Chain Compromise -->
+  <rule id="100517" level="11">
+    <if_sid>100513</if_sid>
+    <match type="pcre2">workflow_modified|malicious_build|pipeline_poison|supply_chain|T1195</match>
+    <description>ArchSim: CI/CD pipeline poisoning or supply-chain compromise detected.</description>
+    <mitre>
+      <id>T1195.002</id>
+      <id>T1098</id>
+    </mitre>
+    <group>cicd,supply_chain,</group>
+  </rule>
+
 </group>

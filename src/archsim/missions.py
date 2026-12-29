@@ -548,7 +548,7 @@ MISSIONS: dict[str, MissionPack] = {
         recommended_defenses=["lock_user", "isolate_host"],
         stages=[
             MissionStage(scenario_id="insider_data_exfiltration", delay_seconds=2.0, time_scale=2.0),
-            MissionStage(scenario_id="dns_tunneling_exfil", delay_seconds=32.0, time_scale=2.0),
+            MissionStage(scenario_id="dns_tunneling_exfiltration", delay_seconds=32.0, time_scale=2.0),
         ],
         topology_yaml=_FINTECH_INSIDER_YAML,
     ),
@@ -679,6 +679,97 @@ def _parse_iso(ts: str | None) -> datetime | None:
         return None
 
 
+_AAR_I18N: dict[str, dict[str, str]] = {
+    "en": {
+        "title_prefix": "ArchSim After-Action Report (AAR)",
+        "generated": "Generated",
+        "architecture": "Architecture",
+        "grade_score": "Grade / Score",
+        "containment_rate": "Containment Rate",
+        "early_blocked": "Steps Blocked Early",
+        "avg_mttr": "Average MTTR",
+        "target": "target",
+        "crown_jewels": "Crown Jewels Protected",
+        "fp_actions": "False-Positive Actions",
+        "ioc_heading": "IoC Mitigation Summary",
+        "attacker_ips": "Attacker IPs",
+        "compromised_users": "Compromised Users",
+        "target_hosts": "Target Hosts",
+        "mitigated": "mitigated",
+        "isolated": "isolated",
+        "feedback_heading": "Feedback",
+        "timeline_heading": "Timeline",
+        "str_all_contained": "All injected attack campaigns were contained.",
+        "imp_uncontained": "{n} attack campaign(s) remained uncontained.",
+        "str_mttr_ok": "Average MTTR ({mttr}s) met the target ({target:.0f}s).",
+        "imp_mttr_slow": "Average MTTR ({mttr}s) exceeded target ({target:.0f}s).",
+        "imp_no_mitigation": "No attack campaigns were mitigated; apply block_ip, isolate_host, or lock_user.",
+        "imp_cj_exposed": "Tier-0 Crown Jewels exposed: {ids}.",
+        "str_cj_ok": "All {n} Tier-0 Crown Jewel assets remained protected.",
+        "imp_fp": "{n} mitigation action(s) targeted non-malicious entities (false positive).",
+        "str_no_fp": "Zero false-positive mitigation actions recorded.",
+    },
+    "ko": {
+        "title_prefix": "ArchSim 사후 분석 리포트 (AAR)",
+        "generated": "생성 시각",
+        "architecture": "아키텍처",
+        "grade_score": "등급 / 점수",
+        "containment_rate": "공격 차단율",
+        "early_blocked": "초기 단계 차단율",
+        "avg_mttr": "평균 MTTR",
+        "target": "목표",
+        "crown_jewels": "핵심 자산(Crown Jewel) 보호",
+        "fp_actions": "오탐 조치",
+        "ioc_heading": "IoC 대응 요약",
+        "attacker_ips": "공격자 IP",
+        "compromised_users": "침해 계정",
+        "target_hosts": "대상 호스트",
+        "mitigated": "차단됨",
+        "isolated": "격리됨",
+        "feedback_heading": "평가 피드백",
+        "timeline_heading": "타임라인",
+        "str_all_contained": "주입된 모든 공격 캠페인을 성공적으로 차단했습니다.",
+        "imp_uncontained": "{n}개의 공격 캠페인이 차단되지 않았습니다.",
+        "str_mttr_ok": "평균 MTTR({mttr}초)이 목표 시간({target:.0f}초) 이내입니다.",
+        "imp_mttr_slow": "평균 MTTR({mttr}초)이 목표 시간({target:.0f}초)을 초과했습니다.",
+        "imp_no_mitigation": "차단된 공격 캠페인이 없습니다. block_ip, isolate_host 또는 lock_user 조치를 적용하세요.",
+        "imp_cj_exposed": "Tier-0 핵심 자산 침해 노출: {ids}.",
+        "str_cj_ok": "Tier-0 핵심 자산 {n}개가 모두 보호되었습니다.",
+        "imp_fp": "정상 대상에 대한 오탐 조치 {n}건이 기록되었습니다.",
+        "str_no_fp": "오탐 조치 없이 정확하게 대응했습니다.",
+    },
+    "ja": {
+        "title_prefix": "ArchSim 事後分析レポート (AAR)",
+        "generated": "生成日時",
+        "architecture": "アーキテクチャ",
+        "grade_score": "評価 / スコア",
+        "containment_rate": "封じ込め率",
+        "early_blocked": "初期段階ブロック率",
+        "avg_mttr": "平均 MTTR",
+        "target": "目標",
+        "crown_jewels": "重要資産(Crown Jewel)保護",
+        "fp_actions": "誤検知対応",
+        "ioc_heading": "IoC 対応サマリー",
+        "attacker_ips": "攻撃元 IP",
+        "compromised_users": "侵害アカウント",
+        "target_hosts": "対象ホスト",
+        "mitigated": "対応済",
+        "isolated": "隔離済",
+        "feedback_heading": "フィードバック",
+        "timeline_heading": "タイムライン",
+        "str_all_contained": "注入されたすべての攻撃キャンペーンを封じ込めました。",
+        "imp_uncontained": "{n} 件の攻撃キャンペーンが未封じ込めです。",
+        "str_mttr_ok": "平均 MTTR({mttr}秒)が目標時間({target:.0f}秒)以内でした。",
+        "imp_mttr_slow": "平均 MTTR({mttr}秒)が目標時間({target:.0f}秒)を超過しました。",
+        "imp_no_mitigation": "封じ込められた攻撃がありません。block_ip / isolate_host / lock_user を適用してください。",
+        "imp_cj_exposed": "Tier-0 重要資産が侵害に露出: {ids}。",
+        "str_cj_ok": "Tier-0 重要資産 {n} 件すべてが保護されました。",
+        "imp_fp": "正常対象への誤対応が {n} 件記録されました。",
+        "str_no_fp": "誤対応ゼロで正確に封じ込めました。",
+    },
+}
+
+
 def compute_after_action_report(
     *,
     architecture_name: str,
@@ -699,21 +790,29 @@ def compute_after_action_report(
 
     all_ips = sorted({ip for r in injections for ip in r.get("attacker_ips", [])})
     all_users = sorted({u for r in injections for u in r.get("compromised_users", [])})
+    all_sanitized_users = sorted({u for r in injections for u in r.get("sanitized_users", [])})
     all_targets = sorted({t for r in injections for t in r.get("target_components", [])})
+    all_target_hosts = sorted({h for r in injections for h in r.get("target_hosts", [])})
 
     mitigated_ips = {a["target"] for a in action_history if a.get("action_type") == "block_ip"} & set(all_ips)
-    mitigated_users = {a["target"] for a in action_history if a.get("action_type") == "lock_user"} & set(all_users)
-    mitigated_hosts = {a["target"] for a in action_history if a.get("action_type") == "isolate_host"} & set(all_targets)
+    mitigated_users = {a["target"] for a in action_history if a.get("action_type") == "lock_user"} & (set(all_users) | set(all_sanitized_users))
+    host_candidates = set(all_targets) | set(all_target_hosts)
+    mitigated_hosts = {a["target"] for a in action_history if a.get("action_type") == "isolate_host"} & host_candidates
 
     fp_actions: list[dict[str, Any]] = []
-    ip_set, user_set, target_set = set(all_ips), set(all_users), set(all_targets)
+    ip_set, user_set, target_set = set(all_ips), set(all_users) | set(all_sanitized_users), host_candidates
+    seen_actions: set[tuple[str, str]] = set()
     for act in action_history:
-        at = act.get("action_type")
+        at = str(act.get("action_type") or "")
         tgt = str(act.get("target") or "")
+        dedup_key = (at, tgt)
+        if dedup_key in seen_actions:
+            continue
+        seen_actions.add(dedup_key)
         matched = (
             (at == "block_ip" and tgt in ip_set)
             or (at == "lock_user" and tgt in user_set)
-            or (at == "isolate_host" and tgt in target_set)
+            or (at == "isolate_host" and (tgt in target_set or any(tgt.startswith(f"{c}-") for c in all_targets)))
             or bool(act.get("matched_injection_ids"))
         )
         if not matched:
@@ -735,8 +834,8 @@ def compute_after_action_report(
             continue
         if inj_dt is not None and r.get("status") == "contained_by_soar":
             r_ips = set(r.get("attacker_ips", []))
-            r_users = set(r.get("compromised_users", []))
-            r_tgts = set(r.get("target_components", []))
+            r_users = set(r.get("compromised_users", [])) | set(r.get("sanitized_users", []))
+            r_tgts = set(r.get("target_components", [])) | set(r.get("target_hosts", []))
             for act in action_history:
                 act_dt = _parse_iso(act.get("applied_at"))
                 if act_dt is None or act_dt < inj_dt:
@@ -755,9 +854,16 @@ def compute_after_action_report(
     cj_set = set(crown_jewel_ids)
     cj_compromised: list[str] = []
     for r in injections:
-        if r.get("status") == "contained_by_soar":
-            continue
-        for t in r.get("target_components", []):
+        delivered = r.get("delivered_targets")
+        if delivered is not None and len(delivered) > 0:
+            touched = delivered
+        elif delivered is not None and r.get("status") == "running":
+            touched = []
+        elif r.get("status") == "contained_by_soar":
+            touched = []
+        else:
+            touched = r.get("target_components", [])
+        for t in touched:
             if t in cj_set and t not in cj_compromised:
                 cj_compromised.append(t)
     cj_compromised.sort()
@@ -815,54 +921,58 @@ def compute_after_action_report(
         )
     timeline.sort(key=lambda item: item["ts"])
 
+    loc = lang if lang in _AAR_I18N else "en"
+    tr = _AAR_I18N[loc]
+
     strengths: list[str] = []
     improvements: list[str] = []
     if total_inj > 0 and contained_inj == total_inj:
-        strengths.append("All injected attack campaigns were contained.")
+        strengths.append(tr["str_all_contained"])
     elif total_inj > 0:
-        improvements.append(f"{total_inj - contained_inj} attack campaign(s) remained uncontained.")
+        improvements.append(tr["imp_uncontained"].format(n=total_inj - contained_inj))
     if mttr_seconds is not None and mttr_seconds <= target_mttr:
-        strengths.append(f"Average MTTR ({mttr_seconds}s) met the target ({target_mttr:.0f}s).")
+        strengths.append(tr["str_mttr_ok"].format(mttr=mttr_seconds, target=target_mttr))
     elif mttr_seconds is not None:
-        improvements.append(f"Average MTTR ({mttr_seconds}s) exceeded target ({target_mttr:.0f}s).")
+        improvements.append(tr["imp_mttr_slow"].format(mttr=mttr_seconds, target=target_mttr))
     else:
-        improvements.append("No attack campaigns were mitigated; apply block_ip, isolate_host, or lock_user.")
+        improvements.append(tr["imp_no_mitigation"])
     if cj_compromised:
-        improvements.append(f"Tier-0 Crown Jewels exposed: {', '.join(cj_compromised)}.")
+        improvements.append(tr["imp_cj_exposed"].format(ids=", ".join(cj_compromised)))
     elif cj_set:
-        strengths.append(f"All {len(cj_set)} Tier-0 Crown Jewel assets remained protected.")
+        strengths.append(tr["str_cj_ok"].format(n=len(cj_set)))
     if fp_actions:
-        improvements.append(f"{len(fp_actions)} mitigation action(s) targeted non-malicious entities (false positive).")
+        improvements.append(tr["imp_fp"].format(n=len(fp_actions)))
     elif action_history:
-        strengths.append("Zero false-positive mitigation actions recorded.")
+        strengths.append(tr["str_no_fp"])
 
     mission_title = _pick_lang(mission.title, lang) if mission is not None else architecture_name
     generated_at = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    mttr_val = f"{mttr_seconds}s" if mttr_seconds is not None else "N/A"
     md_lines = [
-        f"# ArchSim After-Action Report (AAR) — {mission_title}",
+        f"# {tr['title_prefix']} — {mission_title}",
         "",
-        f"- **Generated**: `{generated_at}`",
-        f"- **Architecture**: `{architecture_name}`",
-        f"- **Grade / Score**: **`{grade}` ({score} / 100)**",
-        f"- **Containment Rate**: `{containment_pct}%` ({contained_inj}/{total_inj})",
-        f"- **Steps Blocked Early**: `{early_intercept_pct}%` ({blocked_steps}/{total_steps})",
-        f"- **Average MTTR**: `{f'{mttr_seconds}s' if mttr_seconds is not None else 'N/A'}` (target `{target_mttr:.0f}s`)",
-        f"- **Crown Jewels Protected**: `{len(cj_protected)}/{len(cj_set)}`",
-        f"- **False-Positive Actions**: `{len(fp_actions)}`",
+        f"- **{tr['generated']}**: `{generated_at}`",
+        f"- **{tr['architecture']}**: `{architecture_name}`",
+        f"- **{tr['grade_score']}**: **`{grade}` ({score} / 100)**",
+        f"- **{tr['containment_rate']}**: `{containment_pct}%` ({contained_inj}/{total_inj})",
+        f"- **{tr['early_blocked']}**: `{early_intercept_pct}%` ({blocked_steps}/{total_steps})",
+        f"- **{tr['avg_mttr']}**: `{mttr_val}` ({tr['target']} `{target_mttr:.0f}s`)",
+        f"- **{tr['crown_jewels']}**: `{len(cj_protected)}/{len(cj_set)}`",
+        f"- **{tr['fp_actions']}**: `{len(fp_actions)}`",
         "",
-        "## IoC Mitigation Summary",
-        f"- **Attacker IPs**: {len(mitigated_ips)}/{len(all_ips)} mitigated",
-        f"- **Compromised Users**: {len(mitigated_users)}/{len(all_users)} mitigated",
-        f"- **Target Hosts**: {len(mitigated_hosts)}/{len(all_targets)} isolated",
+        f"## {tr['ioc_heading']}",
+        f"- **{tr['attacker_ips']}**: {len(mitigated_ips)}/{len(all_ips)} {tr['mitigated']}",
+        f"- **{tr['compromised_users']}**: {len(mitigated_users)}/{len(all_users)} {tr['mitigated']}",
+        f"- **{tr['target_hosts']}**: {len(mitigated_hosts)}/{len(all_targets)} {tr['isolated']}",
         "",
-        "## Feedback",
+        f"## {tr['feedback_heading']}",
     ]
     for s in strengths:
         md_lines.append(f"- ✅ {s}")
     for imp in improvements:
         md_lines.append(f"- ⚠️ {imp}")
     if timeline:
-        md_lines.extend(["", "## Timeline", ""])
+        md_lines.extend(["", f"## {tr['timeline_heading']}", ""])
         for ev in timeline[:40]:
             md_lines.append(f"- `{ev['ts']}` **[{ev['kind']}]** {ev['summary']}")
 

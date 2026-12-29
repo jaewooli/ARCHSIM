@@ -35,12 +35,23 @@ _BLOCKED_METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.interna
 
 
 def _validate_sink_url(raw_url: str) -> str:
+    import ipaddress
+
     parsed = urlparse(raw_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise HTTPException(status_code=422, detail="Sink URL must use http:// or https:// with a valid host.")
-    host = (parsed.hostname or "").strip().lower()
-    if host in _BLOCKED_METADATA_HOSTS:
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
+    blocked = _BLOCKED_METADATA_HOSTS | {"169.254.170.2", "fd00:ec2::254"}
+    if host in blocked:
         raise HTTPException(status_code=422, detail="Cloud metadata endpoints are not allowed.")
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if str(ip) in blocked:
+            raise HTTPException(status_code=422, detail="Cloud metadata endpoints are not allowed.")
+    except ValueError:
+        pass
     return raw_url
 
 
@@ -219,7 +230,10 @@ def api_replay_to_siem(req: ReplayRequest) -> dict[str, Any]:
     try:
         sink = _build_sink(req)
     except SinkError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=422,
+            detail=_scrub_secret(str(exc), req.token, req.password, req.api_key),
+        ) from exc
 
     try:
         with sink:

@@ -106,7 +106,7 @@ def to_cef_line(event: SecurityEvent, strip_labels: bool = False) -> str:
 
     ext = " ".join(ext_parts)
     return (
-        f"CEF:0|ArchSim|{_cef_header_escape(event.vendor)}|0.1|"
+        f"CEF:0|ArchSim|{_cef_header_escape(event.vendor)}|1.1.0|"
         f"{_cef_header_escape(event.log_source.value)}|{_cef_header_escape(event.event_type)}|{sev}|{ext}"
     )
 

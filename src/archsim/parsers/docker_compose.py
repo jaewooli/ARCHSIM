@@ -295,7 +295,10 @@ def _sanitize_id(svc_name: str, used_ids: set[str]) -> str:
 
 def parse_docker_compose_text(text: str, name: str = "Docker Compose Stack") -> ArchitectureSpec:
     """Parse a Docker Compose YAML manifest into an ArchitectureSpec."""
-    data = yaml.safe_load(text)
+    try:
+        data = yaml.safe_load(text)
+    except yaml.YAMLError as exc:
+        raise ValueError(f"Invalid Docker Compose YAML syntax: {exc}") from exc
     if not isinstance(data, dict) or not isinstance(data.get("services"), dict):
         raise ValueError("Docker Compose input must be a YAML mapping containing a 'services' mapping.")
 

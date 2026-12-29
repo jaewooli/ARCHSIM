@@ -251,7 +251,11 @@ def _check_component_misconfigs(
 ) -> None:
     meta = comp.metadata or {}
 
-    if meta.get("imds_v1") is True or str(meta.get("http_tokens", "")).lower() == "optional":
+    if (
+        meta.get("imds_v1") is True
+        or meta.get("imds_v2_required") is False
+        or str(meta.get("http_tokens", "")).lower() == "optional"
+    ):
         risky_comp_ids.add(comp.id)
         findings.append(
             AuditFinding(
@@ -307,6 +311,7 @@ def _check_component_misconfigs(
     acl_val = str(meta.get("acl", "")).lower()
     if (
         meta.get("public_access") is True
+        or meta.get("public_bucket") is True
         or acl_val in ("public-read", "public-read-write")
         or meta.get("block_public_access") is False
     ):
@@ -854,11 +859,15 @@ def format_audit_markdown(report: AuditReport) -> str:
         if snippets:
             lines.extend(["### Suggested Fixes (IaC / Config)", ""])
             for f in snippets[:8]:
+                import html as _html
+
+                safe_target = _html.escape(f.target)
+                fence = "hcl" if 'resource "' in (f.fix_snippet or "") else "yaml"
                 lines.extend(
                     [
-                        f"<details><summary><strong>{f.rule_id}</strong> — <code>{f.target}</code> ({f.severity.upper()})</summary>",
+                        f"<details><summary><strong>{f.rule_id}</strong> — <code>{safe_target}</code> ({f.severity.upper()})</summary>",
                         "",
-                        "```yaml",
+                        f"```{fence}",
                         f.fix_snippet or "",
                         "```",
                         "",

@@ -114,7 +114,7 @@ def api_save_topology(req: SaveTopologyRequest) -> dict[str, Any]:
             "created_at": existing.get("created_at", now) if existing else now,
             "updated_at": now,
         }
-        items = [record, *[it for it in items if it.get("id") != item_id]]
+        items = [record, *[it for it in items if it.get("id") != item_id]][: _MAX_ITEMS]
         _save_items("topologies", items)
         return {"item": record, "count": len(items)}
 
@@ -165,7 +165,7 @@ def api_save_scenario(req: SaveScenarioRequest) -> dict[str, Any]:
             "created_at": existing.get("created_at", now) if existing else now,
             "updated_at": now,
         }
-        items = [record, *[it for it in items if it.get("id") != item_id]]
+        items = [record, *[it for it in items if it.get("id") != item_id]][: _MAX_ITEMS]
         _save_items("scenarios", items)
         return {"item": record, "count": len(items)}
 
@@ -196,3 +196,100 @@ def api_delete_scenario(item_id: str) -> dict[str, Any]:
             raise HTTPException(status_code=404, detail=f"Scenario '{item_id}' not found.")
         _save_items("scenarios", remaining)
         return {"deleted": item_id, "count": len(remaining)}
+
+
+_MAX_AAR_HISTORY = 50
+
+
+class SaveAarHistoryRequest(BaseModel):
+    id: str | None = Field(default=None, max_length=64)
+    mission_id: str | None = Field(default=None, max_length=128)
+    mission_title: str = Field(..., min_length=1, max_length=160)
+    architecture_name: str = Field(default="", max_length=160)
+    grade: str = Field(..., min_length=1, max_length=4)
+    score: float = Field(..., ge=0.0, le=100.0)
+    mttr_seconds: float | None = None
+    contained_injections: int = Field(default=0, ge=0)
+    total_injections: int = Field(default=0, ge=0)
+    early_interception_pct: float = Field(default=0.0, ge=0.0, le=100.0)
+    false_positives: int = Field(default=0, ge=0)
+    generated_at: str | None = Field(default=None, max_length=64)
+    markdown: str = Field(default="", max_length=128_000)
+
+
+def _compute_best_by_mission(items: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    best: dict[str, dict[str, Any]] = {}
+    counts: dict[str, int] = {}
+    for it in items:
+        mid = str(it.get("mission_id") or "").strip()
+        if not mid:
+            continue
+        counts[mid] = counts.get(mid, 0) + 1
+        sc = float(it.get("score") or 0.0)
+        cur = best.get(mid)
+        if cur is None or sc > float(cur.get("score") or 0.0):
+            best[mid] = {
+                "grade": str(it.get("grade") or "F"),
+                "score": round(sc, 1),
+                "mttr_seconds": it.get("mttr_seconds"),
+                "saved_at": it.get("saved_at"),
+            }
+    for mid, rec in best.items():
+        rec["runs"] = counts.get(mid, 1)
+    return best
+
+
+@router.get("/api/v1/workspace/aar-history")
+def api_get_aar_history() -> dict[str, Any]:
+    """List persisted After-Action Report runs and best score per mission."""
+    items = _load_items("aar_history")[:_MAX_AAR_HISTORY]
+    return {"items": items, "best_by_mission": _compute_best_by_mission(items)}
+
+
+@router.post("/api/v1/workspace/aar-history")
+def api_save_aar_history(req: SaveAarHistoryRequest) -> dict[str, Any]:
+    """Persist an After-Action Report run on disk."""
+    with _STORE_LOCK:
+        items = _load_items("aar_history")
+        item_id = _make_item_id(req.id, "aar")
+        now = _now_iso()
+        record = {
+            "id": item_id,
+            "mission_id": req.mission_id.strip() if req.mission_id else None,
+            "mission_title": req.mission_title.strip(),
+            "architecture_name": req.architecture_name.strip(),
+            "grade": req.grade.strip().upper(),
+            "score": round(req.score, 1),
+            "mttr_seconds": req.mttr_seconds,
+            "contained_injections": req.contained_injections,
+            "total_injections": req.total_injections,
+            "early_interception_pct": round(req.early_interception_pct, 1),
+            "false_positives": req.false_positives,
+            "generated_at": req.generated_at or now,
+            "saved_at": now,
+            "markdown": req.markdown,
+        }
+        items = [record, *[it for it in items if it.get("id") != item_id]][:_MAX_AAR_HISTORY]
+        _save_items("aar_history", items)
+        return {
+            "item": record,
+            "count": len(items),
+            "best_by_mission": _compute_best_by_mission(items),
+        }
+
+
+@router.delete("/api/v1/workspace/aar-history/{item_id}")
+def api_delete_aar_history(item_id: str) -> dict[str, Any]:
+    if not _ID_RE.fullmatch(item_id):
+        raise HTTPException(status_code=400, detail="Invalid AAR history item ID.")
+    with _STORE_LOCK:
+        items = _load_items("aar_history")
+        remaining = [it for it in items if it.get("id") != item_id]
+        if len(remaining) == len(items):
+            raise HTTPException(status_code=404, detail=f"AAR history item '{item_id}' not found.")
+        _save_items("aar_history", remaining)
+        return {
+            "deleted": item_id,
+            "count": len(remaining),
+            "best_by_mission": _compute_best_by_mission(remaining),
+        }

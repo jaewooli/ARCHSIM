@@ -287,3 +287,137 @@ def test_iam_audit_event_ids_and_zeek_noise_gating() -> None:
     alert_msgs = format_ids_messages_for_event(blocked_http_tls, strip_labels=True)
     assert any(m.startswith(b"1:/var/log/suricata/eve.json:") for m in alert_msgs)
     assert any(m.startswith(b"1:/var/log/zeek/current.json:") for m in alert_msgs)
+
+
+def test_parsers_wrap_syntax_errors_and_ssrf_guard() -> None:
+    import pytest
+    from fastapi.testclient import TestClient
+
+    from archsim.api.app import app
+    from archsim.exporters.siem_native import to_windows_event_record
+    from archsim.parsers import parse_architecture_text
+    from archsim.sinks import SinkError, SyslogSink
+    from archsim.wazuh_agent import _extract_execd_command_and_ip, _validate_manager_host
+
+    for fmt, bad in (
+        ("auto", 'resource "aws_instance" "x" { broken = '),
+        ("terraform", 'resource "aws_instance" "x" { broken = '),
+        ("topology", "a: [1, 2\nb: {"),
+        ("kubernetes", "a: [1, 2\nb: {"),
+        ("docker_compose", "a: [1, 2\nb: {"),
+    ):
+        with pytest.raises(ValueError):
+            parse_architecture_text(bad, fmt=fmt)  # type: ignore[arg-type]
+
+    client = TestClient(app)
+    for ep in ("/api/v1/parse", "/api/v1/audit", "/api/v1/rules/generate"):
+        r = client.post(ep, json={"content": 'resource "aws_instance" "x" { broken = ', "format": "auto"})
+        assert r.status_code == 422, f"{ep} returned {r.status_code}: {r.text}"
+
+    for bad_host in ("evil.com/capture#", "169.254.169.254", "::ffff:169.254.169.254", "user@evil.com"):
+        with pytest.raises(SinkError):
+            _validate_manager_host(bad_host)
+
+    cmd_del, ip_del = _extract_execd_command_and_ip(
+        '{"command":"delete","parameters":{"alert":{"agent":{"ip":"10.0.0.5"},"data":{"srcip":"198.51.100.7"}}}}'
+    )
+    assert cmd_del == "delete" and ip_del == "198.51.100.7"
+    cmd_no_src, ip_no_src = _extract_execd_command_and_ip(
+        '{"command":"add","parameters":{"alert":{"agent":{"ip":"10.0.0.5"},"data":{}}}}'
+    )
+    assert cmd_no_src == "add" and ip_no_src is None
+
+    logoff_ev = _sample_event(
+        log_source=LogSourceType.IDP_AUTH,
+        vendor="microsoft_ad",
+        event_type="windows_logoff_session",
+        action="logoff",
+        outcome="success",
+        severity=Severity.INFO,
+        details={"os_type": "windows", "event_id": 4634, "logon_type": 3},
+        labels={},
+    )
+    assert to_windows_event_record(logoff_ev)["win"]["system"]["eventID"] == "4634"
+
+    for fmt in ("suricata", "zeek"):
+        s = SyslogSink("127.0.0.1", port=514, line_format=fmt, strip_labels=True)
+        out = json.loads(s._format_event(_sample_event()).decode("utf-8"))
+        assert ("event_type" if fmt == "suricata" else "bro_engine") in out
+
+    r_stopped = client.post(
+        "/api/v1/live/actions",
+        json={"action_type": "block_ip", "target": "198.51.100.99", "reason": "test"},
+    )
+    assert r_stopped.status_code == 409
+
+    from pathlib import Path
+
+    from archsim.parsers.terraform import parse_terraform_text
+
+    esc_spec = parse_terraform_text(
+        'module "escape" { source = "../../../../etc" }\nresource "aws_s3_bucket" "b" { bucket = "ok" }\n',
+        base_dir=Path("/tmp/archsim_tf_test/sub/proj"),
+    )
+    assert any("escapes root directory" in w for w in esc_spec.warnings)
+
+
+def test_os_accurate_native_routing_and_wazuh_rules_xml() -> None:
+    import xml.etree.ElementTree as ET
+    from pathlib import Path
+
+    from archsim.wazuh_agent import format_event_for_wazuh_agent
+
+    proc_ev = _sample_event(
+        log_source=LogSourceType.EDR_PROCESS,
+        vendor="crowdstrike",
+        event_type="endpoint_daemon_process",
+        action="process_start",
+        outcome="success",
+        severity=Severity.INFO,
+        details={"process_name": "osqueryd", "command_line": "/usr/sbin/osqueryd"},
+        labels={},
+    )
+    mac_msg = format_event_for_wazuh_agent(proc_ev, agent_os_profile="macos", native_linux_audit=True)
+    assert not mac_msg.startswith(b"1:/var/log/audit/audit.log:")
+    assert mac_msg.startswith(b"1:/var/log/archsim.json:")
+
+    linux_msg = format_event_for_wazuh_agent(proc_ev, agent_os_profile="linux", native_linux_audit=True)
+    assert linux_msg.startswith(b"1:/var/log/audit/audit.log:")
+
+    sudo_ev = _sample_event(
+        log_source=LogSourceType.EDR_PROCESS,
+        vendor="linux",
+        event_type="privilege_escalation",
+        action="sudo_exec",
+        outcome="success",
+        severity=Severity.MEDIUM,
+        details={"command_line": "sudo /usr/bin/id"},
+        labels={},
+    )
+    sudo_msg = format_event_for_wazuh_agent(sudo_ev, agent_os_profile="linux", native_linux_audit=True)
+    assert sudo_msg.startswith(b"1:/var/log/auth.log:") and b"sudo:" in sudo_msg
+
+    # Deterministic check: across 20 Linux SSH successes, at least one emits pam_unix(sshd:session)
+    saw_pam = False
+    for idx in range(20):
+        ssh_ev = _sample_event(
+            event_id=f"ssh-ok-{idx}",
+            log_source=LogSourceType.SSH_AUTH,
+            vendor="openssh",
+            event_type="ssh_login",
+            action="login",
+            outcome="success",
+            severity=Severity.INFO,
+            details={},
+            labels={},
+        )
+        m = format_event_for_wazuh_agent(ssh_ev, agent_os_profile="linux", native_linux_audit=True)
+        if b"pam_unix(sshd:session)" in m:
+            saw_pam = True
+            break
+    assert saw_pam
+
+    rules_path = Path(__file__).resolve().parent.parent / "labs" / "wazuh" / "archsim_rules.xml"
+    root = ET.fromstring(rules_path.read_text(encoding="utf-8"))
+    rule_ids = {el.attrib.get("id") for el in root.findall(".//rule")}
+    assert {"100500", "100513", "100515", "100516", "100517"} <= rule_ids

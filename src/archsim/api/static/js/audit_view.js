@@ -172,6 +172,7 @@
       const btn = $('btn-audit-run');
       if (btn) btn.disabled = true;
 
+      const useLlm = Boolean(llmEl && llmEl.checked);
       const body = {
         content,
         format: fmtEl ? fmtEl.value : 'auto',
@@ -179,10 +180,10 @@
         output_format: 'json',
         include_markdown: true,
         include_sarif: true,
-        use_llm: Boolean(llmEl && llmEl.checked && !autoTriggered),
+        use_llm: Boolean(useLlm && (!autoTriggered || !lastReport)),
         artifact_uri: (state.architecture && state.architecture.name) || 'architecture',
       };
-      const contentKey = `${body.format}|${body.fail_on}|${body.use_llm}|${content}`;
+      const contentKey = `${body.format}|${body.fail_on}|${useLlm}|${content}`;
       showStatus(true, t('audit.running'));
       try {
         const res = await apiJson('/api/v1/audit', {
@@ -252,7 +253,7 @@
       $('btn-audit-dl-sarif').addEventListener('click', downloadSarif);
       $('btn-audit-toggle-md').addEventListener('click', toggleMarkdownPreview);
       $('audit-fail-on').addEventListener('change', () => {
-        if (lastReport) runAudit(true);
+        if (lastReport) runAudit(false);
       });
       const filterWrap = $('audit-sev-filter');
       if (filterWrap) {

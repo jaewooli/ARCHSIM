@@ -420,6 +420,9 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
                 "zone": c.zone.value if hasattr(c.zone, "value") else str(c.zone),
                 "vendor": c.vendor,
                 "exposure": str(c.exposure),
+                **({"criticality": c.criticality} if c.criticality else {}),
+                **({"vulnerabilities": list(c.vulnerabilities)} if c.vulnerabilities else {}),
+                **({"metadata": dict(c.metadata)} if c.metadata else {}),
             }
             for c in spec.components
         ],
@@ -428,6 +431,7 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
                 "source": e.source,
                 "target": e.target,
                 "protocol": e.protocol,
+                **({"allowed_ports": list(e.allowed_ports)} if e.allowed_ports else {}),
             }
             for e in spec.edges
         ],
@@ -518,10 +522,15 @@ def api_review_topology(req: TopologyReviewRequest) -> dict[str, Any]:
     if not isinstance(review, dict):
         raise HTTPException(status_code=502, detail="LLM review returned invalid JSON.")
 
+    raw_score = review.get("score", 70)
+    try:
+        num_score = float(raw_score) if not isinstance(raw_score, bool) else 70.0
+    except (TypeError, ValueError):
+        num_score = 70.0
     return {
         "used_llm": True,
         "model": cfg.model,
-        "score": int(max(0, min(100, review.get("score", 70)))),
+        "score": int(max(0, min(100, num_score))),
         "verdict": str(review.get("verdict") or ""),
         "summary": str(review.get("summary") or ""),
         "issues": review.get("issues") if isinstance(review.get("issues"), list) else [],

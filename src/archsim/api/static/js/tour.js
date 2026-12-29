@@ -8,7 +8,7 @@
           view: 'dashboard',
           selector: '.sidebar',
           title: 'ARCHSIM 보안 로그 시나리오 스튜디오에 오신 것을 환영합니다!',
-          body: '인프라 구성도(YAML, Terraform, K8s, Docker Compose, 자연어)를 넣으면 실제 같은 정상·공격 보안 로그를 생성해주는 도구입니다. 왼쪽 메뉴로 6개 화면을 오갈 수 있습니다.',
+          body: '인프라 구성도(YAML, Terraform, K8s, Docker Compose, 자연어)를 넣으면 실제 같은 정상·공격 보안 로그를 생성해주는 도구입니다. 왼쪽 메뉴로 8개 화면(실시간 SIEM Lab·보안 감사 포함)을 오갈 수 있습니다.',
           bullets: [
             '처음 보이는 데이터는 체험용 기본 샘플(Enterprise SaaS)입니다.',
             '하단에서 한국어/EN/日本語 언어와 라이트/다크 테마를 즉시 바꿀 수 있습니다.',

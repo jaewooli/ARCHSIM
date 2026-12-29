@@ -229,8 +229,8 @@ def to_linux_auditd_line(event: SecurityEvent, strip_labels: bool = False) -> st
     cmd = _clean_line(safe_details.get("command_line") or safe_details.get("process_name") or event.action, 200)
     first_tok = cmd.split()[0] if cmd.split() else "bash"
     if first_tok.startswith("/"):
-        exe = first_tok
-        comm = first_tok.rsplit("/", 1)[-1]
+        exe = re.sub(r'["\x00-\x1f\x7f]', "", first_tok)[:200] or "/bin/bash"
+        comm = re.sub(r'["\x00-\x1f\x7f]', "", exe.rsplit("/", 1)[-1])[:32] or "bash"
     else:
         comm = re.sub(r"[^a-zA-Z0-9_.-]", "", first_tok)[:32] or "bash"
         exe = f"/usr/bin/{comm}"
@@ -272,6 +272,11 @@ def to_linux_pam_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     return f"{bsd_ts} {host} sshd[{pid}]: pam_unix(sshd:session): session opened for user {safe_user}(uid=1000) by (uid=0)"
 
 
+def _xml_attr_escape(val: str) -> str:
+    cleaned = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", val)
+    return xml_escape(cleaned, {"'": "&apos;", '"': "&quot;"})
+
+
 def to_windows_eventchannel_wire(event: SecurityEvent, strip_labels: bool = False) -> str:
     win_rec = to_windows_event_record(event, strip_labels=strip_labels)
     sys_obj = win_rec["win"]["system"]
@@ -283,11 +288,11 @@ def to_windows_eventchannel_wire(event: SecurityEvent, strip_labels: bool = Fals
     provider = str(sys_obj.get("providerName") or "Microsoft-Windows-Security-Auditing")
     computer = str(sys_obj.get("computer") or "WIN-HOST-01")
     rec_id = str(_int_hash(event.event_id + ":evr", 900000, 1000))
-    message = str(sys_obj.get("message") or event.event_type)
+    message = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]", "", str(sys_obj.get("message") or event.event_type))
 
     if channel == "Security":
         level = "0"
-        task = "12544" if event_id in ("4624", "4625") else "13824"
+        task = "12544" if event_id in ("4624", "4625", "4634") else "13824"
         keywords = "0x8010000000000000" if event_id == "4625" or event.outcome in ("failure", "blocked") else "0x8020000000000000"
     else:
         level = "4"
@@ -295,15 +300,15 @@ def to_windows_eventchannel_wire(event: SecurityEvent, strip_labels: bool = Fals
         keywords = "0x8000000000000000"
 
     data_xml = "".join(
-        f"<Data Name='{xml_escape(str(k))}'>{xml_escape(str(v))}</Data>"
+        f"<Data Name='{_xml_attr_escape(str(k))}'>{_xml_attr_escape(str(v))}</Data>"
         for k, v in ev_data.items()
         if v is not None
     )
     event_xml = (
         "<Event xmlns='http://schemas.microsoft.com/win/2004/08/events/event'>"
         "<System>"
-        f"<Provider Name='{xml_escape(provider)}'/>"
-        f"<EventID>{xml_escape(event_id)}</EventID>"
+        f"<Provider Name='{_xml_attr_escape(provider)}'/>"
+        f"<EventID>{_xml_attr_escape(event_id)}</EventID>"
         f"<Version>0</Version>"
         f"<Level>{level}</Level>"
         f"<Task>{task}</Task>"
@@ -311,8 +316,8 @@ def to_windows_eventchannel_wire(event: SecurityEvent, strip_labels: bool = Fals
         f"<Keywords>{keywords}</Keywords>"
         f"<TimeCreated SystemTime='{sys_time}'/>"
         f"<EventRecordID>{rec_id}</EventRecordID>"
-        f"<Channel>{xml_escape(channel)}</Channel>"
-        f"<Computer>{xml_escape(computer)}</Computer>"
+        f"<Channel>{_xml_attr_escape(channel)}</Channel>"
+        f"<Computer>{_xml_attr_escape(computer)}</Computer>"
         "</System>"
         f"<EventData>{data_xml}</EventData>"
         "</Event>"

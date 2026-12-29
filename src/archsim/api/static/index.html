@@ -322,14 +322,14 @@
                 <span id="live-kpi-state" class="mono live-state-badge">STOPPED</span>
               </div>
               <div class="live-kpi-grid">
-                <div class="live-mini-stat"><div class="muted live-mini-label">Virtual Hosts</div><div id="live-kpi-hosts" class="mono live-mini-val">0</div></div>
-                <div class="live-mini-stat"><div class="muted live-mini-label">Events Sent</div><div id="live-kpi-sent" class="mono live-mini-val">0</div></div>
-                <div class="live-mini-stat"><div class="muted live-mini-label">Throughput</div><div id="live-kpi-eps" class="mono live-mini-val">0/s</div></div>
-                <div class="live-mini-stat"><div class="muted live-mini-label">Failed</div><div id="live-kpi-errors" class="mono live-mini-val">0</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_hosts">Virtual Hosts</div><div id="live-kpi-hosts" class="mono live-mini-val">0</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_sent">Events Sent</div><div id="live-kpi-sent" class="mono live-mini-val">0</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_eps">Throughput</div><div id="live-kpi-eps" class="mono live-mini-val">0/s</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_failed">Failed</div><div id="live-kpi-errors" class="mono live-mini-val">0</div></div>
               </div>
               <div class="grid-2">
                 <div>
-                  <label class="field-label" for="live-sink-type">Destination Sink</label>
+                  <label class="field-label" for="live-sink-type" data-i18n="live.sink_label">Destination Sink</label>
                   <select id="live-sink-type" class="input">
                     <option value="preview-only" selected>In-Memory Preview (Zero Setup)</option>
                     <option value="wazuh-agent">Wazuh Virtual Agent Fleet (1515/1514 — Endpoints)</option>
@@ -340,7 +340,7 @@
                   </select>
                 </div>
                 <div>
-                  <label class="field-label" for="live-speed">Stream Speed (x)</label>
+                  <label class="field-label" for="live-speed" data-i18n="live.speed_label">Stream Speed (x)</label>
                   <input id="live-speed" class="input mono" type="number" min="0.25" max="20" step="0.25" value="1">
                 </div>
                 <div>
@@ -432,8 +432,8 @@
                       <input id="live-wa-api-pass" class="input" type="password" autocomplete="off">
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-idx-port">Indexer Port (19200 / 9200)</label>
-                      <input id="live-wa-idx-port" class="input mono" type="number" min="1" max="65535" value="19200">
+                      <label class="field-label" for="live-wa-idx-port">Indexer Port (9200 / 19200)</label>
+                      <input id="live-wa-idx-port" class="input mono" type="number" min="1" max="65535" value="9200">
                     </div>
                     <div>
                       <label class="field-label" for="live-wa-idx-user">Indexer User</label>
@@ -516,11 +516,11 @@
               </div>
               <div class="grid-2">
                 <div>
-                  <label class="field-label" for="live-inject-scenario">Attack Scenario</label>
+                  <label class="field-label" for="live-inject-scenario" data-i18n="live.inject_scenario_label">Attack Scenario</label>
                   <select id="live-inject-scenario" class="input"></select>
                 </div>
                 <div>
-                  <label class="field-label" for="live-inject-timescale">Time Compression (x)</label>
+                  <label class="field-label" for="live-inject-timescale" data-i18n="live.inject_timescale_label">Time Compression (x)</label>
                   <input id="live-inject-timescale" class="input mono" type="number" min="0.5" max="50" step="0.5" value="2">
                 </div>
               </div>
@@ -561,7 +561,7 @@
             </div>
             <div class="live-ar-form">
               <div>
-                <label class="field-label" for="live-ar-type">Action</label>
+                <label class="field-label" for="live-ar-type" data-i18n="live.ar_type_label">Action</label>
                 <select id="live-ar-type" class="input">
                   <option value="block_ip">block_ip</option>
                   <option value="isolate_host">isolate_host</option>
@@ -569,11 +569,11 @@
                 </select>
               </div>
               <div>
-                <label class="field-label" for="live-ar-target">Target (IP / Host / Username)</label>
+                <label class="field-label" for="live-ar-target" data-i18n="live.ar_target_label">Target (IP / Host / Username)</label>
                 <input id="live-ar-target" class="input mono" type="text" placeholder="198.51.100.42">
               </div>
               <div>
-                <label class="field-label" for="live-ar-reason">Reason</label>
+                <label class="field-label" for="live-ar-reason" data-i18n="live.ar_reason_label">Reason</label>
                 <input id="live-ar-reason" class="input" type="text" value="Wazuh Active Response">
               </div>
               <button id="btn-live-ar-apply" class="btn btn-primary btn-mini" type="button" data-i18n="live.ar_apply">Apply Mitigation</button>
@@ -615,13 +615,19 @@
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <select id="live-mission-select" class="input" style="max-width:380px;"></select>
               <button id="btn-live-mission-start" class="btn btn-primary btn-mini" type="button" data-i18n="live.mission_start">Start Mission</button>
+              <button id="btn-live-mission-graph" class="btn btn-secondary btn-mini" type="button" data-i18n="live.mission_view_graph">View Topology &rarr;</button>
               <button id="btn-live-aar-gen" class="btn btn-secondary btn-mini" type="button" data-i18n="live.aar_gen">Generate AAR</button>
               <button id="btn-live-aar-dl" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.aar_dl">Download AAR (.md)</button>
             </div>
+            <div id="live-mission-tracker" class="hidden" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;"></div>
             <div id="live-mission-briefing" class="code-box" style="margin-top:10px;font-size:12px;"></div>
             <div id="live-aar-box" class="hidden" style="margin-top:10px;">
               <div id="live-aar-summary" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;"></div>
               <pre id="live-aar-md" class="code-box mono" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;"></pre>
+            </div>
+            <div id="live-aar-history-wrap" style="margin-top:10px;">
+              <div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;" data-i18n="live.aar_history_title">Recent AAR Runs</div>
+              <div id="live-aar-history" class="live-list-stack"></div>
             </div>
           </section>
 
@@ -657,13 +663,13 @@
               <table class="data-table">
                 <thead>
                   <tr>
-                    <th>Time (UTC)</th>
-                    <th>Host</th>
-                    <th>Source</th>
-                    <th>User</th>
-                    <th>Src IP</th>
-                    <th>Event</th>
-                    <th>Outcome</th>
+                    <th data-i18n="live.col_time">Time (UTC)</th>
+                    <th data-i18n="live.col_host">Host</th>
+                    <th data-i18n="live.col_source">Source</th>
+                    <th data-i18n="live.col_user">User</th>
+                    <th data-i18n="live.col_src_ip">Src IP</th>
+                    <th data-i18n="live.col_event">Event</th>
+                    <th data-i18n="live.col_outcome">Outcome</th>
                     <th data-i18n="live.col_actions">Quick Action</th>
                   </tr>
                 </thead>
@@ -977,22 +983,22 @@
                 </div>
                 <div class="grid-2" style="margin-bottom:8px;">
                   <select id="topo-gen-cloud" class="input" aria-label="Cloud or hosting environment">
-                    <option value="auto">환경: 자동 (Auto)</option>
+                    <option value="auto" data-i18n="topo.cloud_auto">Env: Auto</option>
                     <option value="aws">AWS Cloud</option>
                     <option value="gcp">GCP Cloud</option>
                     <option value="azure">Microsoft Azure</option>
-                    <option value="onprem">On-Premises (사내 IDC)</option>
+                    <option value="onprem" data-i18n="topo.cloud_onprem">On-Premises (IDC)</option>
                     <option value="hybrid">Hybrid (Cloud + On-Prem)</option>
                   </select>
                   <select id="topo-gen-detail" class="input" aria-label="Topology detail level">
-                    <option value="simple">상세도: 간결 (5~8개 핵심 자산)</option>
-                    <option value="standard" selected>상세도: 표준 (9~14개 실무 구성)</option>
-                    <option value="detailed">상세도: 정밀 (15~22개 보안·운영 포함)</option>
+                    <option value="simple" data-i18n="topo.detail_simple">Detail: Concise (5–8 core assets)</option>
+                    <option value="standard" selected data-i18n="topo.detail_standard">Detail: Standard (9–14 assets)</option>
+                    <option value="detailed" data-i18n="topo.detail_detailed">Detail: Detailed (15–22 incl. Sec/Ops)</option>
                   </select>
                 </div>
                 <div class="grid-2" style="margin-bottom:8px;">
-                  <input id="topo-gen-solutions" class="input" type="text" placeholder="사용 솔루션 (예: Wazuh, CrowdStrike, Okta, Cloudflare WAF, PostgreSQL)">
-                  <input id="topo-gen-business" class="input" type="text" placeholder="업무·서비스 성격 (예: 영세 POS·현금영수증·부가세 정산, 병원 EMR)">
+                  <input id="topo-gen-solutions" class="input" type="text" data-i18n-placeholder="topo.solutions_ph" placeholder="Solutions (e.g., Wazuh, CrowdStrike, Okta, Cloudflare WAF, PostgreSQL)">
+                  <input id="topo-gen-business" class="input" type="text" data-i18n-placeholder="topo.business_ph" placeholder="Business context (e.g., retail POS & tax settlement, hospital EMR)">
                 </div>
                 <textarea id="topo-gen-prompt" class="code-textarea topo-gen-input" rows="4" data-i18n-placeholder="scope.gen_ph" placeholder="e.g. AWS fintech payment platform with WAF, ALB, EKS cluster, PostgreSQL RDS, S3, Okta SSO, VPN, CrowdStrike EDR, and Splunk SIEM."></textarea>
                 <div class="topo-gen-footer">
@@ -1093,13 +1099,13 @@
                   </div>
                   <div>
                     <label class="field-label" for="volume-profile">
-                      <span>Log Volume / Noise</span>
+                      <span data-i18n="scope.volume_profile">Log Volume / Noise</span>
                       <span class="help-tip" tabindex="0" data-tip="Compact: fast preview. Realistic SOC: adds per-host Wazuh/OS/Firewall/K8s/DB background telemetry scaled by time. High-Noise SIEM: heavy stress volume.">?</span>
                     </label>
                     <select id="volume-profile" class="input">
-                      <option value="compact">Compact (Fast Preview)</option>
-                      <option value="realistic" selected>Realistic SOC (Wazuh급)</option>
-                      <option value="high_noise">High-Noise SIEM (대용량)</option>
+                      <option value="compact" data-i18n="scope.vol_compact">Compact (Fast Preview)</option>
+                      <option value="realistic" selected data-i18n="scope.vol_realistic">Realistic SOC (Wazuh-grade)</option>
+                      <option value="high_noise" data-i18n="scope.vol_high_noise">High-Noise SIEM (Heavy)</option>
                     </select>
                   </div>
                   <div>
@@ -1181,29 +1187,29 @@
                   <input id="sc-gen-name" class="input" type="text" style="margin-bottom:8px;" data-i18n-placeholder="ws.sc_name_ph" placeholder="Scenario name (optional, e.g. API SSRF to S3 Exfil)">
                   <div class="grid-2" style="margin-bottom:8px;">
                     <select id="sc-gen-attacker" class="input" aria-label="Attacker profile">
-                      <option value="auto">공격자: 자동 추론</option>
-                      <option value="external_attacker">외부 공격자 (인터넷 침입)</option>
-                      <option value="compromised_endpoint">침해된 사내 단말 (피싱/악성코드)</option>
-                      <option value="insider_threat">내부자 위협 (정상 계정 악용)</option>
-                      <option value="compromised_service">침해된 워크로드/CI-CD</option>
+                      <option value="auto" data-i18n="sc.atk_auto">Attacker: Auto</option>
+                      <option value="external_attacker" data-i18n="sc.atk_external">External Attacker (Internet)</option>
+                      <option value="compromised_endpoint" data-i18n="sc.atk_endpoint">Compromised Endpoint (Phishing/Malware)</option>
+                      <option value="insider_threat" data-i18n="sc.atk_insider">Insider Threat (Legit Account Abuse)</option>
+                      <option value="compromised_service" data-i18n="sc.atk_service">Compromised Workload / CI-CD</option>
                     </select>
                     <select id="sc-gen-goal" class="input" aria-label="Attack objective">
-                      <option value="auto">공격 목표: 자동</option>
-                      <option value="data_exfiltration">민감 데이터 대량 유출</option>
-                      <option value="ransomware_impact">랜섬웨어 암호화·서비스 마비</option>
-                      <option value="credential_takeover">계정·권한 탈취 및 지속성</option>
-                      <option value="supply_chain_pivot">CI/CD·공급망·컨테이너 침투</option>
-                      <option value="stealth_recon">은밀 정찰·잠복 수집</option>
+                      <option value="auto" data-i18n="sc.goal_auto">Goal: Auto</option>
+                      <option value="data_exfiltration" data-i18n="sc.goal_exfil">Sensitive Data Exfiltration</option>
+                      <option value="ransomware_impact" data-i18n="sc.goal_ransomware">Ransomware Encryption / Disruption</option>
+                      <option value="credential_takeover" data-i18n="sc.goal_cred">Credential Takeover &amp; Persistence</option>
+                      <option value="supply_chain_pivot" data-i18n="sc.goal_supply">CI/CD Supply Chain &amp; Container Pivot</option>
+                      <option value="stealth_recon" data-i18n="sc.goal_recon">Stealth Recon &amp; Collection</option>
                     </select>
                     <select id="sc-gen-detail" class="input" aria-label="Scenario detail level">
-                      <option value="concise">구체성: 간결 (3~4단계)</option>
-                      <option value="standard" selected>구체성: 표준 킬체인 (5~6단계)</option>
-                      <option value="deep">구체성: 정밀 포렌식 (7~9단계)</option>
+                      <option value="concise" data-i18n="sc.detail_concise">Depth: Concise (3–4 steps)</option>
+                      <option value="standard" selected data-i18n="sc.detail_standard">Depth: Standard Kill-Chain (5–6 steps)</option>
+                      <option value="deep" data-i18n="sc.detail_deep">Depth: Deep Forensics (7–9 steps)</option>
                     </select>
                     <select id="sc-gen-stealth" class="input" aria-label="Attack stealth level">
-                      <option value="balanced" selected>스타일: 균형 (표준)</option>
-                      <option value="stealth">스타일: 은밀 (Low-and-Slow)</option>
-                      <option value="noisy">스타일: 공격적 (스캔·대량 시도)</option>
+                      <option value="balanced" selected data-i18n="sc.stealth_balanced">Style: Balanced (Standard)</option>
+                      <option value="stealth" data-i18n="sc.stealth_stealth">Style: Stealth (Low-and-Slow)</option>
+                      <option value="noisy" data-i18n="sc.stealth_noisy">Style: Noisy (Scanning/Brute-force)</option>
                     </select>
                   </div>
                   <textarea id="sc-gen-prompt" class="code-textarea topo-gen-input" rows="3" data-i18n-placeholder="scope.sc_gen_ph" placeholder="e.g. External attacker exploits API Gateway SSRF to steal IAM role credentials and exfiltrate data from S3."></textarea>

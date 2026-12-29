@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import ipaddress
 import json
 import os
 import threading
@@ -17,7 +18,7 @@ from archsim.llm import LLMConfig, LLMError, set_runtime_llm_config
 
 router = APIRouter(tags=["llm"])
 _LLM_CFG_LOCK = threading.Lock()
-_BLOCKED_METADATA_HOSTS = frozenset({"169.254.169.254", "metadata.google.internal", "metadata.goog"})
+_BLOCKED_METADATA_HOSTS = frozenset({"169.254.169.254", "169.254.170.2", "fd00:ec2::254", "metadata.google.internal", "metadata.goog"})
 
 
 def _is_llm_disabled_env() -> bool:
@@ -28,9 +29,17 @@ def _validate_outbound_url(raw_url: str) -> str:
     parsed = urlparse(raw_url)
     if parsed.scheme not in ("http", "https") or not parsed.netloc:
         raise HTTPException(status_code=422, detail="Endpoint URL must use http:// or https:// with a valid host.")
-    host = (parsed.hostname or "").strip().lower()
+    host = (parsed.hostname or "").strip().lower().rstrip(".")
     if host in _BLOCKED_METADATA_HOSTS:
         raise HTTPException(status_code=422, detail="Cloud metadata endpoints are not allowed.")
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if str(ip) in _BLOCKED_METADATA_HOSTS:
+            raise HTTPException(status_code=422, detail="Cloud metadata endpoints are not allowed.")
+    except ValueError:
+        pass
     return raw_url
 
 LLM_PROVIDER_PRESETS: dict[str, dict[str, Any]] = {
@@ -224,9 +233,12 @@ def api_fetch_provider_models(req: LLMModelsFetchRequest) -> dict[str, Any]:
         with httpx.Client(timeout=8.0) as client:
             resp = client.get(models_url, headers=headers)
         if resp.status_code >= 400:
+            body_snip = resp.text[:160]
+            if key:
+                body_snip = body_snip.replace(key, "***")
             raise HTTPException(
                 status_code=502,
-                detail=f"Provider /models returned HTTP {resp.status_code} ({resp.text[:160]})",
+                detail=f"Provider /models returned HTTP {resp.status_code} ({body_snip})",
             )
         payload = resp.json()
         raw_list = payload.get("data", []) if isinstance(payload, dict) else []
@@ -350,7 +362,7 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
         raw_url = (req.base_url or "").strip()
         if raw_url and "://" not in raw_url:
             raw_url = f"http://{raw_url}"
-        base_url = raw_url or "http://127.0.0.1:11434/v1"
+        base_url = _validate_outbound_url(raw_url or "http://127.0.0.1:11434/v1")
         new_cfg = LLMConfig(
             api_key=SecretStr("ollama"),
             base_url=base_url,
@@ -374,7 +386,7 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
         raw_url = (req.base_url or "").strip()
         if raw_url and "://" not in raw_url:
             raw_url = f"https://{raw_url}"
-        base_url = raw_url or str(preset["base_url"])
+        base_url = _validate_outbound_url(raw_url or str(preset["base_url"]))
         if not key:
             try:
                 cur_cfg = LLMConfig.from_env()
@@ -395,6 +407,7 @@ def api_set_llm_config(req: LLMRuntimeConfigRequest) -> dict[str, Any]:
         model = (req.model or "").strip()
         if not raw_url or not model:
             raise HTTPException(status_code=422, detail="Custom mode requires both base_url and model.")
+        raw_url = _validate_outbound_url(raw_url)
         key = (req.api_key or "").strip()
         new_cfg = LLMConfig(
             api_key=SecretStr(key) if key else None,

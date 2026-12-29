@@ -1,11 +1,13 @@
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import os
 import random
 import re
 import select
+import selectors
 import socket
 import ssl
 import struct
@@ -250,6 +252,33 @@ def parse_client_keys_text(text: str) -> list[WazuhAgentCredentials]:
     return out
 
 
+_METADATA_HOSTS = frozenset({"169.254.169.254", "169.254.170.2", "fd00:ec2::254", "metadata.google.internal"})
+
+
+def _validate_manager_host(host: str) -> str:
+    cleaned = (host or "").strip()
+    if not cleaned:
+        raise SinkError("Wazuh manager host must not be empty.")
+    if any(ch.isspace() or ch in "/?#@\\'" for ch in cleaned) or "://" in cleaned:
+        raise SinkError(f"Invalid Wazuh manager host '{cleaned}'. Expected a bare hostname or IP address.")
+    bare = cleaned.strip("[]").lower().rstrip(".")
+    if bare in _METADATA_HOSTS:
+        raise SinkError(f"Disallowed Wazuh manager host '{cleaned}' (cloud metadata endpoint).")
+    try:
+        ip = ipaddress.ip_address(bare)
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if str(ip) in _METADATA_HOSTS:
+            raise SinkError(f"Disallowed Wazuh manager host '{cleaned}' (cloud metadata endpoint).")
+    except ValueError:
+        pass
+    return cleaned
+
+
+def _clean_authd_token(value: str) -> str:
+    return re.sub(r"[\r\n'\x00-\x1f\x7f]+", "", value).strip()
+
+
 def enroll_wazuh_agent(
     host: str,
     auth_port: int = 1515,
@@ -262,15 +291,22 @@ def enroll_wazuh_agent(
     timeout: float = 10.0,
 ) -> WazuhAgentCredentials:
     """Enroll a virtual agent against ``wazuh-authd`` (1515/tcp TLS) and return its key."""
+    cleaned_host = _validate_manager_host(host)
     clean_name = sanitize_wazuh_agent_name(agent_name)
     parts: list[str] = []
     if password:
-        parts.append(f"OSSEC PASS: {password} ")
+        clean_pw = _clean_authd_token(password)
+        if clean_pw:
+            parts.append(f"OSSEC PASS: {clean_pw} ")
     parts.append(f"OSSEC A:'{clean_name}'")
     if agent_version:
-        parts.append(f" V:'{agent_version}'")
+        clean_ver = _clean_authd_token(agent_version)
+        if clean_ver:
+            parts.append(f" V:'{clean_ver}'")
     if groups and groups.strip():
-        parts.append(f" G:'{groups.strip()}'")
+        clean_grp = _clean_authd_token(groups)
+        if clean_grp:
+            parts.append(f" G:'{clean_grp}'")
     request_line = ("".join(parts) + "\n").encode("utf-8")
 
     ctx = ssl.create_default_context()
@@ -279,8 +315,8 @@ def enroll_wazuh_agent(
         ctx.verify_mode = ssl.CERT_NONE
 
     try:
-        with socket.create_connection((host, auth_port), timeout=timeout) as raw_sock:
-            with ctx.wrap_socket(raw_sock, server_hostname=host) as tls_sock:
+        with socket.create_connection((cleaned_host, auth_port), timeout=timeout) as raw_sock:
+            with ctx.wrap_socket(raw_sock, server_hostname=cleaned_host) as tls_sock:
                 tls_sock.settimeout(timeout)
                 tls_sock.sendall(request_line)
                 chunks: list[bytes] = []
@@ -437,17 +473,18 @@ def probe_wazuh_connection(
     timeout: float = 4.0,
 ) -> dict[str, Any]:
     """Probe reachability of Wazuh ``authd`` (1515/tcp TLS) and ``remoted`` (1514/tcp)."""
-    cleaned = host.strip()
-    if not cleaned:
+    try:
+        cleaned = _validate_manager_host(host)
+    except SinkError as exc:
         return {
             "ok": False,
-            "host": "",
+            "host": host.strip(),
             "port": port,
             "auth_port": auth_port,
             "authd_ok": False,
-            "authd_error": "Host must not be empty.",
+            "authd_error": str(exc),
             "remoted_ok": False,
-            "remoted_error": "Host must not be empty.",
+            "remoted_error": str(exc),
         }
 
     authd_ok = False
@@ -521,9 +558,7 @@ def reset_wazuh_manager_agents(
     keystore_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Delete all agents via Wazuh Manager API, clear local keystore, and restart manager so IDs reset to 001."""
-    cleaned = host.strip()
-    if not cleaned:
-        raise SinkError("Wazuh manager host must not be empty.")
+    cleaned = _validate_manager_host(host)
     if not api_password:
         raise SinkError("Wazuh Manager API password is required to reset agents.")
 
@@ -622,7 +657,7 @@ def reset_wazuh_manager_agents(
 def get_wazuh_storage_stats(
     host: str,
     *,
-    indexer_port: int = 19200,
+    indexer_port: int = 9200,
     indexer_username: str = "admin",
     indexer_password: str,
     verify_tls: bool = False,
@@ -630,9 +665,7 @@ def get_wazuh_storage_stats(
     keystore_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Query Wazuh Indexer ``wazuh-*`` index sizes/doc counts and local ArchSim keystore usage."""
-    cleaned = host.strip()
-    if not cleaned:
-        raise SinkError("Wazuh indexer host must not be empty.")
+    cleaned = _validate_manager_host(host)
     if not indexer_password:
         raise SinkError("Wazuh Indexer password is required to inspect storage.")
 
@@ -699,7 +732,7 @@ def get_wazuh_storage_stats(
 def purge_wazuh_logs(
     host: str,
     *,
-    indexer_port: int = 19200,
+    indexer_port: int = 9200,
     indexer_username: str = "admin",
     indexer_password: str,
     purge_alerts: bool = True,
@@ -712,9 +745,7 @@ def purge_wazuh_logs(
     keystore_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Delete safe Wazuh telemetry indices (never ``.kibana*`` or security indices) to free disk space."""
-    cleaned = host.strip()
-    if not cleaned:
-        raise SinkError("Wazuh indexer host must not be empty.")
+    cleaned = _validate_manager_host(host)
     if not indexer_password:
         raise SinkError("Wazuh Indexer password is required to purge logs.")
 
@@ -773,21 +804,32 @@ def purge_wazuh_logs(
     }
 
 
-def _extract_execd_srcip(payload: str) -> str | None:
+def _extract_execd_command_and_ip(payload: str) -> tuple[str, str | None]:
     brace = payload.find("{")
     if brace != -1:
         try:
             obj = json.loads(payload[brace:])
             if isinstance(obj, dict):
+                cmd = str(obj.get("command") or "add").strip().lower()
                 alert = obj.get("parameters", {}).get("alert", {}) if isinstance(obj.get("parameters"), dict) else {}
                 data = alert.get("data", {}) if isinstance(alert.get("data"), dict) else {}
                 for cand in (data.get("srcip"), data.get("src_ip"), alert.get("srcip"), obj.get("srcip")):
                     if isinstance(cand, str) and cand.strip():
-                        return cand.strip()
+                        try:
+                            ip_str = str(ipaddress.ip_address(cand.strip()))
+                            return cmd, ip_str
+                        except ValueError:
+                            continue
+                return cmd, None
         except json.JSONDecodeError:
             pass
     m = re.search(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", payload)
-    return m.group(0) if m else None
+    if m:
+        try:
+            return "add", str(ipaddress.ip_address(m.group(0)))
+        except ValueError:
+            return "add", None
+    return "add", None
 
 
 def _infer_os_profile(host_meta: dict[str, str]) -> str:
@@ -852,6 +894,7 @@ def format_event_for_wazuh_agent(
     strip_labels: bool = True,
     *,
     collector_device: str | None = None,
+    agent_os_profile: str | None = None,
     native_eventchannel: bool = False,
     native_linux_audit: bool = False,
 ) -> bytes:
@@ -877,15 +920,20 @@ def format_event_for_wazuh_agent(
         win_loc = "/var/log/archsim-win.json"
         json_loc = "/var/log/archsim.json"
 
-    is_windows = str(safe_details.get("os_type") or "").lower() == "windows" or event.vendor == "microsoft_ad"
+    os_raw = str(safe_details.get("os_type") or agent_os_profile or "").strip().lower()
+    is_windows = "win" in os_raw or event.vendor == "microsoft_ad"
+    is_macos = ("mac" in os_raw or "darwin" in os_raw) and not is_windows
 
     if event.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
         return f"1:{nginx_loc}:{to_nginx_line(event, strip_labels=strip_labels)}".encode()
     if event.log_source == LogSourceType.FIREWALL:
         return f"1:{fw_loc}:{to_firewall_line(event, strip_labels=strip_labels)}".encode()
     if event.log_source == LogSourceType.SSH_AUTH:
-        if native_linux_audit and not collector_device and event.outcome in ("failure", "blocked"):
-            return f"1:{auth_loc}:{to_linux_pam_line(event, strip_labels=strip_labels)}".encode()
+        if native_linux_audit and not collector_device and not is_windows and not is_macos:
+            if event.outcome in ("failure", "blocked") or (
+                int(hashlib.sha256(event.event_id.encode("utf-8")).hexdigest()[:2], 16) < 77
+            ):
+                return f"1:{auth_loc}:{to_linux_pam_line(event, strip_labels=strip_labels)}".encode()
         dt = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=timezone.utc)
         dt = dt.astimezone(timezone.utc)
         bsd_ts = f"{_MONTH_ABBR[dt.month - 1]} {dt.day:2d} {dt.strftime('%H:%M:%S')}"
@@ -903,7 +951,7 @@ def format_event_for_wazuh_agent(
             return f"f:EventChannel:{to_windows_eventchannel_wire(event, strip_labels=strip_labels)}".encode()
         win_json = json.dumps(to_windows_event_record(event, strip_labels=strip_labels), ensure_ascii=False)
         return f"1:{win_loc}:{win_json}".encode()
-    if native_linux_audit and not collector_device and event.log_source == LogSourceType.EDR_PROCESS:
+    if native_linux_audit and not collector_device and not is_windows and not is_macos and event.log_source == LogSourceType.EDR_PROCESS:
         cmd_low = str(safe_details.get("command_line") or "").lower()
         act_low = event.action.lower()
         if "sudo" in cmd_low or "privesc" in act_low or "privilege" in act_low:
@@ -1063,11 +1111,12 @@ class VirtualWazuhAgent:
                     err_text = body[7:].decode("utf-8", errors="replace").strip()
                     raise SinkError(f"Wazuh manager rejected agent '{self.creds.name}': {err_text}")
                 if body.startswith(b"#!-execd ") and self.on_active_response is not None:
-                    src_ip = _extract_execd_srcip(body[9:].decode("utf-8", errors="replace"))
+                    cmd, src_ip = _extract_execd_command_and_ip(body[9:].decode("utf-8", errors="replace"))
                     if src_ip:
                         try:
+                            action_name = "revoke:block_ip" if cmd == "delete" else "block_ip"
                             self.on_active_response(
-                                "block_ip",
+                                action_name,
                                 src_ip,
                                 "Wazuh Native Active Response (#!-execd)",
                             )
@@ -1490,6 +1539,14 @@ class WazuhAgentFleetSink(TelemetrySink):
                     except Exception:
                         for f in fut_map2:
                             f.cancel()
+                        for f in fut_map2:
+                            if f.done() and not f.cancelled():
+                                try:
+                                    res = f.result()
+                                    if res[4] not in provisioned:
+                                        provisioned.append(res[4])
+                                except Exception:
+                                    pass
                         raise
 
             collector_agent: VirtualWazuhAgent | None = None
@@ -1555,6 +1612,9 @@ class WazuhAgentFleetSink(TelemetrySink):
 
         self._keystore.save()
         with self._lock:
+            old_agents = list(self._agents)
+            old_stop = self._stop_event
+            old_ka = self._ka_thread
             self._agents = provisioned
             self._by_key = by_key
             self._agent_roles = agent_roles
@@ -1571,14 +1631,22 @@ class WazuhAgentFleetSink(TelemetrySink):
             self._linux_audit_sent = 0
             self._ids_events_sent = 0
             self._stop_event = threading.Event()
-            if self._ka_thread is None or not self._ka_thread.is_alive():
-                self._ka_thread = threading.Thread(
-                    target=self._keepalive_loop,
-                    args=(self._stop_event,),
-                    name="archsim-wazuh-keepalive",
-                    daemon=True,
-                )
-                self._ka_thread.start()
+            self._ka_thread = threading.Thread(
+                target=self._keepalive_loop,
+                args=(self._stop_event,),
+                name="archsim-wazuh-keepalive",
+                daemon=True,
+            )
+            self._ka_thread.start()
+        if old_agents or (old_ka is not None and old_ka.is_alive()):
+            old_stop.set()
+            if old_ka is not None and old_ka.is_alive() and old_ka is not threading.current_thread():
+                old_ka.join(timeout=1.5)
+            for old_ag in old_agents:
+                try:
+                    old_ag.shutdown()
+                except Exception:
+                    pass
         return len(provisioned)
 
     def _keepalive_loop(self, stop_ev: threading.Event) -> None:
@@ -1653,6 +1721,7 @@ class WazuhAgentFleetSink(TelemetrySink):
                 ev,
                 strip_labels=self.strip_labels,
                 collector_device=col_dev,
+                agent_os_profile=agent.creds.os_profile,
                 native_eventchannel=self.enable_native_formats,
                 native_linux_audit=self.enable_native_formats,
             )
@@ -1664,7 +1733,10 @@ class WazuhAgentFleetSink(TelemetrySink):
             ev_cnt += 1
             if msg.startswith(b"f:EventChannel:"):
                 ec_cnt += 1
-            elif msg.startswith((b"1:/var/log/audit/audit.log:", b"1:/var/log/auth.log:")):
+            elif self.enable_native_formats and not is_col and (
+                msg.startswith(b"1:/var/log/audit/audit.log:")
+                or (msg.startswith(b"1:/var/log/auth.log:") and (b" sudo:" in msg or b"pam_unix(" in msg))
+            ):
                 aud_cnt += 1
             if self.enable_agent_modules and not is_col:
                 fim_msg = build_fim_event_from_security_event(
@@ -1713,19 +1785,31 @@ class WazuhAgentFleetSink(TelemetrySink):
 
         with self._lock:
             active_agents = list(self._agents)
-        sock_to_agent: dict[socket.socket, VirtualWazuhAgent] = {}
-        for ag in active_agents:
-            if ag.protocol == "tcp" and ag._sock is not None:
-                sock_to_agent[ag._sock] = ag
-        if sock_to_agent:
+        if active_agents:
+            sel = selectors.DefaultSelector()
             try:
-                ready_socks, _, _ = select.select(list(sock_to_agent.keys()), [], [], 0.0)
-            except (OSError, ValueError):
-                ready_socks = []
-            for rs in ready_socks:
-                target_ag = sock_to_agent.get(rs)
-                if target_ag is not None:
-                    target_ag.drain_incoming()
+                for ag in active_agents:
+                    if ag.protocol != "tcp":
+                        continue
+                    with ag._lock:
+                        sock = ag._sock
+                    if sock is None:
+                        continue
+                    try:
+                        sel.register(sock, selectors.EVENT_READ, data=ag)
+                    except (OSError, ValueError, KeyError):
+                        continue
+                if sel.get_map():
+                    try:
+                        events_ready = sel.select(timeout=0.0)
+                    except (OSError, ValueError):
+                        events_ready = []
+                    for sel_key, _ in events_ready:
+                        target_ag = sel_key.data
+                        if isinstance(target_ag, VirtualWazuhAgent):
+                            target_ag.drain_incoming()
+            finally:
+                sel.close()
         return total_bytes, failed, errors
 
     def agent_summary(self) -> dict[str, Any]:
@@ -1798,6 +1882,8 @@ class WazuhAgentFleetSink(TelemetrySink):
             stop_ev = self._stop_event
             ka_thread = self._ka_thread
             agents = list(self._agents)
+            self._agents = []
+            self._by_key = {}
             self._ka_thread = None
             stop_ev.set()
         if ka_thread is not None and ka_thread.is_alive() and ka_thread is not threading.current_thread():

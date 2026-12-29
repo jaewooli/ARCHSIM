@@ -42,33 +42,34 @@ def to_nginx_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     """Format a SecurityEvent as a standard Nginx/Apache Combined access log line (Wazuh web-accesslog compatible)."""
     dt = _to_utc(event.timestamp)
     _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
     user_field = "-" if (not safe_user or safe_user == "anonymous") else _clean_line(safe_user, 64).replace(" ", "_")
     ts_str = f"{dt.day:02d}/{_MONTH_ABBR[dt.month - 1]}/{dt.year}:{dt.strftime('%H:%M:%S')} +0000"
     method = _clean_line(
-        event.details.get("http_method") or event.details.get("method") or event.action or "GET", 16
+        safe_details.get("http_method") or safe_details.get("method") or event.action or "GET", 16
     ).upper()
     if method not in ("GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"):
         method = "POST" if event.action.lower() in ("post", "put", "create") else "GET"
-    uri = _clean_line(event.details.get("uri_path") or event.details.get("http_path") or "/", 256).replace('"', "%22")
+    uri = _clean_line(safe_details.get("uri_path") or safe_details.get("http_path") or "/", 256).replace('"', "%22")
     if not uri.startswith("/"):
         uri = f"/{uri}"
     default_status = 403 if event.outcome == "blocked" else (401 if event.outcome == "failure" else 200)
-    raw_status = event.details.get("status_code")
+    raw_status = safe_details.get("status_code")
     status = int(raw_status) if isinstance(raw_status, int) and not isinstance(raw_status, bool) else default_status
-    raw_bytes = event.details.get("bytes_sent") or event.details.get("bytes_out") or 512
+    raw_bytes = safe_details.get("bytes_sent") or safe_details.get("bytes_out") or 512
     bytes_sent = int(raw_bytes) if isinstance(raw_bytes, int) and not isinstance(raw_bytes, bool) else 512
-    referer = _clean_line(event.details.get("referer") or "-", 160).replace('"', "")
-    ua = _clean_line(event.details.get("user_agent") or "Mozilla/5.0 (compatible; ArchSim/1.0)", 180).replace('"', "")
+    referer = _clean_line(safe_details.get("referer") or "-", 160).replace('"', "")
+    ua = _clean_line(safe_details.get("user_agent") or "Mozilla/5.0 (compatible; ArchSim/1.0)", 180).replace('"', "")
     base_line = f'{event.src_ip} - {user_field} [{ts_str}] "{method} {uri} HTTP/1.1" {status} {bytes_sent} "{referer}" "{ua}"'
     extras: list[str] = []
-    if event.details.get("x_forwarded_for"):
-        xff = _clean_line(event.details["x_forwarded_for"], 120).replace('"', "")
+    if safe_details.get("x_forwarded_for"):
+        xff = _clean_line(safe_details["x_forwarded_for"], 120).replace('"', "")
         extras.append(f'xff="{xff}"')
-    if event.details.get("x_request_id"):
-        req_id = _clean_line(event.details["x_request_id"], 64).replace('"', "")
+    if safe_details.get("x_request_id"):
+        req_id = _clean_line(safe_details["x_request_id"], 64).replace('"', "")
         extras.append(f'req_id="{req_id}"')
-    if event.details.get("trace_id"):
-        trace_id = _clean_line(event.details["trace_id"], 64).replace('"', "")
+    if safe_details.get("trace_id"):
+        trace_id = _clean_line(safe_details["trace_id"], 64).replace('"', "")
         extras.append(f'trace_id="{trace_id}"')
     return f"{base_line} {' '.join(extras)}" if extras else base_line
 
@@ -77,6 +78,7 @@ def to_firewall_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     """Format a SecurityEvent as a Palo Alto PAN-OS CSV TRAFFIC/THREAT syslog line (Wazuh paloalto decoder compatible)."""
     dt = _to_utc(event.timestamp)
     _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
     host = _clean_line(event.hostname or event.dst_component or "fw-edge", 48).replace(" ", "_")
     bsd_ts = f"{_MONTH_ABBR[dt.month - 1]} {dt.day:2d} {dt.strftime('%H:%M:%S')}"
     pan_ts = dt.strftime("%Y/%m/%d %H:%M:%S")
@@ -84,15 +86,15 @@ def to_firewall_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     log_type = "THREAT" if is_threat else "TRAFFIC"
     subtype = "vulnerability" if is_threat else ("drop" if event.outcome == "blocked" else "end")
     dst_ip = event.dst_ip or "10.30.0.10"
-    rule_name = _clean_line(event.details.get("rule_name") or event.details.get("defense_rule") or "ALLOW-POLICY", 48).replace(",", "_")
+    rule_name = _clean_line(safe_details.get("rule_name") or safe_details.get("defense_rule") or "ALLOW-POLICY", 48).replace(",", "_")
     user_field = "" if safe_user == "anonymous" else _clean_line(safe_user, 48).replace(",", "_")
-    proto = _clean_line(event.details.get("protocol") or "tcp", 12).lower()
-    raw_dport = event.details.get("dst_port")
+    proto = _clean_line(safe_details.get("protocol") or "tcp", 12).lower()
+    raw_dport = safe_details.get("dst_port")
     dport = int(raw_dport) if isinstance(raw_dport, int) and not isinstance(raw_dport, bool) else 443
     sport = 49152 + (int(hashlib.sha256(event.event_id.encode()).hexdigest()[:4], 16) % 16000)
     action = "deny" if event.outcome in ("blocked", "failure") else ("alert" if event.outcome == "alert" else "allow")
-    bytes_in = int(event.details.get("bytes_in") or 512) if isinstance(event.details.get("bytes_in"), int) else 512
-    bytes_out = int(event.details.get("bytes_out") or 1024) if isinstance(event.details.get("bytes_out"), int) else 1024
+    bytes_in = int(safe_details.get("bytes_in") or 512) if isinstance(safe_details.get("bytes_in"), int) else 512
+    bytes_out = int(safe_details.get("bytes_out") or 1024) if isinstance(safe_details.get("bytes_out"), int) else 1024
     app = "ssl" if dport == 443 else ("dns" if dport == 53 else ("ssh" if dport == 22 else "web-browsing"))
     pri = 132 if action in ("deny", "alert") else 134
     csv_fields = (
@@ -119,7 +121,15 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
     event_data: dict[str, Any] = {}
 
     if event.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH, LogSourceType.SSH_AUTH):
-        if event.outcome in ("failure", "blocked"):
+        if event.action == "logoff" or str(safe_details.get("event_id") or "") == "4634":
+            event_id = 4634
+            task_msg = "An account was logged off."
+            event_data = {
+                "TargetUserName": str(safe_details.get("target_username") or safe_user),
+                "TargetDomainName": domain,
+                "LogonType": str(safe_details.get("logon_type") or 3),
+            }
+        elif event.outcome in ("failure", "blocked"):
             event_id = 4625
             task_msg = "An account failed to log on."
             event_data = {
@@ -269,6 +279,7 @@ def to_wazuh_syslog_line(event: SecurityEvent, strip_labels: bool = False) -> st
     bsd_ts = f"{_MONTH_ABBR[dt.month - 1]} {dt.day:2d} {dt.strftime('%H:%M:%S')}"
     host = _clean_line(event.hostname or event.dst_component or "srv-01", 48).replace(" ", "_")
     _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
 
     if event.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
         return to_nginx_line(event, strip_labels=strip_labels)
@@ -277,21 +288,21 @@ def to_wazuh_syslog_line(event: SecurityEvent, strip_labels: bool = False) -> st
     if event.log_source == LogSourceType.SSH_AUTH:
         pid = 10000 + (int(hashlib.sha256(event.event_id.encode()).hexdigest()[:4], 16) % 50000)
         port = 40000 + (pid % 20000)
-        method = str(event.details.get("auth_method") or "publickey")
+        method = str(safe_details.get("auth_method") or "publickey")
         if event.outcome in ("failure", "blocked"):
             return f"<38>{bsd_ts} {host} sshd[{pid}]: Failed {method} for {safe_user} from {event.src_ip} port {port} ssh2"
         return f"<38>{bsd_ts} {host} sshd[{pid}]: Accepted {method} for {safe_user} from {event.src_ip} port {port} ssh2"
     if event.log_source in (LogSourceType.EDR_PROCESS, LogSourceType.EDR_FILE, LogSourceType.EDR_NETWORK, LogSourceType.EDR_DNS):
-        os_type = str(event.details.get("os_type") or "").lower()
+        os_type = str(safe_details.get("os_type") or "").lower()
         if os_type == "windows":
             return json.dumps(to_windows_event_record(event, strip_labels=strip_labels), ensure_ascii=False)
-        proc = _clean_line(event.details.get("process_name") or "auditd", 32)
-        pid = event.details.get("pid") or 4096
+        proc = _clean_line(safe_details.get("process_name") or "auditd", 32)
+        pid = safe_details.get("pid") or 4096
         detail_msg = _clean_line(
-            event.details.get("command_line")
-            or event.details.get("file_path")
-            or event.details.get("query_name")
-            or event.details.get("dst_domain")
+            safe_details.get("command_line")
+            or safe_details.get("file_path")
+            or safe_details.get("query_name")
+            or safe_details.get("dst_domain")
             or event.action,
             240,
         )

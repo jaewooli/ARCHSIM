@@ -2,7 +2,7 @@
   'use strict';
 
   global.createArchSimLiveLab = function createArchSimLiveLab(ctx) {
-    const { state, $, t, escapeHtml, apiJson, buildScalePayload } = ctx;
+    const { state, $, t, escapeHtml, apiJson, buildScalePayload, switchView, onArchitectureLoaded } = ctx;
 
     const LIVE_PREFS_KEY = 'archsim_live_prefs_v1';
     let pollTimer = null;
@@ -12,6 +12,10 @@
     let fetchedLivePlan = false;
     let missionsList = [];
     let lastAarReport = null;
+    let aarHistoryItems = [];
+    let bestByMission = {};
+    let lastMissionTrackerSig = '';
+    let lastAarHistorySig = '';
 
     function saveLivePrefs() {
       try {
@@ -155,13 +159,41 @@
       el.classList.add(ok ? 'ok' : 'err');
     }
 
+    let lastHostsSig = '';
+    let lastSnippetSig = '';
+    let lastInjSig = '';
+    let lastArSig = '';
+    let lastFeedSig = '';
+
     function renderLiveHostChips(st) {
       const hostWrap = $('live-hosts-chips');
       if (!hostWrap) return;
       const searchEl = $('live-hosts-search');
       const q = searchEl ? searchEl.value.trim().toLowerCase() : '';
-      const matchItem = (str) => !q || String(str || '').toLowerCase().includes(q);
+      const running = Boolean(st && st.running);
       const va = st && st.virtual_agents;
+      const sig = JSON.stringify([
+        state.lang,
+        q,
+        running,
+        va ? {
+          enrolled: va.enrolled_count,
+          active: va.active_count,
+          agentless_count: va.agentless_count,
+          syscollector: va.syscollector_synced_agents,
+          sca: va.sca_synced_agents,
+          fim: va.fim_events_sent,
+          win: va.native_eventchannel_sent,
+          audit: va.linux_audit_sent,
+          ids: va.ids_events_sent,
+          agents: va.agents,
+          agentless: va.agentless_sources,
+        } : null,
+        st && st.virtual_hosts,
+      ]);
+      if (sig === lastHostsSig) return;
+      lastHostsSig = sig;
+      const matchItem = (str) => !q || String(str || '').toLowerCase().includes(q);
       const siemServers = (va && Array.isArray(va.siem_managers) && va.siem_managers.length > 0)
         ? va.siem_managers
         : ((st && Array.isArray(st.siem_servers)) ? st.siem_servers : []);
@@ -381,15 +413,16 @@
       }
 
       if (st && st.last_error) {
-        showLiveMsg(false, st.last_error);
-      } else if (running) {
-        const msgEl = $('live-status-msg');
-        if (msgEl && msgEl.classList.contains('err')) {
-          showLiveMsg(true, '');
+        if (lastShownTickError !== st.last_error) {
+          lastShownTickError = st.last_error;
+          showLiveMsg(false, st.last_error);
         }
+      } else {
+        lastShownTickError = null;
       }
 
       renderLiveHostChips(st);
+      renderMissionTracker(st);
       renderPlanSummary(st && st.telemetry_plan_summary);
       if (running && !state.telemetryPlan && !fetchedLivePlan) {
         fetchedLivePlan = true;
@@ -404,43 +437,51 @@
 
       const snippetEl = $('live-wazuh-snippet');
       if (snippetEl && st && st.wazuh_setup) {
-        snippetEl.textContent =
+        const snippetText =
           `# Wazuh Manager ossec.conf (Remote Syslog)\n${st.wazuh_setup.ossec_remote_xml}\n\n` +
           `# Wazuh Active Response / SOAR Webhook\n${st.wazuh_setup.active_response_curl}`;
+        if (snippetText !== lastSnippetSig) {
+          lastSnippetSig = snippetText;
+          snippetEl.textContent = snippetText;
+        }
       }
 
       const injWrap = $('live-inject-list');
       if (injWrap) {
         const injections = (st && st.injections) || [];
-        if (injections.length === 0) {
-          injWrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(t('live.no_injections'))}</div>`;
-        } else {
-          injWrap.innerHTML = injections
-            .map((inj) => {
-              const statusColor =
-                inj.status === 'contained_by_soar'
-                  ? '#16a34a'
-                  : inj.status === 'completed'
-                    ? '#2563eb'
-                    : '#d97706';
-              const ips = (inj.attacker_ips || []).join(', ');
-              return (
-                `<div class="live-item-row">` +
-                `<div class="live-item-meta">` +
-                `<span class="mono" style="font-weight:600;">${escapeHtml(inj.scenario_id)}</span> ` +
-                `<span class="mono muted">#${escapeHtml(inj.seed)}</span> ` +
-                `<span class="mono" style="color:${statusColor};font-weight:600;">[${escapeHtml(inj.status)}]</span> ` +
-                `<span class="muted mono">${escapeHtml(inj.delivered_steps)}/${escapeHtml(inj.total_steps)} steps</span>` +
-                (ips ? `<div class="muted mono" style="font-size:11px;">IoC IP: ${escapeHtml(ips)} · MITRE: ${escapeHtml((inj.mitre_techniques || []).join(', '))}</div>` : '') +
-                `</div>` +
-                `<button type="button" class="btn btn-secondary btn-mini" data-reinject-id="${escapeHtml(inj.injection_id)}">${escapeHtml(t('live.reinject'))}</button>` +
-                `</div>`
-              );
-            })
-            .join('');
-          injWrap.querySelectorAll('button[data-reinject-id]').forEach((btn) => {
-            btn.addEventListener('click', () => reinjectLiveAttack(btn.getAttribute('data-reinject-id')));
-          });
+        const injSig = JSON.stringify([state.lang, injections]);
+        if (injSig !== lastInjSig) {
+          lastInjSig = injSig;
+          if (injections.length === 0) {
+            injWrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(t('live.no_injections'))}</div>`;
+          } else {
+            injWrap.innerHTML = injections
+              .map((inj) => {
+                const statusColor =
+                  inj.status === 'contained_by_soar'
+                    ? '#16a34a'
+                    : inj.status === 'completed'
+                      ? '#2563eb'
+                      : '#d97706';
+                const ips = (inj.attacker_ips || []).join(', ');
+                return (
+                  `<div class="live-item-row">` +
+                  `<div class="live-item-meta">` +
+                  `<span class="mono" style="font-weight:600;">${escapeHtml(inj.scenario_id)}</span> ` +
+                  `<span class="mono muted">#${escapeHtml(inj.seed)}</span> ` +
+                  `<span class="mono" style="color:${statusColor};font-weight:600;">[${escapeHtml(inj.status)}]</span> ` +
+                  `<span class="muted mono">${escapeHtml(inj.delivered_steps)}/${escapeHtml(inj.total_steps)} steps</span>` +
+                  (ips ? `<div class="muted mono" style="font-size:11px;">IoC IP: ${escapeHtml(ips)} · MITRE: ${escapeHtml((inj.mitre_techniques || []).join(', '))}</div>` : '') +
+                  `</div>` +
+                  `<button type="button" class="btn btn-secondary btn-mini" data-reinject-id="${escapeHtml(inj.injection_id)}">${escapeHtml(t('live.reinject'))}</button>` +
+                  `</div>`
+                );
+              })
+              .join('');
+            injWrap.querySelectorAll('button[data-reinject-id]').forEach((btn) => {
+              btn.addEventListener('click', () => reinjectLiveAttack(btn.getAttribute('data-reinject-id')));
+            });
+          }
         }
       }
 
@@ -451,84 +492,97 @@
           .concat(ar.blocked_ips || [])
           .concat(ar.isolated_hosts || [])
           .concat(ar.locked_users || []);
-        if (allRules.length === 0) {
-          arWrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(t('live.no_ar'))}</div>`;
-        } else {
-          arWrap.innerHTML = allRules
-            .map(
-              (r) =>
-                `<div class="live-item-row">` +
-                `<div class="live-item-meta mono" style="font-size:12px;">` +
-                `<strong>${escapeHtml(r.action_type)}</strong> &rarr; ${escapeHtml(r.target)} ` +
-                `<span class="muted">(${escapeHtml(r.reason)})</span></div>` +
-                `<button type="button" class="btn btn-secondary btn-mini" data-ar-type="${escapeHtml(r.action_type)}" data-ar-target="${escapeHtml(r.target)}">${escapeHtml(t('live.revoke'))}</button>` +
-                `</div>`
-            )
-            .join('');
-          arWrap.querySelectorAll('button[data-ar-type]').forEach((btn) => {
-            btn.addEventListener('click', () =>
-              revokeActiveResponse(btn.getAttribute('data-ar-type'), btn.getAttribute('data-ar-target'))
-            );
-          });
+        const arSig = JSON.stringify([state.lang, allRules]);
+        if (arSig !== lastArSig) {
+          lastArSig = arSig;
+          if (allRules.length === 0) {
+            arWrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(t('live.no_ar'))}</div>`;
+          } else {
+            arWrap.innerHTML = allRules
+              .map(
+                (r) =>
+                  `<div class="live-item-row">` +
+                  `<div class="live-item-meta mono" style="font-size:12px;">` +
+                  `<strong>${escapeHtml(r.action_type)}</strong> &rarr; ${escapeHtml(r.target)} ` +
+                  `<span class="muted">(${escapeHtml(r.reason)})</span></div>` +
+                  `<button type="button" class="btn btn-secondary btn-mini" data-ar-type="${escapeHtml(r.action_type)}" data-ar-target="${escapeHtml(r.target)}">${escapeHtml(t('live.revoke'))}</button>` +
+                  `</div>`
+              )
+              .join('');
+            arWrap.querySelectorAll('button[data-ar-type]').forEach((btn) => {
+              btn.addEventListener('click', () =>
+                revokeActiveResponse(btn.getAttribute('data-ar-type'), btn.getAttribute('data-ar-target'))
+              );
+            });
+          }
         }
       }
 
       const tbody = $('live-feed-body');
       if (tbody) {
         const recent = (st && st.recent_events) || [];
-        if (recent.length === 0) {
-          tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center;">${escapeHtml(t('live.no_events'))}</td></tr>`;
-        } else {
-          tbody.innerHTML = recent
-            .map((ev) => {
-              const shortTs = String(ev.timestamp || '').slice(11, 23);
-              const badgeAr = ev.active_response_action
-                ? ` <span class="mono" style="color:#16a34a;font-weight:600;">[SOAR:${escapeHtml(ev.active_response_action)}]</span>`
-                : '';
-              const hostTarget = ev.hostname || ev.dst_component || '';
-              const btns = [];
-              if (ev.src_ip && ev.src_ip !== '-') {
-                btns.push(
-                  `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
-                  `data-quick-ar="block_ip" data-quick-target="${escapeHtml(ev.src_ip)}">${escapeHtml(t('live.quick_block'))}</button>`
+        const feedSig = JSON.stringify([state.lang, recent]);
+        if (feedSig !== lastFeedSig) {
+          lastFeedSig = feedSig;
+          if (recent.length === 0) {
+            tbody.innerHTML = `<tr><td colspan="8" class="muted" style="text-align:center;">${escapeHtml(t('live.no_events'))}</td></tr>`;
+          } else {
+            tbody.innerHTML = recent
+              .map((ev) => {
+                const shortTs = String(ev.timestamp || '').slice(11, 23);
+                const badgeAr = ev.active_response_action
+                  ? ` <span class="mono" style="color:#16a34a;font-weight:600;">[SOAR:${escapeHtml(ev.active_response_action)}]</span>`
+                  : '';
+                const hostTarget = ev.hostname || ev.dst_component || '';
+                const btns = [];
+                if (ev.src_ip && ev.src_ip !== '-') {
+                  btns.push(
+                    `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
+                    `data-quick-ar="block_ip" data-quick-target="${escapeHtml(ev.src_ip)}">${escapeHtml(t('live.quick_block'))}</button>`
+                  );
+                }
+                if (hostTarget) {
+                  btns.push(
+                    `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
+                    `data-quick-ar="isolate_host" data-quick-target="${escapeHtml(hostTarget)}">${escapeHtml(t('live.quick_isolate'))}</button>`
+                  );
+                }
+                if (ev.username && ev.username !== 'anonymous' && ev.username !== '-') {
+                  btns.push(
+                    `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
+                    `data-quick-ar="lock_user" data-quick-target="${escapeHtml(ev.username)}">${escapeHtml(t('live.quick_lock'))}</button>`
+                  );
+                }
+                return (
+                  `<tr>` +
+                  `<td class="mono">${escapeHtml(shortTs)}</td>` +
+                  `<td class="mono">${escapeHtml(hostTarget)}</td>` +
+                  `<td class="mono">${escapeHtml(ev.log_source)}</td>` +
+                  `<td class="mono">${escapeHtml(ev.username)}</td>` +
+                  `<td class="mono">${escapeHtml(ev.src_ip)}</td>` +
+                  `<td>${escapeHtml(ev.event_type)}${badgeAr}</td>` +
+                  `<td class="mono">${escapeHtml(ev.outcome)}</td>` +
+                  `<td style="white-space:nowrap;"><div style="display:flex;gap:3px;">${btns.join('')}</div></td>` +
+                  `</tr>`
                 );
-              }
-              if (hostTarget) {
-                btns.push(
-                  `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
-                  `data-quick-ar="isolate_host" data-quick-target="${escapeHtml(hostTarget)}">${escapeHtml(t('live.quick_isolate'))}</button>`
-                );
-              }
-              if (ev.username && ev.username !== 'anonymous' && ev.username !== '-') {
-                btns.push(
-                  `<button type="button" class="btn btn-secondary btn-mini" style="padding:1px 6px;font-size:10px;" ` +
-                  `data-quick-ar="lock_user" data-quick-target="${escapeHtml(ev.username)}">${escapeHtml(t('live.quick_lock'))}</button>`
-                );
-              }
-              return (
-                `<tr>` +
-                `<td class="mono">${escapeHtml(shortTs)}</td>` +
-                `<td class="mono">${escapeHtml(hostTarget)}</td>` +
-                `<td class="mono">${escapeHtml(ev.log_source)}</td>` +
-                `<td class="mono">${escapeHtml(ev.username)}</td>` +
-                `<td class="mono">${escapeHtml(ev.src_ip)}</td>` +
-                `<td>${escapeHtml(ev.event_type)}${badgeAr}</td>` +
-                `<td class="mono">${escapeHtml(ev.outcome)}</td>` +
-                `<td style="white-space:nowrap;"><div style="display:flex;gap:3px;">${btns.join('')}</div></td>` +
-                `</tr>`
+              })
+              .join('');
+            tbody.querySelectorAll('button[data-quick-ar]').forEach((btn) => {
+              btn.addEventListener('click', () =>
+                applyQuickAction(btn.getAttribute('data-quick-ar'), btn.getAttribute('data-quick-target'))
               );
-            })
-            .join('');
-          tbody.querySelectorAll('button[data-quick-ar]').forEach((btn) => {
-            btn.addEventListener('click', () =>
-              applyQuickAction(btn.getAttribute('data-quick-ar'), btn.getAttribute('data-quick-target'))
-            );
-          });
+            });
+          }
         }
       }
     }
 
+    let pollInFlight = false;
+    let lastShownTickError = null;
+
     async function pollLiveStatus() {
+      if (pollInFlight) return;
+      pollInFlight = true;
       try {
         const st = await apiJson('/api/v1/live/status');
         renderLiveStatus(st);
@@ -537,12 +591,19 @@
         }
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        pollInFlight = false;
       }
     }
 
     function startPolling() {
       if (pollTimer !== null) return;
+      if (state.activeView !== 'live') return;
       pollTimer = setInterval(() => {
+        if (state.activeView !== 'live') {
+          stopPolling();
+          return;
+        }
         pollLiveStatus();
       }, 1500);
     }
@@ -621,7 +682,7 @@
           body.api_password = apiPw;
           if (idxPw) {
             body.purge_logs_before_start = true;
-            body.indexer_port = parseInt($('live-wa-idx-port').value || '19200', 10) || 19200;
+            body.indexer_port = parseInt($('live-wa-idx-port').value || '9200', 10) || 9200;
             body.indexer_username = $('live-wa-idx-user').value.trim() || 'admin';
             body.indexer_password = idxPw;
           }
@@ -655,6 +716,8 @@
         }
       }
 
+      const startBtn = $('btn-live-start');
+      if (startBtn) startBtn.disabled = true;
       try {
         showLiveMsg(true, t('live.starting'));
         const st = await apiJson('/api/v1/live/start', {
@@ -666,10 +729,14 @@
         startPolling();
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (startBtn) startBtn.disabled = Boolean(lastStatus && lastStatus.running);
       }
     }
 
     async function stopLiveSession() {
+      const stopBtn = $('btn-live-stop');
+      if (stopBtn) stopBtn.disabled = true;
       try {
         stopPolling();
         const st = await apiJson('/api/v1/live/stop', { method: 'POST' });
@@ -677,6 +744,8 @@
         showLiveMsg(true, t('live.stopped'));
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (stopBtn) stopBtn.disabled = !Boolean(lastStatus && lastStatus.running);
       }
     }
 
@@ -684,6 +753,8 @@
       const scenarioId = $('live-inject-scenario').value;
       if (!scenarioId) return;
       const timeScale = parseFloat($('live-inject-timescale').value || '1') || 1.0;
+      const injBtn = $('btn-live-inject');
+      if (injBtn) injBtn.disabled = true;
       try {
         const resp = await apiJson('/api/v1/live/inject', {
           method: 'POST',
@@ -697,6 +768,8 @@
         pollLiveStatus();
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (injBtn) injBtn.disabled = !Boolean(lastStatus && lastStatus.running);
       }
     }
 
@@ -751,6 +824,10 @@
     async function loadAnswerKey() {
       const box = $('live-answer-key-box');
       if (!box) return;
+      if (!box.classList.contains('hidden') && box.textContent.trim()) {
+        box.classList.add('hidden');
+        return;
+      }
       try {
         const ak = await apiJson('/api/v1/live/answer-key');
         box.classList.remove('hidden');
@@ -779,7 +856,7 @@
           method: 'POST',
           body: JSON.stringify({
             host,
-            indexer_port: parseInt($('live-wa-idx-port').value || '19200', 10) || 19200,
+            indexer_port: parseInt($('live-wa-idx-port').value || '9200', 10) || 9200,
             indexer_username: $('live-wa-idx-user').value.trim() || 'admin',
             indexer_password: idxPw,
             verify_tls: false,
@@ -824,7 +901,7 @@
           method: 'POST',
           body: JSON.stringify({
             host,
-            indexer_port: parseInt($('live-wa-idx-port').value || '19200', 10) || 19200,
+            indexer_port: parseInt($('live-wa-idx-port').value || '9200', 10) || 9200,
             indexer_username: $('live-wa-idx-user').value.trim() || 'admin',
             indexer_password: idxPw,
             purge_alerts: true,
@@ -1045,6 +1122,7 @@
       [
         'live-speed',
         'live-max-duration',
+        'live-epm-per-agent',
         'live-rules-coexist',
         'live-strip-labels',
         'live-wa-host',
@@ -1053,6 +1131,9 @@
         'live-wa-max-agents',
         'live-wa-scope',
         'live-wa-groups',
+        'live-wa-modules',
+        'live-wa-native-formats',
+        'live-wa-ids-sensor',
         'live-wa-reset-start',
         'live-wa-api-port',
         'live-wa-api-user',
@@ -1161,6 +1242,9 @@
       });
       $('live-mission-select').addEventListener('change', renderSelectedMissionBriefing);
       $('btn-live-mission-start').addEventListener('click', startSelectedMission);
+      $('btn-live-mission-graph').addEventListener('click', () => {
+        if (typeof switchView === 'function') switchView('graph');
+      });
       $('btn-live-aar-gen').addEventListener('click', generateAarReport);
       $('btn-live-aar-dl').addEventListener('click', () => {
         if (lastAarReport && lastAarReport.markdown) {
@@ -1168,6 +1252,128 @@
           downloadTextFile(`archsim-aar-${mid}.md`, lastAarReport.markdown, 'text/markdown');
         }
       });
+    }
+
+    function renderMissionTracker(st) {
+      const wrap = $('live-mission-tracker');
+      if (!wrap) return;
+      const mission = st && st.running ? st.mission : null;
+      const drill = st && st.drill;
+      const cj = (st && Array.isArray(st.crown_jewels)) ? st.crown_jewels : [];
+      const sig = JSON.stringify([state.lang, mission ? mission.mission_id : null, drill, cj]);
+      if (sig === lastMissionTrackerSig) return;
+      lastMissionTrackerSig = sig;
+      if (!mission) {
+        wrap.classList.add('hidden');
+        wrap.innerHTML = '';
+        return;
+      }
+      wrap.classList.remove('hidden');
+      const pills = [
+        `<span class="pill mono" style="border-color:rgba(37,99,235,0.5);font-weight:700;">${escapeHtml(t('live.mission_tracker_active'))}: ${escapeHtml(mission.title)}</span>`,
+      ];
+      if (drill && Array.isArray(drill.steps)) {
+        drill.steps.forEach((step) => {
+          const stKey = step.status === 'injected'
+            ? 'live.stage_injected'
+            : (step.status === 'cancelled' ? 'live.stage_cancelled' : 'live.stage_scheduled');
+          const clr = step.status === 'injected' ? '#16a34a' : (step.status === 'cancelled' ? '#dc2626' : '#d97706');
+          pills.push(
+            `<span class="pill mono" style="font-size:11px;border-color:${clr};color:${clr};">` +
+            `${escapeHtml(t('live.stage_label'))} ${escapeHtml(step.step_index)}: ${escapeHtml(t(stKey))}</span>`
+          );
+        });
+        if (drill.next_trigger_in_seconds !== null && drill.next_trigger_in_seconds !== undefined && drill.remaining_count > 0) {
+          pills.push(`<span class="pill mono muted" style="font-size:11px;">next ${escapeHtml(drill.next_trigger_in_seconds)}s</span>`);
+        }
+      }
+      if (cj.length > 0) {
+        pills.push(`<span class="pill mono" style="font-size:11px;border-color:rgba(220,38,38,0.45);color:#dc2626;">Crown Jewels: ${escapeHtml(cj.join(', '))}</span>`);
+      }
+      wrap.innerHTML = pills.join('');
+    }
+
+    function renderAarHistory() {
+      const wrap = $('live-aar-history');
+      if (!wrap) return;
+      const sig = JSON.stringify([state.lang, aarHistoryItems]);
+      if (sig === lastAarHistorySig) return;
+      lastAarHistorySig = sig;
+      if (!aarHistoryItems.length) {
+        wrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(t('live.aar_history_empty'))}</div>`;
+        return;
+      }
+      wrap.innerHTML = aarHistoryItems
+        .slice(0, 12)
+        .map((it) => {
+          const mttrTxt = it.mttr_seconds !== null && it.mttr_seconds !== undefined ? `${it.mttr_seconds}s` : 'N/A';
+          const tsTxt = String(it.saved_at || it.generated_at || '').slice(0, 16).replace('T', ' ');
+          const gColor = (it.grade === 'S' || it.grade === 'A') ? '#16a34a' : (it.grade === 'B' || it.grade === 'C' ? '#d97706' : '#dc2626');
+          return (
+            `<div class="live-item-row">` +
+            `<div class="live-item-meta" style="font-size:12px;">` +
+            `<span class="mono" style="font-weight:700;color:${gColor};">[${escapeHtml(it.grade)} · ${escapeHtml(it.score)}]</span> ` +
+            `<strong>${escapeHtml(it.mission_title)}</strong> ` +
+            `<span class="muted mono" style="font-size:11px;">MTTR ${escapeHtml(mttrTxt)} · ${escapeHtml(it.contained_injections)}/${escapeHtml(it.total_injections)} · ${escapeHtml(tsTxt)}</span>` +
+            `</div>` +
+            `<div style="display:flex;gap:4px;">` +
+            `<button type="button" class="btn btn-secondary btn-mini" data-aar-view-id="${escapeHtml(it.id)}">${escapeHtml(t('live.aar_view'))}</button>` +
+            `<button type="button" class="btn btn-secondary btn-mini" data-aar-del-id="${escapeHtml(it.id)}">${escapeHtml(t('live.aar_delete'))}</button>` +
+            `</div></div>`
+          );
+        })
+        .join('');
+      wrap.querySelectorAll('button[data-aar-view-id]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const found = aarHistoryItems.find((x) => x.id === btn.getAttribute('data-aar-view-id'));
+          if (!found) return;
+          lastAarReport = found;
+          const box = $('live-aar-box');
+          const sum = $('live-aar-summary');
+          const md = $('live-aar-md');
+          const dlBtn = $('btn-live-aar-dl');
+          if (box) box.classList.remove('hidden');
+          if (dlBtn) dlBtn.disabled = !found.markdown;
+          if (sum) {
+            const mttrTxt = found.mttr_seconds !== null && found.mttr_seconds !== undefined ? `${found.mttr_seconds}s` : 'N/A';
+            sum.innerHTML = [
+              `Grade ${found.grade}`,
+              `Score ${found.score}/100`,
+              `Contained ${found.contained_injections}/${found.total_injections}`,
+              `MTTR ${mttrTxt}`,
+              `FP ${found.false_positives || 0}`,
+            ].map((x) => `<span class="pill mono" style="font-size:11px;">${escapeHtml(x)}</span>`).join('');
+          }
+          if (md) md.textContent = found.markdown || '';
+        });
+      });
+      wrap.querySelectorAll('button[data-aar-del-id]').forEach((btn) => {
+        btn.addEventListener('click', () => deleteAarHistoryItem(btn.getAttribute('data-aar-del-id')));
+      });
+    }
+
+    async function loadAarHistory() {
+      try {
+        const res = await apiJson('/api/v1/workspace/aar-history');
+        aarHistoryItems = Array.isArray(res.items) ? res.items : [];
+        bestByMission = (res && res.best_by_mission) || {};
+        renderAarHistory();
+        renderSelectedMissionBriefing();
+      } catch (_) {
+      }
+    }
+
+    async function deleteAarHistoryItem(itemId) {
+      if (!itemId) return;
+      try {
+        const res = await apiJson(`/api/v1/workspace/aar-history/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+        bestByMission = (res && res.best_by_mission) || {};
+        aarHistoryItems = aarHistoryItems.filter((x) => x.id !== itemId);
+        renderAarHistory();
+        renderSelectedMissionBriefing();
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      }
     }
 
     function renderSelectedMissionBriefing() {
@@ -1182,7 +1388,9 @@
         return;
       }
       if (badge) {
-        badge.textContent = `${m.difficulty.toUpperCase()} · ${m.stage_count} stages · target ${Math.round(m.target_mttr_seconds)}s`;
+        const best = bestByMission[m.mission_id];
+        const bestTxt = best ? ` · ${t('live.mission_best_badge')} ${best.grade} (${best.score})` : '';
+        badge.textContent = `${m.difficulty.toUpperCase()} · ${m.stage_count} stages · target ${Math.round(m.target_mttr_seconds)}s${bestTxt}`;
       }
       const syms = (m.ticket_symptoms || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
       const objs = (m.objectives || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
@@ -1216,13 +1424,18 @@
       const sel = $('live-mission-select');
       const missionId = sel ? sel.value : '';
       if (!missionId) return;
+      const startBtn = $('btn-live-mission-start');
+      if (startBtn) startBtn.disabled = true;
       const sinkType = $('live-sink-type').value || 'preview-only';
+      const maxAgRaw = parseInt($('live-wa-max-agents').value, 10);
+      const epmRaw = parseFloat(($('live-epm-per-agent') && $('live-epm-per-agent').value) || '0');
       const body = {
         mission_id: missionId,
         sink_type: sinkType,
         lang: state.lang || 'en',
         use_llm: Boolean($('use-llm') ? $('use-llm').checked : true),
         speed: parseFloat($('live-speed').value || '1') || 1.0,
+        events_per_agent_per_min: !Number.isNaN(epmRaw) && epmRaw > 0 ? epmRaw : null,
         max_duration_minutes: (() => {
           const val = parseFloat($('live-max-duration').value || '60');
           return Number.isNaN(val) ? 60 : Math.max(0, Math.min(1440, val));
@@ -1232,9 +1445,14 @@
       };
       if (sinkType === 'wazuh-agent') {
         body.host = $('live-wa-host').value.trim();
+        if (!body.host) {
+          showLiveMsg(false, 'Wazuh Manager Host / IP is required.');
+          if (startBtn) startBtn.disabled = false;
+          return;
+        }
         body.port = parseInt($('live-wa-port').value || '1514', 10) || 1514;
         body.auth_port = parseInt($('live-wa-auth-port').value || '1515', 10) || 1515;
-        body.max_agents = parseInt($('live-wa-max-agents').value || '150', 10) || 150;
+        body.max_agents = Number.isNaN(maxAgRaw) ? 150 : Math.max(0, Math.min(500, maxAgRaw));
         body.agent_scope = $('live-wa-scope').value || 'os_hosts';
         body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
         body.enable_agent_modules = $('live-wa-modules').checked;
@@ -1248,6 +1466,11 @@
           body.api_port = parseInt($('live-wa-api-port').value || '55000', 10) || 55000;
           body.api_username = $('live-wa-api-user').value.trim() || 'wazuh-wui';
           body.api_password = $('live-wa-api-pass').value;
+        }
+        if ($('live-wa-idx-pass') && $('live-wa-idx-pass').value) {
+          body.indexer_port = parseInt($('live-wa-idx-port').value || '9200', 10) || 9200;
+          body.indexer_username = ($('live-wa-idx-user').value || 'admin').trim() || 'admin';
+          body.indexer_password = $('live-wa-idx-pass').value;
         }
       } else if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
         body.host = $('live-host').value.trim();
@@ -1267,11 +1490,26 @@
           method: 'POST',
           body: JSON.stringify(body),
         });
+        fetchedLivePlan = false;
+        lastAarReport = null;
+        if ($('live-aar-box')) $('live-aar-box').classList.add('hidden');
+        if ($('live-answer-key-box')) $('live-answer-key-box').classList.add('hidden');
+        if (res.mission && res.mission.topology_yaml && $('arch-input')) {
+          $('arch-input').value = res.mission.topology_yaml;
+          if ($('input-format')) $('input-format').value = 'topology';
+        }
+        if (res.architecture && typeof onArchitectureLoaded === 'function') {
+          onArchitectureLoaded(res.architecture);
+        } else if (res.mission && res.mission.topology_yaml) {
+          state.architecture = null;
+        }
         renderLiveStatus(res.status || res);
         startPolling();
         showLiveMsg(true, `Mission started: ${(res.mission && res.mission.title) || missionId}`);
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (startBtn) startBtn.disabled = false;
       }
     }
 
@@ -1280,6 +1518,8 @@
       const sum = $('live-aar-summary');
       const md = $('live-aar-md');
       const dlBtn = $('btn-live-aar-dl');
+      const genBtn = $('btn-live-aar-gen');
+      if (genBtn) genBtn.disabled = true;
       try {
         const res = await apiJson(`/api/v1/live/aar?lang=${encodeURIComponent(state.lang || 'en')}`);
         lastAarReport = res;
@@ -1298,8 +1538,29 @@
           sum.innerHTML = items.map((x) => `<span class="pill mono" style="font-size:11px;">${escapeHtml(x)}</span>`).join('');
         }
         if (md) md.textContent = res.markdown || '';
+        if ((res.total_injections || 0) > 0) {
+          apiJson('/api/v1/workspace/aar-history', {
+            method: 'POST',
+            body: JSON.stringify({
+              mission_id: res.mission_id || null,
+              mission_title: res.mission_title || res.architecture_name || 'Session AAR',
+              architecture_name: res.architecture_name || '',
+              grade: res.grade || 'F',
+              score: Number(res.score || 0),
+              mttr_seconds: res.mttr_seconds ?? null,
+              contained_injections: res.contained_injections || 0,
+              total_injections: res.total_injections || 0,
+              early_interception_pct: Number(res.early_interception_pct || 0),
+              false_positives: (res.false_positive_actions || []).length,
+              generated_at: res.generated_at || null,
+              markdown: res.markdown || '',
+            }),
+          }).then(() => loadAarHistory()).catch(() => {});
+        }
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (genBtn) genBtn.disabled = false;
       }
     }
 
@@ -1350,12 +1611,14 @@
         showLiveMsg(false, t('live.err_empty_arch'));
         return;
       }
+      const genBtn = $('btn-live-plan-gen');
+      if (genBtn) genBtn.disabled = true;
       try {
         const useLlm = Boolean($('use-llm') ? $('use-llm').checked : true);
         const body = {
-          content: state.architecture ? null : input,
+          content: input,
           format: $('input-format').value || 'auto',
-          architecture: state.architecture || null,
+          architecture: null,
           use_llm: useLlm,
           lang: state.lang || 'en',
         };
@@ -1371,6 +1634,8 @@
         showLiveMsg(true, t('live.plan_generated', { source: res.source || 'fallback' }));
       } catch (err) {
         showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (genBtn) genBtn.disabled = false;
       }
     }
 
@@ -1378,6 +1643,7 @@
       syncSinkFields();
       syncScenarioOptions();
       loadMissions();
+      loadAarHistory();
       pollLiveStatus().then(() => {
         if (lastStatus && lastStatus.running) startPolling();
       });
@@ -1389,6 +1655,10 @@
 
     function refreshLanguage() {
       loadMissions();
+      loadAarHistory();
+      if (lastAarReport && $('live-aar-box') && !$('live-aar-box').classList.contains('hidden') && !lastAarReport.saved_at) {
+        generateAarReport();
+      }
       if (lastStatus) {
         renderLiveStatus(lastStatus);
       }
