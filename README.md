@@ -16,7 +16,7 @@ Given any infrastructure specification — YAML/JSON topology, Terraform HCL/`.t
 | **V2 Realism & Threat Simulation** | Stateful multi-step baseline episodes, gray-area benign SOC noise, cross-hop correlation (`trace_id`, `X-Forwarded-For`), diurnal traffic curves, session fingerprints (`session_id`/`tls_ja3`), causal World State, BFS graph-traversal attack paths with SG/NetworkPolicy port checks, misconfig/CVE & Tier-0 Crown Jewel impact, adaptive evasion, cross-actor Stage-2 pivots, and multi-custom YAML scenarios |
 | **Streaming & 15 Export Formats** | Bounded-memory 64-way external merge sort or `O(1)` unsorted streaming; exports to `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), `wazuh`, `windows_event` (Security/Sysmon), `nginx`, `firewall` (PAN-OS), `suricata` (EVE JSON), `zeek` (Network JSON), and `native` auto-router (`--strip-labels` supported across all formats) |
 | **Wazuh 4.9.2 Virtual Agent Fleet, Native OS/IDS & Deep Modules** | Real-time per-agent high-EPS streaming (`events_per_agent_per_min` × active agents, coalesced TCP batching up to `5,000/tick`) over native **1515/tcp TLS enrollment + 1514/tcp AES-256-CBC** with native **Windows `EventChannel` (`f:EventChannel:`), Linux `auditd`/`sudo`/`pam_unix`, virtual IDS (`Suricata EVE` / `Zeek JSON`)**, **`Syscollector` (7 DBSync tables + CVE packages)**, **`FIM/Syscheck` (`8:syscheck:`)**, **`SCA` CIS checks (`p:sca:`)**, collector-agent split (`archsim-log-collector`), `#001` clean reset, safe log purge, and inbound `#!-execd` Active Response |
-| **Defense Mission Lab Packs & Automated AAR** | 5 curated real-world defense missions (`en`/`ko`/`ja` ticket briefings, blind multi-stage execution, live stage tracker, Tier-0 Crown Jewel tracking) with fully localized (`en`/`ko`/`ja`) automated AAR scoring (`S`–`F`, MTTR, early interception %, FP penalties, Markdown export) and persistent AAR History / Personal Best tracking (`/api/v1/workspace/aar-history`) |
+| **Formal Threat Modeling, CTI Analyzer & Best-of-N Scoring** | DFD Trust Boundaries, STRIDE (6/6), NIST SP 800-207 Zero-Trust scoring, Blast Radius (with reverse email/registry flows), Schneier AND/OR Attack-Defense Trees with exact Minimum Hitting Set (`optimal_cut_set`), interactive What-If mitigation, MITRE D3FEND mapping, Diamond Model, 7-Stage Kill Chain, STIX 2.1 Attack Flow v2 JSON export, CTI/CVE Advisory Analyzer (`POST /api/v1/cti/analyze`), per-step Wazuh detection coverage, and parallel Best-of-N (`balanced`/`deep`) scoring (30% Rubric + 70% Purple-Team LLM Judge + Critique-Polish Refine) |
 | **Shift-Left CI/CD Security Gate (`archsim audit`)** | Deterministic architecture & BFS attack-path auditing outputting GitHub PR **Markdown** (with IaC fix snippets), **SARIF v2.1.0**, or JSON with `--fail-on` exit-code gating (`0` pass / `2` fail), plus a dedicated **Security Audit** dashboard view |
 | **Interactive Web Dashboard** | Offline-ready SOC Studio UI served at `/` with **Live SIEM Lab**, **Live Topology Graph real-time hit pulse & SOAR isolation overlay** (with one-click live host isolation), **LLM Log Traffic Candidates** editor, AI Refine, compatibility auto-remap, pre-export preview, fleet-scaled SVG Asset Graph (VLAN/dept/role filtering + SIEM `#000` badge), MITRE heatmap, and runtime LLM switcher |
 
@@ -159,42 +159,37 @@ Copy [labs/cicd/archsim-security-gate.yml](labs/cicd/archsim-security-gate.yml) 
 
 ## Portfolio & Live Demo Walkthroughs
 
-### Demo A: Live Defense Mission → Wazuh 4.9.2 Detection → Active Response → AAR `S` Grade
+### Demo A: Threat Modeling → Deep Best-of-3 Scenario → Wazuh 4.9.2 Live Isolation
 
-End-to-end blue-team defense lab against a live Wazuh 4.9.2 Manager (verified with `0` `ossec.log` errors and `0` benign PowerShell false positives):
+End-to-end workflow combining formal threat modeling, ADTree-guided scenario compilation, real-time Wazuh 4.9.2 virtual agent streaming, and host isolation:
 
 ```bash
-# 1. Inspect available missions (en / ko / ja)
-.venv/bin/archsim missions --lang ko
-
-# 2. Launch ArchSim Web Dashboard (http://127.0.0.1:8000)
+# 1. Launch ArchSim Web Dashboard (http://127.0.0.1:8000)
 .venv/bin/archsim serve --host 127.0.0.1 --port 8000
 
-# 3. Start Mission #2 ("hospital_ransomware_outbreak") streaming to Wazuh Virtual Agent Fleet
-curl -s -X POST http://127.0.0.1:8000/api/v1/live/missions/start \
+# 2. Analyze DFD Trust Boundaries, STRIDE, Zero-Trust, Blast Radius & Optimal Cut Set
+curl -s -X POST http://127.0.0.1:8000/api/v1/threat-model/analyze \
   -H 'Content-Type: application/json' \
-  -d '{"mission_id":"hospital_ransomware_outbreak","sink_type":"wazuh-agent","host":"127.0.0.1","port":1514,"auth_port":1515,"max_agents":8,"lang":"ko"}'
+  -d "{\"content\":$(jq -Rs . examples/enterprise_saas.yaml),\"format\":\"topology\",\"lang\":\"ko\"}"
 
-# 4. Observe pulsing LIVE ×N hits on Asset Graph & alerts in Wazuh Dashboard, then isolate the affected host
+# 3. Compile a verified scenario using parallel Best-of-3 + 30/70 Rubric/LLM Judge + Critique-Polish Refine
+curl -s -X POST http://127.0.0.1:8000/api/v1/scenarios/compile \
+  -H 'Content-Type: application/json' \
+  -d "{\"prompt\":\"Log4Shell (CVE-2021-44228) WAF bypass to EKS pod, IRSA token theft, and S3 exfiltration\",\"content\":$(jq -Rs . examples/enterprise_saas.yaml),\"format\":\"topology\",\"quality_mode\":\"deep\",\"lang\":\"ko\"}"
+
+# 4. Start Live SIEM Lab streaming to Wazuh 4.9.2 Virtual Agent Fleet
+curl -s -X POST http://127.0.0.1:8000/api/v1/live/start \
+  -H 'Content-Type: application/json' \
+  -d "{\"content\":$(jq -Rs . examples/enterprise_saas.yaml),\"format\":\"topology\",\"sink_type\":\"wazuh-agent\",\"host\":\"127.0.0.1\",\"port\":1514,\"auth_port\":1515,\"max_agents\":8}"
+
+# 5. Inject a live attack scenario and isolate the affected host
+curl -s -X POST http://127.0.0.1:8000/api/v1/live/inject \
+  -H 'Content-Type: application/json' \
+  -d '{"scenario_id":"external_web_to_db"}'
+
 curl -s -X POST http://127.0.0.1:8000/api/v1/live/actions \
   -H 'Content-Type: application/json' \
-  -d '{"action_type":"isolate_host","target":"MBP-ADM-001","reason":"Wazuh EDR phishing alert"}'
-
-# 5. Generate localized After-Action Report (auto-saved to Recent AAR Runs & Personal Best)
-curl -s "http://127.0.0.1:8000/api/v1/live/aar?lang=ko" | jq -r '.markdown'
-```
-
-Sample automated AAR output (`lang=ko`):
-
-```markdown
-# ArchSim 사후 분석 리포트 (AAR) — 병원 랜섬웨어 확산 저지 실습
-
-- **등급 / 점수**: **`S` (100.0 / 100)**
-- **공격 차단율**: `100.0%` (1/1)
-- **초기 단계 차단율**: `100.0%` (6/6)
-- **평균 MTTR**: `0.0s` (목표 `150s`)
-- **핵심 자산(Crown Jewel) 보호**: `3/3` (`backup_store`, `ehr_db`, `hospital_ad`)
-- **오탐 조치**: `0`
+  -d '{"action_type":"isolate_host","target":"MBP-ADM-001","reason":"Wazuh EDR alert triage"}'
 ```
 
 ### Demo B: Shift-Left CI/CD Security Gate PR Comment & SARIF Upload
@@ -229,7 +224,7 @@ docker compose --profile demo-siem up --build -d
 
 ---
 
-## CLI Reference (All 10 Commands)
+## CLI Reference (All 9 Commands)
 
 | Command | Purpose | Example |
 | :--- | :--- | :--- |
@@ -237,8 +232,7 @@ docker compose --profile demo-siem up --build -d
 | `archsim predict` | Predict 13 actor cohorts & scale distribution | `.venv/bin/archsim predict examples/enterprise_saas.yaml --scale medium --threat-ratio 0.05 --override internal_employee=300` |
 | `archsim generate` | Stream & export telemetry dataset (`architecture.json`, `actors.json`, `summary.json`, `events.*`) | `.venv/bin/archsim generate examples/enterprise_saas.yaml --scale small --format ocsf --chunk-size 5000 --out ./archsim_output` |
 | `archsim replay` | Stream/replay simulated logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
-| `archsim live` | Continuous real-time streaming (`--mission`, `--aar-out`, `--duration-seconds`, `--native-formats/--no-native-formats`, `--ids-sensor/--no-ids-sensor`, `--events-per-agent-min`, `--agent-modules`, `--reset-agents`, `--purge-logs`, `--telemetry-plan-in/out`) | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515 --events-per-agent-min 60` |
-| `archsim missions` | List built-in defense Mission Lab Packs (`en`/`ko`/`ja`) | `.venv/bin/archsim missions --lang ko` |
+| `archsim live` | Continuous real-time streaming (`--duration-seconds`, `--native-formats/--no-native-formats`, `--ids-sensor/--no-ids-sensor`, `--events-per-agent-min`, `--agent-modules`, `--reset-agents`, `--purge-logs`, `--telemetry-plan-in/out`) | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515 --events-per-agent-min 60` |
 | `archsim audit` | Shift-Left CI/CD architecture & attack-path audit (`markdown`, `sarif`, `json`) | `.venv/bin/archsim audit examples/aws_infra.tf --format sarif --fail-on high --no-llm` |
 | `archsim rules` | Generate topology- & scenario-tailored **Wazuh Custom Rules XML** and **Sigma YAML** | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --parent-rule-id 100500 --out ./rules_out --no-llm` |
 | `archsim catalog` | List scale presets (`tiny`–`enterprise`) and 11 built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
@@ -260,9 +254,12 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | `POST /api/v1/topology/generate` | Generate & verify a YAML topology from natural language (rule or LLM harness) |
 | `POST /api/v1/topology/review` | Run deterministic `T-INV` + optional Purple-Team LLM architecture security review |
 | `POST /api/v1/topology/refine` | Partially modify an existing topology YAML with natural-language instructions |
-| `POST /api/v1/scenarios/compile` | Validate YAML custom attack DSL or compile NL attack prompt (Best-of-N + 50/50 hybrid score) |
+| `POST /api/v1/scenarios/compile` | Validate YAML custom attack DSL or compile NL attack prompt (`balanced`/`deep` parallel Best-of-N + 30/70 Rubric/LLM Judge + Critique-Polish Refine + Attack Tree + Detection Coverage + STIX 2.1 Attack Flow v2) |
 | `POST /api/v1/scenarios/refine` | Partially modify an existing custom scenario YAML with natural-language instructions |
 | `POST /api/v1/scenarios/compatibility` | Check scenario-to-topology compatibility and generate Auto-Adapt remapping |
+| `POST /api/v1/cti/analyze` | Extract CVEs/MITRE TTPs/products from raw CTI advisory text and map onto active topology assets |
+| `POST /api/v1/threat-model/analyze` | Run DFD Trust Boundaries, STRIDE, NIST SP 800-207 Zero-Trust, Blast Radius, and ADTree (`optimal_cut_set`) analysis |
+| `POST /api/v1/threat-model/what-if` | Simulate hardening selected Attack-Defense Tree cut-set nodes and return residual risk % |
 | `POST /api/v1/telemetry-plan/generate` | Generate inspectable/editable LLM log traffic candidates (`TelemetryPlan`) |
 | `POST /api/v1/predict` | Predict actor cohorts, fleet sizing, and sampled `MockActor` profiles |
 | `POST /api/v1/simulate` | Run Best-of-N simulation and return summary, cohorts, campaigns, scores, `telemetry_plan`, and events |
@@ -271,9 +268,9 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | `POST /api/v1/replay` | Stream simulated telemetry directly into Syslog UDP/TCP, Splunk HEC, or OpenSearch |
 | `POST /api/v1/audit` | Run Shift-Left security & attack-path audit (`json`, `markdown`, `sarif`, IaC fix snippets) |
 | `POST /api/v1/rules/generate` | Generate topology- & scenario-tailored Wazuh Custom Rules XML & Sigma YAML |
-| `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `missions`, `missions/start`, `aar`, `inject`, `reinject`, `drill/start`, `drill/stop`, `actions`, `actions/revoke`, `answer-key`, `wazuh/test`, `wazuh/storage`, `wazuh/cleanup`) |
+| `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `inject`, `reinject`, `drill/start`, `drill/stop`, `actions`, `actions/revoke`, `answer-key`, `wazuh/test`, `wazuh/storage`, `wazuh/cleanup`) |
 | `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, and persistent local config (`0600`) |
-| `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies, custom scenarios, and persistent AAR history/personal bests (`/aar-history`, `~/.archsim/workspace/`) |
+| `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies and custom scenarios (`~/.archsim/workspace/`) |
 
 Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 

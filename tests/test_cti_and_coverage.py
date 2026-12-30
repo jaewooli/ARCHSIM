@@ -170,3 +170,115 @@ def test_detection_coverage_and_compile_payload() -> None:
     data = r.json()
     assert "detection_coverage" in data
     assert data["detection_coverage"]["total_steps"] >= 1
+
+
+def test_cti_helpers_and_edge_cases() -> None:
+    import pytest
+
+    from archsim.cti_analyzer import _infer_threat_group, _sanitize_no_leak_text
+    from archsim.llm import LLMConfig, LLMError, OpenAICompatibleLLMClient
+    from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdge, NetworkZone
+
+    # _sanitize_no_leak_text
+    assert _sanitize_no_leak_text("The attacker and attackers moved", "fb") == "The adversary and adversaries moved"
+    assert _sanitize_no_leak_text("   ", "fallback_val") == "fallback_val"
+    assert _sanitize_no_leak_text("benign", "fb", max_len=3) == "ben"
+    assert _sanitize_no_leak_text("threat_actor marker", "safe_fb") == "safe_fb"
+
+    # _infer_threat_group
+    assert _infer_threat_group("eks container escape via runc") == "teamtnt"
+    assert _infer_threat_group("okta mfa push fatigue") == "scattered_spider"
+    assert _infer_threat_group("lockbit ransomware using vssadmin") == "lockbit"
+    assert _infer_threat_group("github actions ci/cd supply chain") == "lazarus"
+    assert _infer_threat_group("unrelated legacy printer bug") is None
+
+    # Short input validation
+    ent = _load_enterprise_spec()
+    with pytest.raises(ValueError, match="at least 5 characters"):
+        analyze_cti_text("hi", ent, use_llm=False)
+
+    # Direct CVE match, Vendor match, and unmatched_products
+    custom_spec = ArchitectureSpec(
+        name="CTIMatchSpec",
+        components=[
+            InfraComponent(
+                id="web_vuln",
+                name="Web Node",
+                type=AssetType.WEB_APP,
+                zone=NetworkZone.DMZ,
+                vendor="nginx",
+                exposure="public",
+                vulnerabilities=["CVE-2024-99999"],
+            ),
+            InfraComponent(
+                id="db_vendor",
+                name="DB Node",
+                type=AssetType.DATABASE,
+                zone=NetworkZone.DATA,
+                vendor="postgresql",
+                exposure="restricted",
+            ),
+        ],
+        edges=[InfraEdge(source="web_vuln", target="db_vendor", protocol="tcp/5432", allowed_ports=[5432])],
+    )
+    res_match = analyze_cti_text(
+        "Advisory covers CVE-2024-99999 on postgresql deployments alongside Redis and Active Directory clusters.",
+        custom_spec,
+        use_llm=False,
+        lang="en",
+    )
+    reasons = {m["id"]: m["match_reason"] for m in res_match["matched_components"]}
+    assert reasons["web_vuln"].startswith("CVE match:")
+    assert reasons["db_vendor"].startswith("Vendor match:")
+    assert "Cache / Redis" in res_match["unmatched_products"]
+    assert "Active Directory" in res_match["unmatched_products"]
+
+    # Zero-match fallback summaries in EN and KO
+    res_en_empty = analyze_cti_text("Notice about obscure mainframe CVE-2025-11111.", custom_spec, use_llm=False, lang="en")
+    assert "no direct asset match found" in res_en_empty["impact_summary"]
+    res_ko_empty = analyze_cti_text("Notice about obscure mainframe CVE-2025-11111.", custom_spec, use_llm=False, lang="ko")
+    assert "직접 일치하는 토폴로지 자산이 없어" in res_ko_empty["impact_summary"]
+
+    # LLM-backed path: leak sanitization, threat group validation, closed-world component filtering
+    class _MockCTIClient(OpenAICompatibleLLMClient):
+        def __init__(self, fail: bool = False) -> None:
+            self.cfg = LLMConfig(base_url="http://localhost:0/v1", api_key="test", model="mock")
+            self.fail = fail
+
+        def complete_json(self, system_prompt: str, user_prompt: str) -> dict:
+            if self.fail:
+                raise LLMError("mock error")
+            return {
+                "title": "Attacker Exploits CVE-2024-99999",
+                "impact_summary": "The attackers pivot from web_vuln into db_vendor.",
+                "synthesized_prompt": "Emulate attacker hitting web_vuln then db_vendor",
+                "recommended_threat_group": "scattered_spider",
+                "mapped_component_ids": ["web_vuln", "db_vendor", "nonexistent_node"],
+            }
+
+    res_llm = analyze_cti_text(
+        "CVE-2024-99999 campaign targeting web_vuln",
+        custom_spec,
+        use_llm=True,
+        lang="en",
+        llm_client=_MockCTIClient(fail=False),
+    )
+    assert res_llm["used_llm"] is True
+    assert "attacker" not in res_llm["title"].lower()
+    assert "adversary" in res_llm["title"].lower()
+    assert "attacker" not in res_llm["synthesized_prompt"].lower()
+    assert res_llm["recommended_threat_group"] == "scattered_spider"
+    mapped_ids = {m["id"] for m in res_llm["matched_components"]}
+    assert "web_vuln" in mapped_ids
+    assert "db_vendor" in mapped_ids
+    assert "nonexistent_node" not in mapped_ids
+
+    # LLMError graceful fallback
+    res_fb = analyze_cti_text(
+        "CVE-2024-99999 campaign targeting web_vuln",
+        custom_spec,
+        use_llm=True,
+        lang="en",
+        llm_client=_MockCTIClient(fail=True),
+    )
+    assert res_fb["used_llm"] is False
