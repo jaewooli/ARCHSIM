@@ -442,25 +442,27 @@ def _infer_missing_movement_fields(
         details.setdefault("session_id", "{session_id}")
         src_comp = comp_by_id.get(src or "")
         dst_comp = comp_by_id.get(dst or "")
-        if (
-            src_comp is not None
-            and src_comp.exposure != "public"
-            and src_comp.zone not in (NetworkZone.INTERNET, NetworkZone.DMZ)
+        is_identity_control = src_comp is not None and src_comp.type in (
+            AssetType.IAM,
+            AssetType.IDP_SSO,
+            AssetType.SECRETS_MANAGER,
+        )
+        if src_comp is not None and (
+            (is_identity_control and last_internal_ip is not None)
+            or (src_comp.exposure != "public" and src_comp.zone not in (NetworkZone.INTERNET, NetworkZone.DMZ))
         ):
             raw_ip = str(details.get("src_ip") or "").strip()
             if not raw_ip or raw_ip == "{client_ip}" or (not raw_ip.startswith("{") and not _is_private_ip(raw_ip)):
-                if src_comp.type in (AssetType.IAM, AssetType.IDP_SSO, AssetType.SECRETS_MANAGER) and last_internal_ip:
+                if is_identity_control and last_internal_ip:
+                    chosen_ip = last_internal_ip
+                elif last_internal_ip and src_comp.id == prev_target:
                     chosen_ip = last_internal_ip
                 elif src_comp.ip_address and _is_private_ip(src_comp.ip_address):
                     chosen_ip = src_comp.ip_address
                 else:
                     chosen_ip = last_internal_ip or "10.30.0.10"
                 details["src_ip"] = chosen_ip
-            if _is_private_ip(str(details["src_ip"])) and src_comp.type not in (
-                AssetType.IAM,
-                AssetType.IDP_SSO,
-                AssetType.SECRETS_MANAGER,
-            ):
+            if _is_private_ip(str(details["src_ip"])) and not is_identity_control:
                 last_internal_ip = str(details["src_ip"])
         else:
             details.setdefault("src_ip", "{client_ip}")
@@ -477,11 +479,16 @@ def _infer_missing_movement_fields(
                 AssetType.DATABASE,
                 AssetType.OBJECT_STORAGE,
             )
-            and dst_comp.ip_address
-            and _is_private_ip(dst_comp.ip_address)
             and last_internal_ip is None
         ):
-            last_internal_ip = dst_comp.ip_address
+            if (
+                src_comp is not None
+                and src_comp.type == AssetType.EMAIL_GATEWAY
+                and _is_private_ip(str(details.get("src_ip") or ""))
+            ):
+                last_internal_ip = str(details["src_ip"])
+            elif dst_comp.ip_address and _is_private_ip(dst_comp.ip_address):
+                last_internal_ip = dst_comp.ip_address
 
         out.append(
             st.model_copy(

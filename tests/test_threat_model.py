@@ -1043,3 +1043,104 @@ def test_raw_vs_healed_triage_scoring() -> None:
     assert t_as_raw.points > t_with_raw.points
     assert "auto-filled" in t_with_raw.explanation
     assert "auto-filled" not in t_as_raw.explanation
+
+
+def test_internal_src_ip_preserved_across_public_idp_saas_hop() -> None:
+    from archsim.models import ActorCategory, LogSourceType
+    from archsim.simulator.dsl import CustomScenarioStep, _infer_missing_movement_fields
+
+    ent = _load_enterprise()
+
+    # 1. Phishing -> corporate_workstations -> public corp_okta -> aws_iam -> prod_s3 preserves workstation IP
+    steps_phish = [
+        CustomScenarioStep(
+            source_component="external",
+            target_component="corp_email",
+            log_source=LogSourceType.EMAIL_SECURITY,
+            mitre_tactic="Initial Access",
+            mitre_technique="T1566.001",
+            event_type="phish_deliver",
+            action="deliver",
+            outcome="alert",
+            details={"src_ip": "{client_ip}"},
+        ),
+        CustomScenarioStep(
+            source_component="corp_email",
+            target_component="corporate_workstations",
+            log_source=LogSourceType.EDR_NETWORK,
+            mitre_tactic="Execution",
+            mitre_technique="T1059",
+            event_type="ws_exec",
+            action="exec",
+            outcome="alert",
+            details={"src_ip": "10.10.14.87"},
+        ),
+        CustomScenarioStep(
+            source_component="corporate_workstations",
+            target_component="corp_okta",
+            log_source=LogSourceType.IDP_AUTH,
+            mitre_tactic="Credential Access",
+            mitre_technique="T1621",
+            event_type="okta_mfa_push",
+            action="mfa_approve",
+            outcome="success",
+            details={"src_ip": "{client_ip}"},
+        ),
+        CustomScenarioStep(
+            source_component="corp_okta",
+            target_component="aws_iam",
+            log_source=LogSourceType.IAM_AUDIT,
+            mitre_tactic="Lateral Movement",
+            mitre_technique="T1078.004",
+            event_type="saml_assume",
+            action="sts:AssumeRoleWithSAML",
+            outcome="success",
+            details={"src_ip": "{client_ip}"},
+        ),
+        CustomScenarioStep(
+            source_component="aws_iam",
+            target_component="prod_s3",
+            log_source=LogSourceType.STORAGE_ACCESS,
+            mitre_tactic="Exfiltration",
+            mitre_technique="T1530",
+            event_type="s3_exfil",
+            action="s3:GetObject",
+            outcome="success",
+            details={"src_ip": "{client_ip}"},
+        ),
+    ]
+    norm = _infer_missing_movement_fields(steps_phish, ent, actor_category=ActorCategory.EXTERNAL_ATTACKER)
+    assert norm[0].details["src_ip"] == "{client_ip}"
+    assert norm[1].details["src_ip"] == "10.10.14.87"
+    assert norm[2].details["src_ip"] == "10.10.14.87"
+    assert norm[3].details["src_ip"] == "10.10.14.87"
+    assert norm[4].details["src_ip"] == "10.10.14.87"
+
+    # 2. Direct external -> corp_okta -> aws_iam (NO prior internal workstation) keeps {client_ip}
+    steps_ext = [
+        CustomScenarioStep(
+            source_component="external",
+            target_component="corp_okta",
+            log_source=LogSourceType.IDP_AUTH,
+            mitre_tactic="Initial Access",
+            mitre_technique="T1078",
+            event_type="okta_login",
+            action="login",
+            outcome="success",
+            details={"src_ip": "{client_ip}"},
+        ),
+        CustomScenarioStep(
+            source_component="corp_okta",
+            target_component="aws_iam",
+            log_source=LogSourceType.IAM_AUDIT,
+            mitre_tactic="Lateral Movement",
+            mitre_technique="T1078.004",
+            event_type="saml_assume",
+            action="sts:AssumeRoleWithSAML",
+            outcome="success",
+            details={"src_ip": "{client_ip}"},
+        ),
+    ]
+    norm_ext = _infer_missing_movement_fields(steps_ext, ent, actor_category=ActorCategory.EXTERNAL_ATTACKER)
+    assert norm_ext[0].details["src_ip"] == "{client_ip}"
+    assert norm_ext[1].details["src_ip"] == "{client_ip}"

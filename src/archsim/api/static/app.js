@@ -2806,6 +2806,92 @@
         setTimeout(() => { btn.textContent = prev; }, 1400);
       }
     });
+
+    document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const lang = btn.getAttribute('data-lang');
+        if (lang) applyLanguage(lang, true);
+      });
+    });
+
+    if ($('btn-dismiss-error')) {
+      $('btn-dismiss-error').addEventListener('click', () => {
+        clearError();
+      });
+    }
+
+    if ($('btn-mitre-inspect')) {
+      $('btn-mitre-inspect').addEventListener('click', () => {
+        const techId = (($('mitre-detail-id') && $('mitre-detail-id').textContent) || '').trim();
+        if ($('filter-nature')) $('filter-nature').value = 'malicious';
+        if ($('filter-search')) $('filter-search').value = techId && techId !== 'T0000' ? techId : '';
+        renderEventTable();
+        switchView('events');
+      });
+    }
+
+    if ($('btn-ollama-refresh')) {
+      $('btn-ollama-refresh').addEventListener('click', () => {
+        refreshOllamaModelsList();
+      });
+    }
+
+    if ($('btn-replay-flow')) {
+      $('btn-replay-flow').addEventListener('click', () => {
+        const isPlaying = state.pbTimer !== null || (state.pbSteps.length > 0 && !state.pbPaused);
+        if (isPlaying) stopTopologyFlowAnimation(true);
+        else playTopologyFlowAnimation();
+      });
+    }
+
+    const pauseTopoPlayback = () => {
+      state.pbPaused = true;
+      if (state.pbTimer !== null) {
+        clearTimeout(state.pbTimer);
+        state.pbTimer = null;
+      }
+      const pBtn = $('btn-pb-pause');
+      if (pBtn) pBtn.innerHTML = '&#9654;';
+    };
+
+    if ($('btn-pb-pause')) {
+      $('btn-pb-pause').addEventListener('click', () => {
+        if (!state.pbSteps || state.pbSteps.length === 0) return;
+        if (!state.pbPaused) {
+          pauseTopoPlayback();
+        } else {
+          state.pbPaused = false;
+          const pBtn = $('btn-pb-pause');
+          if (pBtn) pBtn.innerHTML = '&#9208;';
+          if (state.pbIdx >= state.pbSteps.length - 1) {
+            renderPlaybackUpToStep(0, true);
+          }
+          scheduleNextPlaybackStep();
+        }
+      });
+    }
+
+    if ($('btn-pb-prev')) {
+      $('btn-pb-prev').addEventListener('click', () => {
+        if (!state.pbSteps || state.pbSteps.length === 0) return;
+        pauseTopoPlayback();
+        renderPlaybackUpToStep(Math.max(0, state.pbIdx - 1), false);
+      });
+    }
+
+    if ($('btn-pb-next')) {
+      $('btn-pb-next').addEventListener('click', () => {
+        if (!state.pbSteps || state.pbSteps.length === 0) return;
+        pauseTopoPlayback();
+        renderPlaybackUpToStep(Math.min(state.pbSteps.length - 1, state.pbIdx + 1), true);
+      });
+    }
+
+    if ($('btn-pb-close')) {
+      $('btn-pb-close').addEventListener('click', () => {
+        stopTopologyFlowAnimation(true);
+      });
+    }
   }
 
   function updateScenarioBadge() {
@@ -2841,7 +2927,6 @@
       } else {
         const navLang = (navigator.language || 'en').toLowerCase();
         if (navLang.startsWith('ko')) state.lang = 'ko';
-        else if (navLang.startsWith('ja')) state.lang = 'ja';
         else state.lang = 'en';
       }
     } catch (_) {
