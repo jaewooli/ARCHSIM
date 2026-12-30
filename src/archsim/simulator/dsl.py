@@ -786,7 +786,13 @@ def build_attack_path_scenario(
             vector_desc = f"Entry exploit ({proto}/{port})"
         else:
             vector_desc = f"{proto}/{port} pivot ({act})"
-        mtype_val = (
+        mtype_val: Literal[
+            "initial_access",
+            "vertical_escalation",
+            "horizontal_lateral",
+            "objective_impact",
+            "defense_evasion",
+        ] = (
             "initial_access"
             if is_first
             else ("objective_impact" if is_last else ("vertical_escalation" if prev_edge and prev_edge.edge_type == "identity_trust" else "horizontal_lateral"))
@@ -1602,7 +1608,7 @@ def _build_llm_scenario_context(cleaned_prompt: str, spec: ArchitectureSpec) -> 
     attack_tree = build_attack_tree(spec, objective=cleaned_prompt, max_branches=5)
     attack_paths_hint = []
     for raw_path in find_attack_paths(topo_ctx, max_hops=5, include_internal=True)[:8]:
-        hop_ids = []
+        hop_ids: list[str] = []
         for item in raw_path:
             node = item[0] if isinstance(item, tuple) else item
             nid = node.id if hasattr(node, "id") else str(node)

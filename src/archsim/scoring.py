@@ -185,7 +185,7 @@ def score_scenario_candidate(
     )
 
     # Axis 3: Movement Vector Specificity (explicit source -> target + vertical/horizontal vector)
-    vec_hits = 0
+    vec_hits = 0.0
     for s in steps:
         has_mtype = bool(getattr(s, "movement_type", None))
         has_vec = len(str(getattr(s, "movement_vector", "") or "").strip()) >= 4
@@ -232,7 +232,7 @@ def score_scenario_candidate(
             or (src_comp is not None and src_comp.zone in (NetworkZone.DMZ, NetworkZone.INTERNET))
             or (dst_comp is not None and dst_comp.zone in (NetworkZone.DMZ, NetworkZone.INTERNET))
         )
-        actor_keys = ("user", "role_arn", "access_key_id", "stolen_token")
+        actor_keys: tuple[str, ...] = ("user", "role_arn", "access_key_id", "stolen_token")
         if is_ext_perimeter:
             actor_keys = actor_keys + ("user_agent", "http_method")
         if any(k in d for k in actor_keys):

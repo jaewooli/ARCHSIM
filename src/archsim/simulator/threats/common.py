@@ -18,6 +18,7 @@ from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
     from archsim.llm_content import TelemetryPlan
+    from archsim.models import InfraComponent
 
 _PHISH_SUBJECTS_BY_INDUSTRY: dict[str, str] = {
     "healthcare": "URGENT: Clinical Portal Credential Verification Required",
@@ -276,6 +277,7 @@ def _make_event(
     target_component_override: str | None = None,
 ) -> SecurityEvent:
     override_comp = topo.by_id.get(target_component_override or "") if target_component_override else None
+    comp: InfraComponent | None
     if override_comp is not None and source in override_comp.log_sources:
         ep_inst = topo.pick_instance(override_comp, affinity_key=actor.actor_id)
         comp = override_comp
