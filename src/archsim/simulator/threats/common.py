@@ -273,18 +273,28 @@ def _make_event(
     src_ip_override: str | None = None,
     username_override: str | None = None,
     preferred_asset_types: tuple[AssetType, ...] = (),
+    target_component_override: str | None = None,
 ) -> SecurityEvent:
-    comp, vendor, dst_comp, resolved_ip = topo.resolve_threat_target(
-        source,
-        fallback_vendor,
-        fallback_comp,
-        fallback_dst_ip,
-        preferred_asset_types=preferred_asset_types,
-        affinity_key=actor.actor_id,
-    )
+    override_comp = topo.by_id.get(target_component_override or "") if target_component_override else None
+    if override_comp is not None and source in override_comp.log_sources:
+        ep_inst = topo.pick_instance(override_comp, affinity_key=actor.actor_id)
+        comp = override_comp
+        vendor = override_comp.vendor
+        dst_comp = override_comp.id
+        resolved_ip = ep_inst.ip_address
+    else:
+        comp, vendor, dst_comp, resolved_ip = topo.resolve_threat_target(
+            source,
+            fallback_vendor,
+            fallback_comp,
+            fallback_dst_ip,
+            preferred_asset_types=preferred_asset_types,
+            affinity_key=actor.actor_id,
+        )
     dst_ip = dst_ip_override if dst_ip_override is not None else resolved_ip
     ep_meta = _endpoint_meta(actor) if source.value.startswith("edr_") else {}
     enriched_details = {**details, **ep_meta, **topo.component_context_details(comp, resolved_ip=dst_ip)}
+    enriched_details.setdefault("session_id", f"sess-{correlation_id[-8:]}")
     eid = hashlib.sha256(f"{correlation_id}:{step}:{ts.isoformat()}".encode()).hexdigest()[:20]
     return SecurityEvent(
         event_id=eid,

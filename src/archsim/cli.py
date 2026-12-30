@@ -915,12 +915,80 @@ def cmd_live(
 @app.command("missions")
 def cmd_missions(
     lang: str = typer.Option("en", "--lang", help="Display language: en, ko, or ja."),
+    export_id: str | None = typer.Option(
+        None,
+        "--export",
+        help="Export a built-in or custom Mission Pack as portable YAML.",
+    ),
+    out: Path | None = typer.Option(
+        None,
+        "--out",
+        "-o",
+        help="Output file path when using --export.",
+    ),
+    import_file: Path | None = typer.Option(
+        None,
+        "--import-file",
+        help="Import and save a custom Mission Pack YAML file.",
+    ),
+    delete_id: str | None = typer.Option(
+        None,
+        "--delete",
+        help="Delete a saved custom Mission Pack by mission_id.",
+    ),
 ) -> None:
-    """List built-in defense Mission Lab Packs for guided Wazuh/SIEM training."""
-    from archsim.missions import list_missions
+    """List, export, import, or delete defense Mission Lab Packs for guided Wazuh/SIEM training."""
+    from archsim.missions import (
+        delete_custom_mission,
+        export_mission_yaml,
+        import_mission_yaml,
+        list_missions,
+    )
+
+    if import_file is not None:
+        if not import_file.exists():
+            console.print(f"[bold red]Mission Import Error:[/bold red] File not found: {import_file}")
+            raise typer.Exit(code=1)
+        try:
+            pack = import_mission_yaml(import_file.read_text(encoding="utf-8"), save=True, overwrite=True)
+        except ValueError as exc:
+            console.print(f"[bold red]Mission Import Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        console.print(
+            f"[bold green]Imported custom mission:[/bold green] {pack.mission_id} "
+            f"({len(pack.stages)} stage(s), difficulty={pack.difficulty})"
+        )
+        return
+
+    if delete_id is not None:
+        try:
+            deleted = delete_custom_mission(delete_id)
+        except ValueError as exc:
+            console.print(f"[bold red]Mission Delete Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        if not deleted:
+            console.print(f"[bold red]Mission Delete Error:[/bold red] Custom mission '{delete_id}' not found.")
+            raise typer.Exit(code=1)
+        console.print(f"[bold green]Deleted custom mission:[/bold green] {delete_id}")
+        return
+
+    if export_id is not None:
+        try:
+            yaml_text = export_mission_yaml(export_id)
+        except ValueError as exc:
+            console.print(f"[bold red]Mission Export Error:[/bold red] {exc}")
+            raise typer.Exit(code=1) from exc
+        if out is not None:
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_text(yaml_text, encoding="utf-8")
+            console.print(f"[bold green]Exported mission '{export_id}'[/bold green] -> {out}")
+        else:
+            typer.echo(yaml_text.rstrip("\n"))
+        return
 
     table = Table(title="ArchSim Defense Mission Lab Packs")
     table.add_column("Mission ID", style="cyan", no_wrap=True)
+    table.add_column("Source", no_wrap=True)
     table.add_column("Difficulty")
     table.add_column("Industry")
     table.add_column("Stages", justify="right")
@@ -929,6 +997,7 @@ def cmd_missions(
     for m in list_missions(lang=lang):
         table.add_row(
             m["mission_id"],
+            "custom" if m.get("is_custom") else "built-in",
             m["difficulty"],
             m["industry"],
             str(m["stage_count"]),

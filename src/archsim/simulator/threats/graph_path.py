@@ -22,7 +22,7 @@ from archsim.simulator.threats.common import _make_event
 if TYPE_CHECKING:
     from archsim.llm_content import TelemetryPlan
 
-_ENTRY_TYPES: frozenset[AssetType] = frozenset(
+_PERIMETER_ENTRY_TYPES: frozenset[AssetType] = frozenset(
     {
         AssetType.FIREWALL,
         AssetType.WAF,
@@ -34,6 +34,18 @@ _ENTRY_TYPES: frozenset[AssetType] = frozenset(
         AssetType.WEB_APP,
     }
 )
+
+_INTERNAL_ENTRY_TYPES: frozenset[AssetType] = frozenset(
+    {
+        AssetType.EMAIL_GATEWAY,
+        AssetType.WORKSTATION,
+        AssetType.IDP_SSO,
+        AssetType.GIT_REPO,
+        AssetType.CICD,
+    }
+)
+
+_ENTRY_TYPES: frozenset[AssetType] = _PERIMETER_ENTRY_TYPES | _INTERNAL_ENTRY_TYPES
 
 _HIGH_VALUE_GOALS: frozenset[AssetType] = frozenset(
     {
@@ -104,49 +116,100 @@ def find_attack_paths(
     topo: TopologyContext,
     *,
     max_hops: int = 5,
+    include_internal: bool = False,
 ) -> list[list[tuple[InfraComponent, InfraEdge | None]]]:
-    """Discover real multi-hop attack paths over topology edges from entrypoints to high-value assets."""
+    """Discover real multi-hop attack paths across perimeter (and optionally internal/identity/supply-chain) edges."""
+    allowed_entries = _ENTRY_TYPES if include_internal else _PERIMETER_ENTRY_TYPES
     entrypoints = [
         c
         for c in topo.spec.components
         if c.log_sources
-        and (c.exposure == "public" or c.zone == NetworkZone.DMZ or c.type in _ENTRY_TYPES)
+        and (
+            c.type in allowed_entries
+            or (
+                (c.exposure == "public" or c.zone == NetworkZone.DMZ)
+                and (include_internal or c.type != AssetType.IDP_SSO)
+            )
+        )
     ]
     if not entrypoints:
         entrypoints = [c for c in topo.spec.components if c.log_sources]
 
+    # Build adjacency map including ONLY realistic pull/delivery inversion edges
+    # (e.g. poisoned ECR image pulled by K8s, phishing lure fetched from Email GW by Workstation).
+    adj: dict[str, list[tuple[str, InfraEdge]]] = {}
+    for edge in topo.spec.edges:
+        src_c = topo.by_id.get(edge.source)
+        dst_c = topo.by_id.get(edge.target)
+        if src_c is None or dst_c is None:
+            continue
+        adj.setdefault(edge.source, []).append((edge.target, edge))
+        if include_internal and (
+            (src_c.type == AssetType.KUBERNETES and dst_c.type == AssetType.CONTAINER_REGISTRY)
+            or (src_c.type == AssetType.WORKSTATION and dst_c.type == AssetType.EMAIL_GATEWAY)
+        ):
+            rev_edge = edge.model_copy(
+                update={
+                    "source": edge.target,
+                    "target": edge.source,
+                    "description": f"Reverse delivery/pull path: {edge.target} -> {edge.source}",
+                }
+            )
+            adj.setdefault(edge.target, []).append((edge.source, rev_edge))
+
     discovered: list[list[tuple[InfraComponent, InfraEdge | None]]] = []
+    seen_tuples: set[tuple[str, ...]] = set()
+    max_per_start = 3 if include_internal else 12
+    max_total = 18 if include_internal else 12
+
     for start in entrypoints:
         queue: deque[list[tuple[InfraComponent, InfraEdge | None]]] = deque([[(start, None)]])
         visited_states: set[str] = {start.id}
-        while queue:
+        per_start_found = 0
+        while queue and per_start_found < max_per_start and len(discovered) < max_total:
             path = queue.popleft()
             curr_comp = path[-1][0]
             if len(path) >= 2 and curr_comp.type in _HIGH_VALUE_GOALS:
-                discovered.append(path)
-                if len(discovered) >= 12:
-                    break
+                key = tuple(p[0].id for p in path)
+                if key not in seen_tuples:
+                    seen_tuples.add(key)
+                    discovered.append(path)
+                    per_start_found += 1
+                    if per_start_found >= max_per_start or len(discovered) >= max_total:
+                        break
             if len(path) >= max_hops:
                 continue
-            for edge in topo.outgoing_edges.get(curr_comp.id, []):
-                nxt = topo.by_id.get(edge.target)
+            for nxt_id, edge in adj.get(curr_comp.id, []):
+                nxt = topo.by_id.get(nxt_id)
                 if nxt is None or not nxt.log_sources or nxt.id in visited_states:
                     continue
                 if any(p[0].id == nxt.id for p in path):
                     continue
                 visited_states.add(nxt.id)
                 queue.append([*path, (nxt, edge)])
-        if len(discovered) >= 12:
-            break
 
-    def _path_rank(path: list[tuple[InfraComponent, InfraEdge | None]]) -> tuple[int, int, int]:
+    def _path_rank(path: list[tuple[InfraComponent, InfraEdge | None]]) -> tuple[int, int, int, int]:
         end_type = path[-1][0].type
         is_crown = 1 if end_type in (AssetType.DATABASE, AssetType.DATA_WAREHOUSE, AssetType.OBJECT_STORAGE, AssetType.SECRETS_MANAGER) else 0
         has_policy_ports = sum(1 for _, e in path if e is not None and e.allowed_ports)
-        return (is_crown, has_policy_ports, len(path))
+        multi_hop = 1 if len(path) >= 3 else 0
+        return (is_crown, multi_hop, has_policy_ports, len(path))
 
     discovered.sort(key=_path_rank, reverse=True)
-    return discovered
+    if not include_internal:
+        return discovered
+    # Surface diverse entrypoints first so UI & LLM hints cover perimeter, identity, phishing & supply-chain.
+    diverse: list[list[tuple[InfraComponent, InfraEdge | None]]] = []
+    overflow: list[list[tuple[InfraComponent, InfraEdge | None]]] = []
+    seen_starts: set[str] = set()
+    for p in discovered:
+        sid = p[0][0].id
+        if sid not in seen_starts:
+            seen_starts.add(sid)
+            diverse.append(p)
+        else:
+            overflow.append(p)
+    return [*diverse, *overflow]
 
 
 def _pick_source_for_comp(comp: InfraComponent) -> LogSourceType:
@@ -208,6 +271,8 @@ def generate_dynamic_graph_chain(
                     "defense_control": "Security Group / NetworkPolicy",
                     "defense_reason": f"Port {disallowed} denied; only {edge.allowed_ports} permitted on {edge.source}->{edge.target}",
                 }
+                if comp.type == AssetType.CACHE:
+                    probe_details["cache_engine"] = comp.vendor or "redis"
                 probe_ev = _make_event(
                     topo,
                     actor,

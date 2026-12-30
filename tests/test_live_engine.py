@@ -543,3 +543,32 @@ def test_live_reuses_telemetry_plan_and_runs_episodes_and_gray_area() -> None:
             mgr.stop()
     finally:
         client.post("/api/v1/live/stop")
+
+
+def test_live_siem_deployment_plan_and_auto_provision() -> None:
+    client = TestClient(app_mod)
+    no_siem_yaml = (
+        "name: SimpleWeb\n"
+        "components:\n"
+        "  - id: edge-waf\n    type: waf\n    zone: dmz\n    exposure: public\n"
+        "  - id: web-app\n    type: web_app\n    zone: private_app\n    exposure: internal\n"
+        "  - id: prod-db\n    type: database\n    zone: data\n    exposure: restricted\n"
+    )
+    r_plan = client.post("/api/v1/live/siem-plan", json={"content": no_siem_yaml, "format": "topology", "lang": "ko"})
+    assert r_plan.status_code == 200, r_plan.text
+    p = r_plan.json()
+    assert p["has_siem_in_topology"] is False
+    assert p["siem_server"]["zone"] == "management"
+    assert p["siem_server"]["exposure"] == "restricted"
+    assert any(pol["method"] == "wazuh_agent" and 1514 in pol["ports"] for pol in p["network_policies"])
+    assert any(pol["method"] == "agentless_collector" and 514 in pol["ports"] for pol in p["network_policies"])
+    assert any(pol["method"] == "deny_policy" and pol["source_zone"] == "internet" for pol in p["network_policies"])
+
+    r_prov = client.post("/api/v1/live/siem-provision", json={"content": no_siem_yaml, "format": "topology", "lang": "ko"})
+    assert r_prov.status_code == 200, r_prov.text
+    prov = r_prov.json()
+    assert prov["added"] is True
+    assert prov["plan"]["has_siem_in_topology"] is True
+    siem_nodes = [c for c in prov["architecture"]["components"] if c["type"] == "siem"]
+    assert len(siem_nodes) == 1 and siem_nodes[0]["zone"] == "management" and siem_nodes[0]["exposure"] == "restricted"
+    assert any(e["target"] == siem_nodes[0]["id"] for e in prov["architecture"]["edges"])

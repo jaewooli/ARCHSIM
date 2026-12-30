@@ -122,8 +122,6 @@
     selectedBucketIdx: null,
     selectedEventIdx: null,
     selectedMitreTech: null,
-    tourActive: false,
-    tourStepIdx: 0,
     topoZoom: 1.0,
     topoTx: 0,
     topoTy: 0,
@@ -238,7 +236,6 @@
     renderSimVerifyPill(state.lastSimVerify);
     if (liveLab && liveLab.refreshLanguage) liveLab.refreshLanguage();
     if (auditView && auditView.refreshLanguage) auditView.refreshLanguage();
-    if (state.tourActive) renderTourStep();
     if (state.selectedEventIdx === null) {
       $('event-detail-pre').textContent = t('events.select_row');
     }
@@ -289,7 +286,7 @@
   }
 
   function setBusy(busy, isSimulating = false) {
-    ['btn-predict', 'btn-simulate', 'btn-download', 'btn-replay-siem'].forEach((id) => {
+    ['btn-simulate', 'btn-download'].forEach((id) => {
       const btn = $(id);
       if (btn) btn.disabled = busy;
     });
@@ -348,6 +345,7 @@
     } catch (_) {
     }
 
+    document.body.classList.remove('sidebar-open');
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.classList.toggle('active', btn.getAttribute('data-view') === viewName);
     });
@@ -528,6 +526,73 @@
         scale: scaleLabel,
         ratio: $('threat-ratio').value,
       });
+      if ($('ctx-topo-name')) {
+        $('ctx-topo-name').textContent = arch.name || 'Target';
+      }
+      if ($('ctx-topo-meta')) {
+        $('ctx-topo-meta').textContent = state.lang === 'ko'
+          ? `${scaleLabel} · ${comps.length}종 · ${totalInstances}대`
+          : `${scaleLabel} · ${comps.length} types · ${totalInstances} hosts`;
+      }
+    }
+
+    if ($('ctx-scenario-name')) {
+      const camps = state.campaigns || [];
+      let scText = '';
+      let scMeta = '';
+      if (state.customScenarioYaml) {
+        const customTitle = state.customScenarioId || (camps[0] && camps[0].scenario_name) || 'Custom Scenario';
+        scText = state.lang === 'ko' ? `[커스텀] ${customTitle}` : `[Custom] ${customTitle}`;
+      } else if (state.selectedScenarios && state.selectedScenarios.size > 0) {
+        const ids = Array.from(state.selectedScenarios);
+        const cat = state.scenarioCatalog || [];
+        const names = ids.map((id) => {
+          const found = cat.find((s) => s.id === id);
+          return found ? (found.name || id) : id;
+        });
+        scText = names.length === 1
+          ? names[0]
+          : (state.lang === 'ko' ? `${names[0]} 외 ${names.length - 1}건` : `${names[0]} +${names.length - 1}`);
+      } else if (camps.length > 0) {
+        const uniq = Array.from(new Set(camps.map((c) => c.scenario_name || c.scenario_id).filter(Boolean)));
+        const firstName = uniq[0] || 'Auto';
+        const suffix = uniq.length > 1
+          ? (state.lang === 'ko' ? ` 외 ${uniq.length - 1}건 (자동)` : ` +${uniq.length - 1} (Auto)`)
+          : (state.lang === 'ko' ? ' (자동 배정)' : ' (Auto)');
+        scText = `${firstName}${suffix}`;
+      } else {
+        scText = state.lang === 'ko' ? '자동 배정 (시나리오 실행 전)' : 'Auto-assigned (not run yet)';
+      }
+      const mitreCount = sum ? Object.keys(sum.mitre_technique_counts || {}).length : 0;
+      const malCount = sum ? (sum.malicious_events || 0) : 0;
+      scMeta = camps.length > 0
+        ? (state.lang === 'ko' ? `캠페인 ${camps.length} · MITRE ${mitreCount} · 악성 ${malCount}건` : `${camps.length} camp · ${mitreCount} MITRE · ${malCount} mal`)
+        : (state.lang === 'ko' ? `위협 비율 ${$('threat-ratio').value}%` : `Threat ${$('threat-ratio').value}%`);
+      $('ctx-scenario-name').textContent = scText;
+      if ($('ctx-scenario-meta')) $('ctx-scenario-meta').textContent = scMeta;
+    }
+
+    const wfTopo = $('wf-step-topo');
+    const wfSim = $('wf-step-sim');
+    const wfLive = $('wf-step-live');
+    if (wfTopo) {
+      const hasArch = Boolean(arch && (arch.components || []).length > 0);
+      wfTopo.classList.toggle('is-done', hasArch);
+      const subEl = $('wf-topo-sub');
+      if (subEl) subEl.textContent = hasArch ? `${arch.name || 'Ready'} (${(arch.components || []).length})` : '—';
+    }
+    if (wfSim) {
+      const hasSim = Boolean(sum && sum.total_events > 0);
+      wfSim.classList.toggle('is-done', hasSim);
+      const subEl = $('wf-sim-sub');
+      if (subEl) subEl.textContent = hasSim ? `${sum.total_events} events` : '—';
+    }
+    if (wfLive) {
+      const badgeTxt = ($('nav-badge-live') && $('nav-badge-live').textContent) || 'OFF';
+      const isLive = badgeTxt !== 'OFF';
+      wfLive.classList.toggle('is-done', isLive);
+      const subEl = $('wf-live-sub');
+      if (subEl) subEl.textContent = badgeTxt;
     }
   }
 
@@ -710,121 +775,6 @@
     renderMitreHeatmap,
   } = window.createArchSimMitre({ state, $, t, escapeHtml, TACTIC_ORDER, MITRE_TACTIC_LABELS, MITRE_TECHNIQUE_INFO });
 
-  function getTourSteps() {
-    return typeof window.ARCHSIM_TOUR_STEPS === 'function' ? window.ARCHSIM_TOUR_STEPS(state.lang) : [];
-  }
-
-  function positionTourOverlay(selector) {
-    const spotlight = $('tour-spotlight');
-    const card = $('tour-card');
-    if (!spotlight || !card) return;
-    const target = selector ? document.querySelector(selector) : null;
-    const vw = window.innerWidth;
-    const vh = window.innerHeight;
-
-    if (!target || target.offsetWidth === 0 || target.offsetHeight === 0) {
-      spotlight.style.top = '50%';
-      spotlight.style.left = '50%';
-      spotlight.style.width = '0px';
-      spotlight.style.height = '0px';
-      card.style.left = `${Math.max(16, Math.round((vw - card.offsetWidth) / 2))}px`;
-      card.style.top = `${Math.max(16, Math.round((vh - card.offsetHeight) / 2))}px`;
-      return;
-    }
-
-    const r = target.getBoundingClientRect();
-    const pad = 6;
-    const sTop = Math.max(4, r.top - pad);
-    const sLeft = Math.max(4, r.left - pad);
-    const sW = Math.min(vw - sLeft - 4, r.width + pad * 2);
-    const sH = Math.min(vh - sTop - 4, r.height + pad * 2);
-
-    spotlight.style.top = `${sTop}px`;
-    spotlight.style.left = `${sLeft}px`;
-    spotlight.style.width = `${sW}px`;
-    spotlight.style.height = `${sH}px`;
-
-    const cw = card.offsetWidth || 380;
-    const ch = card.offsetHeight || 240;
-    const gap = 14;
-    let cLeft;
-    let cTop;
-
-    if (sLeft + sW + gap + cw <= vw - 12) {
-      cLeft = sLeft + sW + gap;
-      cTop = Math.min(vh - ch - 14, Math.max(14, sTop));
-    } else if (sLeft - gap - cw >= 12) {
-      cLeft = sLeft - gap - cw;
-      cTop = Math.min(vh - ch - 14, Math.max(14, sTop));
-    } else if (sTop + sH + gap + ch <= vh - 12) {
-      cLeft = Math.min(vw - cw - 14, Math.max(14, sLeft));
-      cTop = sTop + sH + gap;
-    } else if (sTop - gap - ch >= 12) {
-      cLeft = Math.min(vw - cw - 14, Math.max(14, sLeft));
-      cTop = sTop - gap - ch;
-    } else {
-      cLeft = Math.max(14, Math.round((vw - cw) / 2));
-      cTop = Math.max(14, Math.round((vh - ch) / 2));
-    }
-
-    card.style.left = `${Math.round(cLeft)}px`;
-    card.style.top = `${Math.round(cTop)}px`;
-  }
-
-  function renderTourStep() {
-    const steps = getTourSteps();
-    const idx = Math.max(0, Math.min(steps.length - 1, state.tourStepIdx));
-    state.tourStepIdx = idx;
-    const step = steps[idx];
-
-    if (step.view && state.activeView !== step.view) {
-      switchView(step.view);
-    }
-
-    $('tour-step-badge').textContent = `STEP ${idx + 1} / ${steps.length}`;
-    $('tour-title').textContent = step.title;
-    $('tour-body').textContent = step.body;
-    $('tour-bullets').innerHTML = (step.bullets || []).map((b) => `<li>${escapeHtml(b)}</li>`).join('');
-    $('tour-dots').innerHTML = steps
-      .map((_, i) => `<button type="button" class="tour-dot${i === idx ? ' active' : ''}" data-tour-dot="${i}" aria-label="Step ${i + 1}"></button>`)
-      .join('');
-    $('tour-dots').querySelectorAll('.tour-dot').forEach((dot) => {
-      dot.addEventListener('click', () => {
-        state.tourStepIdx = parseInt(dot.getAttribute('data-tour-dot'), 10);
-        renderTourStep();
-      });
-    });
-
-    $('btn-tour-prev').disabled = idx === 0;
-    $('btn-tour-next').textContent = idx === steps.length - 1 ? t('tour.finish') : t('tour.next');
-
-    requestAnimationFrame(() => {
-      const target = step.selector ? document.querySelector(step.selector) : null;
-      if (target && target.scrollIntoView) {
-        target.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      }
-      requestAnimationFrame(() => positionTourOverlay(step.selector));
-    });
-  }
-
-  function startTour(stepIdx = 0) {
-    state.tourActive = true;
-    state.tourStepIdx = stepIdx;
-    $('tour-overlay').classList.remove('hidden');
-    renderTourStep();
-  }
-
-  function closeTour(markSeen = true) {
-    state.tourActive = false;
-    $('tour-overlay').classList.add('hidden');
-    if (markSeen) {
-      try {
-        localStorage.setItem('archsim.tour_seen', '1');
-      } catch (_) {
-      }
-    }
-  }
-
   const {
     stopSimReplay,
     getActiveSimCampaign,
@@ -873,111 +823,6 @@
 
   function toggleTheme() {
     applyTheme(state.theme === 'light' ? 'dark' : 'light', true);
-  }
-
-  function buildCommandItems() {
-    const items = [
-      { kind: 'Action', label: t('action.simulate'), run: () => runSimulation({ animate: true }) },
-      { kind: 'Action', label: t('action.predict'), run: () => runPredictOnly() },
-      { kind: 'Action', label: t('action.export'), run: () => downloadStream() },
-      { kind: 'Action', label: t('replay.modal_title'), run: () => openReplayModal() },
-      { kind: 'Action', label: state.lang === 'ko' ? 'AI 아키텍처 보안 검수' : 'AI Architecture Review', run: () => { switchView('scope'); $('btn-review-topo').click(); } },
-      { kind: 'Action', label: t('ws.save_topo'), run: () => saveTopologyToWorkspace() },
-      { kind: 'Action', label: t('help.btn_title'), run: () => startTour(0) },
-      { kind: 'Action', label: t('llm.modal_title'), run: () => openLlmModal() },
-      { kind: 'Action', label: `${t('theme.light')} / ${t('theme.dark')}`, run: () => toggleTheme() },
-      { kind: 'Lang', label: '한국어 (Korean)', run: () => applyLanguage('ko', true) },
-      { kind: 'Lang', label: 'English (EN)', run: () => applyLanguage('en', true) },
-      { kind: 'Lang', label: '日本語 (Japanese)', run: () => applyLanguage('ja', true) },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.dashboard')}`, run: () => switchView('dashboard') },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.simulation')}`, run: () => switchView('simulation') },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.live')}`, run: () => switchView('live') },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.graph')}`, run: () => switchView('graph') },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.events')}`, run: () => switchView('events') },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.mitre')}`, run: () => switchView('mitre') },
-      { kind: 'View', label: `${t('nav.group.ops')} / ${t('nav.audit')}`, run: () => switchView('audit') },
-      { kind: 'View', label: `${t('nav.group.workspace')} / ${t('nav.scope')}`, run: () => switchView('scope') },
-    ];
-    for (const ex of state.examples) {
-      items.push({
-        kind: 'Preset',
-        label: `Load ${ex.label}`,
-        run: () => {
-          $('example-select').value = ex.id;
-          $('input-format').value = ex.format;
-          $('arch-input').value = ex.content;
-          runSimulation();
-        },
-      });
-    }
-    if (state.architecture && Array.isArray(state.architecture.components)) {
-      for (const comp of state.architecture.components) {
-        items.push({
-          kind: 'Asset',
-          label: `${comp.id} (${comp.type} · ${comp.zone})`,
-          run: () => {
-            state.selectedZoneFilter = 'all';
-            state.selectedNodeId = comp.id;
-            switchView('graph');
-            renderZoneFilters();
-            renderTopology({ resetLayout: false, fit: false });
-            requestAnimationFrame(() => focusTopologyNode(comp.id));
-          },
-        });
-      }
-    }
-    return items;
-  }
-
-  function highlightCmdOption(listEl, idx) {
-    const options = Array.from(listEl.querySelectorAll('.cmd-option'));
-    if (options.length === 0) return;
-    const clamped = ((idx % options.length) + options.length) % options.length;
-    state.cmdSelectedIdx = clamped;
-    options.forEach((btn, i) => {
-      const isAct = i === clamped;
-      btn.classList.toggle('active', isAct);
-      if (isAct) btn.scrollIntoView({ block: 'nearest' });
-    });
-  }
-
-  function renderCommandList(query) {
-    const q = (query || '').trim().toLowerCase();
-    const matches = buildCommandItems()
-      .filter((item) => !q || item.label.toLowerCase().includes(q) || item.kind.toLowerCase().includes(q))
-      .slice(0, 18);
-    const list = $('cmd-palette-list');
-    state.cmdSelectedIdx = 0;
-    list.innerHTML = matches.length
-      ? matches
-          .map(
-            (m, i) => `
-            <button type="button" class="cmd-option${i === 0 ? ' active' : ''}" data-cmd-idx="${i}">
-              <span>${escapeHtml(m.label)}</span>
-              <span class="cmd-kind">${escapeHtml(m.kind)}</span>
-            </button>`
-          )
-          .join('')
-      : `<div class="muted" style="padding:10px">${escapeHtml(t('cmd.no_matches'))}</div>`;
-
-    list.querySelectorAll('.cmd-option').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const idx = parseInt(btn.getAttribute('data-cmd-idx'), 10);
-        closeCommandPalette();
-        if (matches[idx]) matches[idx].run();
-      });
-    });
-  }
-
-  function openCommandPalette() {
-    $('cmd-palette-modal').classList.remove('hidden');
-    $('cmd-palette-input').value = '';
-    renderCommandList('');
-    $('cmd-palette-input').focus();
-  }
-
-  function closeCommandPalette() {
-    $('cmd-palette-modal').classList.add('hidden');
   }
 
   async function runPredictOnly() {
@@ -1499,6 +1344,7 @@
       }
       state.lastTopoVerify = resp.verification || null;
       renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
+      renderTopologyThreatModel(resp.threat_model || null);
       if (statusEl) {
         statusEl.classList.remove('hidden', 'is-warn', 'is-err');
         const tag = resp.used_llm ? 'LLM' : 'Rule';
@@ -1653,6 +1499,9 @@
       const customTopoName = ($('topo-gen-name') && $('topo-gen-name').value.trim()) || null;
       const genScaleVal = ($('topo-gen-scale') && $('topo-gen-scale').value) || ($('scale-preset') && $('scale-preset').value) || 'tiny';
       const genPatternVal = ($('topo-gen-pattern') && $('topo-gen-pattern').value) || 'auto';
+      const blueprintIds = new Set(['aws_eks_saas', 'onprem_ad_dmz', 'fintech_segmented', 'cloud_data_platform']);
+      const genBlueprintVal = blueprintIds.has(genPatternVal) ? genPatternVal : null;
+      const genPostureVal = ($('topo-gen-posture') && $('topo-gen-posture').value) || 'realistic';
       const genCloudVal = ($('topo-gen-cloud') && $('topo-gen-cloud').value) || 'auto';
       const genDetailVal = ($('topo-gen-detail') && $('topo-gen-detail').value) || 'standard';
       const genSolutionsVal = ($('topo-gen-solutions') && $('topo-gen-solutions').value.trim()) || null;
@@ -1666,7 +1515,9 @@
           prompt,
           name: customTopoName,
           scale_preset: genScaleVal,
-          arch_pattern: genPatternVal !== 'auto' ? genPatternVal : null,
+          arch_pattern: !genBlueprintVal && genPatternVal !== 'auto' ? genPatternVal : null,
+          blueprint: genBlueprintVal,
+          security_posture: genPostureVal,
           cloud_env: genCloudVal !== 'auto' ? genCloudVal : null,
           detail_level: genDetailVal,
           solutions: genSolutionsVal,
@@ -1690,6 +1541,7 @@
       }
       state.lastTopoVerify = resp.verification || null;
       renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
+      renderTopologyThreatModel(resp.threat_model || null);
       statusEl.textContent = resp.used_llm
         ? t('scope.gen_done_llm', { comps: resp.component_count, edges: resp.edge_count })
         : t('scope.gen_done_rule', { comps: resp.component_count, edges: resp.edge_count });
@@ -1712,6 +1564,7 @@
       const autoName = customTopoName || (resp.architecture && resp.architecture.name) || prompt.slice(0, 40);
       await saveTopologyToWorkspace(autoName);
       await checkScenarioCompatibility();
+      populateAttackPathDropdown(resp.attack_paths || []);
     } catch (err) {
       statusEl.textContent = '';
       if (nextBar) nextBar.classList.add('hidden');
@@ -1722,39 +1575,516 @@
     }
   }
 
+  function populateAttackPathDropdown(paths) {
+    const sel = $('sc-gen-attack-path');
+    if (!sel) return;
+    const prev = sel.value;
+    const autoLabel = t('sc.path_auto');
+    const opts = [`<option value="">${escapeHtml(autoLabel)}</option>`];
+    (paths || []).forEach((p) => {
+      const hops = Array.isArray(p.hops) ? p.hops : [];
+      if (hops.length < 2) return;
+      const val = hops.join('|');
+      const chokeTag = p.choke_point ? ` [choke: ${p.choke_point}]` : '';
+      opts.push(`<option value="${escapeHtml(val)}">${escapeHtml(hops.join(' → ') + chokeTag)}</option>`);
+    });
+    sel.innerHTML = opts.join('');
+    if (prev && Array.from(sel.options).some((o) => o.value === prev)) sel.value = prev;
+  }
+
+  function renderTopologyThreatModel(tm) {
+    const box = $('topo-threat-model-box');
+    if (!box) return;
+    if (!tm || typeof tm.zero_trust_score !== 'number') {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const isKo = state.lang === 'ko';
+    const strideObj = tm.stride || {};
+    const strideBadges = ['S', 'T', 'R', 'I', 'D', 'E'].map((code) => {
+      const s = strideObj[code] || {};
+      const ok = Boolean(s.covered);
+      const lbl = isKo ? (s.label_ko || code) : (s.label || code);
+      return `<span class="badge mono" title="${escapeHtml(`${lbl}: ${s.note || ''}`)}">${ok ? '✓' : '△'} ${escapeHtml(code)}</span>`;
+    }).join(' ');
+    const dfd = tm.dfd_summary || {};
+    const dfdLine = isKo
+      ? `DFD: PEP ${dfd.pep_controls || 0} · PDP ${dfd.pdp_identity_siem || 0} · Process ${dfd.processes || 0} · DataStore ${dfd.data_stores || 0} · 신뢰경계 교차 ${tm.trust_boundary_crossings_count || 0}건`
+      : `DFD: PEP ${dfd.pep_controls || 0} · PDP ${dfd.pdp_identity_siem || 0} · Process ${dfd.processes || 0} · DataStore ${dfd.data_stores || 0} · Boundary Crossings ${tm.trust_boundary_crossings_count || 0}`;
+    const blastTop = Array.isArray(tm.blast_radius_top) ? tm.blast_radius_top.slice(0, 3) : [];
+    const blastLine = blastTop.length > 0
+      ? `${t('tm.blast_label')}: ` + blastTop.map((b) => `${b.component_id} (${b.blast_radius_pct}%, CJ ${b.crown_jewel_count})`).join(' · ')
+      : '';
+    const cjDepth = tm.crown_jewel_min_hops && typeof tm.crown_jewel_min_hops === 'object'
+      ? Object.entries(tm.crown_jewel_min_hops)
+      : [];
+    const depthLine = cjDepth.length > 0
+      ? `${t('tm.depth_label')}: ` + cjDepth.map(([cid, h]) => `${cid} ${h}h`).join(' · ')
+      : '';
+    box.classList.remove('hidden', 'is-warn', 'is-err');
+    if (tm.unmediated_crossings_count > 0 || tm.zero_trust_score < 60) box.classList.add('is-warn');
+    box.innerHTML =
+      `<div><strong>${escapeHtml(t('tm.zt_label'))}: ${escapeHtml(tm.zero_trust_score)}/100 · STRIDE ${escapeHtml(tm.stride_covered)}/${escapeHtml(tm.stride_total)}</strong></div>` +
+      `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${strideBadges}</div>` +
+      `<div class="muted mono" style="margin-top:4px;font-size:11px;">${escapeHtml(dfdLine)}</div>` +
+      (blastLine ? `<div class="muted mono" style="margin-top:2px;font-size:11px;">${escapeHtml(blastLine)}</div>` : '') +
+      (depthLine ? `<div class="muted mono" style="margin-top:2px;font-size:11px;">${escapeHtml(depthLine)}</div>` : '');
+  }
+
+  let activeHardenedCutNodes = new Set();
+
+  function renderAttackTreeBox(tree) {
+    const box = $('sc-attack-tree-box');
+    const meta = $('sc-attack-tree-meta');
+    if (!box) return;
+    if (!tree || !Array.isArray(tree.branches) || tree.branches.length === 0) {
+      if (meta) meta.textContent = '';
+      box.innerHTML = `<p class="muted" style="font-size:12px;">${escapeHtml(t('tm.empty'))}</p>`;
+      return;
+    }
+    const isKo = state.lang === 'ko';
+    const validCuts = new Set((tree.minimal_cut_sets || []).map((c) => c.component_id));
+    activeHardenedCutNodes = new Set(Array.from(activeHardenedCutNodes).filter((id) => validCuts.has(id)));
+    if (meta) {
+      meta.textContent = `${tree.root_goal} · OR ${tree.branch_count} branches`;
+    }
+
+    const totalBr = tree.branches.length;
+    const mitigatedSet = new Set();
+    const d3Applied = new Map();
+    if (activeHardenedCutNodes.size > 0) {
+      tree.branches.forEach((b) => {
+        const hops = b.hops || [];
+        if (hops.some((h) => activeHardenedCutNodes.has(h))) {
+          mitigatedSet.add(b.branch_id);
+          (b.subgoals || []).forEach((sg) => {
+            if (activeHardenedCutNodes.has(sg.component_id)) {
+              (sg.d3fend || []).forEach((d3) => d3Applied.set(d3.id, d3.name));
+            }
+          });
+        }
+      });
+    }
+    const residualPct = totalBr > 0 ? Math.round((100 * (totalBr - mitigatedSet.size)) / totalBr) : 0;
+    const reductionPct = 100 - residualPct;
+
+    const cuts = Array.isArray(tree.minimal_cut_sets) ? tree.minimal_cut_sets : [];
+    const cutHtml = cuts.length > 0
+      ? `<div style="margin-bottom:6px;font-size:11.5px;display:flex;flex-wrap:wrap;align-items:center;gap:4px;"><strong>${escapeHtml(t('tm.cut_sets'))}:</strong> ` +
+        cuts.slice(0, 4).map((c) => {
+          const isOn = activeHardenedCutNodes.has(c.component_id);
+          const d3Tag = c.d3fend_control ? ` · ${c.d3fend_control.id}` : '';
+          const styleStr = isOn
+            ? 'background:var(--accent);color:#fff;border-color:var(--accent);cursor:pointer;'
+            : 'cursor:pointer;';
+          return `<button type="button" class="badge mono" style="${styleStr}" data-cut-toggle="${escapeHtml(c.component_id)}" title="${escapeHtml((c.d3fend_control && c.d3fend_control.name) || '')}">${isOn ? '✓ ' : ''}${escapeHtml(c.component_id)} (${escapeHtml(c.coverage_pct)}%${escapeHtml(d3Tag)})</button>`;
+        }).join('') +
+        `</div>`
+      : '';
+    const optCut = tree.optimal_cut_set;
+    const optCutHtml = optCut && Array.isArray(optCut.components) && optCut.components.length > 0
+      ? `<div class="muted mono" style="margin-bottom:6px;font-size:11px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;">` +
+          `<span><strong>${isKo ? '최소 컷셋(Minimum Hitting Set)' : 'Optimal Cut Set'}:</strong> ` +
+          `{${optCut.components.map((id) => escapeHtml(id)).join(', ')}} ` +
+          `(${escapeHtml(optCut.coverage_pct)}% · ${escapeHtml(optCut.branches_disrupted)}/${escapeHtml(optCut.total_branches)})</span>` +
+          `<button type="button" class="btn btn-mini btn-secondary" data-apply-opt-cut="1">${isKo ? '100% 차단 적용' : 'Apply 100% Cut'}</button>` +
+        `</div>`
+      : '';
+    const whatIfHtml = activeHardenedCutNodes.size > 0
+      ? `<div class="verify-strip" style="margin-bottom:6px;font-size:11px;padding:5px 8px;">` +
+          `<strong>${escapeHtml(t('tm.what_if_title'))}:</strong> ` +
+          `${isKo ? `차단 ${mitigatedSet.size}/${totalBr} · 위험 감소 ${reductionPct}% · 잔여 ${residualPct}%` : `Mitigated ${mitigatedSet.size}/${totalBr} · Reduction ${reductionPct}% · Residual ${residualPct}%`}` +
+          (d3Applied.size > 0 ? `<div class="muted mono" style="margin-top:2px;">D3FEND: ${escapeHtml(Array.from(d3Applied.keys()).join(', '))}</div>` : '') +
+        `</div>`
+      : '';
+    const branchHtml = tree.branches.map((b, idx) => {
+      const isMit = mitigatedSet.has(b.branch_id);
+      const hopsStr = (b.hops || []).join(' → ');
+      const subSummary = (b.subgoals || []).map((s) => `${s.mitre_technique}[${s.stride}]`).join(' ∧ ');
+      const cardStyle = isMit
+        ? 'border:1px dashed var(--border);border-radius:6px;padding:6px 8px;margin-bottom:5px;font-size:11.5px;opacity:0.55;'
+        : 'border:1px solid var(--border);border-radius:6px;padding:6px 8px;margin-bottom:5px;font-size:11.5px;';
+      return (
+        `<div style="${cardStyle}">` +
+          `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">` +
+            `<strong>[${escapeHtml(b.branch_id)} · ${escapeHtml(b.surface)}]${isMit ? ` · ${escapeHtml(t('tm.mitigated'))}` : ''}</strong>` +
+            `<div style="display:flex;align-items:center;gap:4px;">` +
+              `<span class="badge mono">${isKo ? '경계' : 'Bounds'} ${escapeHtml(b.trust_boundaries_crossed)} · ${escapeHtml(b.overall_difficulty)}</span>` +
+              `<button type="button" class="btn btn-mini btn-secondary" data-tree-branch="${idx}">${escapeHtml(t('tm.apply_branch'))}</button>` +
+            `</div>` +
+          `</div>` +
+          `<div class="mono" style="margin-top:3px;font-size:11px;${isMit ? 'text-decoration:line-through;' : ''}">${escapeHtml(hopsStr)}</div>` +
+          `<div class="muted mono" style="margin-top:2px;font-size:10.5px;">AND: ${escapeHtml(subSummary)}</div>` +
+        `</div>`
+      );
+    }).join('');
+    box.innerHTML = cutHtml + optCutHtml + whatIfHtml + branchHtml;
+    box.querySelectorAll('[data-cut-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cid = btn.getAttribute('data-cut-toggle');
+        if (!cid) return;
+        if (activeHardenedCutNodes.has(cid)) activeHardenedCutNodes.delete(cid);
+        else activeHardenedCutNodes.add(cid);
+        renderAttackTreeBox(tree);
+      });
+    });
+    const applyOptBtn = box.querySelector('[data-apply-opt-cut]');
+    if (applyOptBtn && optCut && Array.isArray(optCut.components)) {
+      applyOptBtn.addEventListener('click', () => {
+        activeHardenedCutNodes = new Set(optCut.components);
+        renderAttackTreeBox(tree);
+      });
+    }
+    box.querySelectorAll('[data-tree-branch]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const idx = Number(btn.getAttribute('data-tree-branch'));
+        const br = tree.branches[idx];
+        if (!br) return;
+        if ($('sc-gen-prompt')) $('sc-gen-prompt').value = br.prompt_hint || '';
+        if ($('sc-gen-attack-path') && Array.isArray(br.hops) && br.hops.length >= 2) {
+          const pSel = $('sc-gen-attack-path');
+          const val = br.hops.join('|');
+          if (!Array.from(pSel.options).some((o) => o.value === val)) {
+            const opt = document.createElement('option');
+            opt.value = val;
+            opt.textContent = br.hops.join(' → ');
+            pSel.appendChild(opt);
+          }
+          pSel.value = val;
+        }
+      });
+    });
+  }
+
+  async function refreshAttackTreePanel() {
+    try {
+      const archContent = $('arch-input') ? $('arch-input').value.trim() : '';
+      if (!archContent && !state.architecture) return;
+      const resp = await apiJson('/api/v1/threat-model/analyze', {
+        method: 'POST',
+        body: JSON.stringify({
+          content: archContent || null,
+          format: $('input-format') ? $('input-format').value : 'auto',
+          architecture: archContent ? null : state.architecture,
+          objective: ($('sc-gen-prompt') && $('sc-gen-prompt').value.trim()) || null,
+          lang: state.lang,
+        }),
+      });
+      if (resp.topology_threat_model) renderTopologyThreatModel(resp.topology_threat_model);
+      if (resp.attack_tree) renderAttackTreeBox(resp.attack_tree);
+    } catch (_) {
+    }
+  }
+
+  async function refreshAttackPathOptions() {
+    try {
+      const archContent = $('arch-input') ? $('arch-input').value.trim() : '';
+      if (!archContent && !state.architecture) return;
+      const resp = await apiJson('/api/v1/topology/attack-paths', {
+        method: 'POST',
+        body: JSON.stringify({
+          content: archContent || null,
+          format: $('input-format') ? $('input-format').value : 'auto',
+          architecture: archContent ? null : state.architecture,
+          lang: state.lang,
+        }),
+      });
+      populateAttackPathDropdown(resp.attack_paths || []);
+    } catch (_) {
+    }
+  }
+
+  async function analyzeCtiAdvisory() {
+    clearError();
+    const ctiText = ($('cti-input') && $('cti-input').value.trim()) || '';
+    const statusEl = $('cti-status');
+    const resultBox = $('cti-result-box');
+    if (ctiText.length < 10) {
+      if (resultBox) {
+        resultBox.classList.remove('hidden');
+        resultBox.classList.add('is-warn');
+        resultBox.textContent = t('cti.empty_err');
+      }
+      return;
+    }
+    const btn = $('btn-cti-analyze');
+    if (btn) btn.disabled = true;
+    if (statusEl) statusEl.textContent = t('cti.analyzing');
+    try {
+      const archContent = ($('arch-input') && $('arch-input').value.trim()) || '';
+      const resp = await apiJson('/api/v1/cti/analyze', {
+        method: 'POST',
+        body: JSON.stringify({
+          cti_text: ctiText,
+          content: archContent || null,
+          format: $('input-format') ? $('input-format').value : 'auto',
+          architecture: archContent ? null : state.architecture,
+          use_llm: $('use-llm') ? $('use-llm').checked : true,
+          lang: state.lang,
+        }),
+      });
+      const cves = Array.isArray(resp.cves) ? resp.cves : [];
+      const ttps = Array.isArray(resp.mitre_techniques) ? resp.mitre_techniques : [];
+      const matched = Array.isArray(resp.matched_components) ? resp.matched_components : [];
+      const recPath = Array.isArray(resp.recommended_attack_path) ? resp.recommended_attack_path : [];
+      const tag = resp.used_llm ? 'LLM' : 'Rule';
+      if (statusEl) statusEl.textContent = `[${tag}] CVE ${cves.length} · TTP ${ttps.length} · Match ${matched.length}`;
+      if (resultBox) {
+        resultBox.classList.remove('hidden', 'is-warn', 'is-err');
+        const badges = [
+          ...cves.map((c) => `<span class="badge mono">${escapeHtml(c)}</span>`),
+          ...ttps.map((tp) => `<span class="badge mono">${escapeHtml(tp)}</span>`),
+        ].join(' ');
+        const matchedHtml = matched.length > 0
+          ? `<div style="margin-top:4px;font-size:11.5px;"><strong>${escapeHtml(t('cti.matched_assets'))}:</strong> ` +
+            matched.map((m) => `<span class="badge mono" title="${escapeHtml(m.match_reason || '')}">${escapeHtml(m.id)}</span>`).join(' ') +
+            `</div>`
+          : `<div class="muted" style="margin-top:4px;font-size:11.5px;">${escapeHtml(t('cti.no_match'))}</div>`;
+        const pathHtml = recPath.length >= 2
+          ? `<div class="muted mono" style="margin-top:4px;font-size:11px;">Path: ${escapeHtml(recPath.join(' → '))}</div>`
+          : '';
+        resultBox.innerHTML =
+          `<div><strong>${escapeHtml(resp.title || 'CTI Analysis')}</strong></div>` +
+          `<div class="muted" style="margin-top:3px;font-size:11.5px;">${escapeHtml(resp.impact_summary || '')}</div>` +
+          (badges ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${badges}</div>` : '') +
+          matchedHtml +
+          pathHtml +
+          `<div style="margin-top:6px;">` +
+            `<button type="button" class="btn btn-mini btn-primary" data-cti-apply="1">${escapeHtml(t('cti.apply_btn'))}</button>` +
+          `</div>`;
+        const applyBtn = resultBox.querySelector('[data-cti-apply]');
+        if (applyBtn) {
+          applyBtn.addEventListener('click', () => {
+            if ($('sc-gen-prompt')) $('sc-gen-prompt').value = resp.synthesized_prompt || '';
+            if ($('sc-gen-name') && resp.title) $('sc-gen-name').value = resp.title;
+            if ($('sc-gen-threat-group') && resp.recommended_threat_group) {
+              const tgSel = $('sc-gen-threat-group');
+              if (Array.from(tgSel.options).some((o) => o.value === resp.recommended_threat_group)) {
+                tgSel.value = resp.recommended_threat_group;
+              }
+            }
+            if ($('sc-gen-attack-path') && recPath.length >= 2) {
+              const pSel = $('sc-gen-attack-path');
+              const val = recPath.join('|');
+              if (!Array.from(pSel.options).some((o) => o.value === val)) {
+                const opt = document.createElement('option');
+                opt.value = val;
+                opt.textContent = recPath.join(' → ');
+                pSel.appendChild(opt);
+              }
+              pSel.value = val;
+            }
+          });
+        }
+      }
+    } catch (err) {
+      if (statusEl) statusEl.textContent = '';
+      if (resultBox) {
+        resultBox.classList.remove('hidden', 'is-warn');
+        resultBox.classList.add('is-err');
+        resultBox.textContent = err.message || String(err);
+      }
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  function renderScenarioDetectionCoverage(cov) {
+    const box = $('sc-coverage-box');
+    const previewEl = $('sc-wazuh-rules-preview');
+    if (!box) return;
+    if (!cov || !Array.isArray(cov.steps)) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      if (previewEl) {
+        previewEl.classList.add('hidden');
+        previewEl.textContent = '';
+      }
+      return;
+    }
+    const isKo = state.lang === 'ko';
+    const stepPills = cov.steps.map((s) => {
+      const icon = s.status === 'covered' ? '✓' : (s.status === 'partial' ? '△' : '✕');
+      const tip = `#${s.step} ${s.target_component || s.log_source} (${s.decoder}) · triage ${s.triage_score}/4${s.recommendation ? ` — ${s.recommendation}` : ''}`;
+      return `<span class="badge mono" title="${escapeHtml(tip)}">${icon} S${escapeHtml(s.step)} ${escapeHtml(s.mitre_technique)}</span>`;
+    }).join(' ');
+    const blindHtml = Array.isArray(cov.blind_spots) && cov.blind_spots.length > 0
+      ? `<ul style="margin:4px 0 0 16px;padding:0;font-size:11.5px;" class="muted">${cov.blind_spots.map((b) => `<li>${escapeHtml(b)}</li>`).join('')}</ul>`
+      : '';
+    box.classList.remove('hidden', 'is-warn', 'is-err');
+    if (cov.blind_spot_steps > 0) box.classList.add('is-warn');
+    box.innerHTML =
+      `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">` +
+        `<strong>${escapeHtml(t('cov.title'))}: ${escapeHtml(cov.coverage_pct)}% · ${isKo ? '트리아지' : 'Triage'} ${escapeHtml(cov.triage_readiness_pct)}%</strong>` +
+        `<div style="display:flex;gap:4px;">` +
+          `<button type="button" class="btn btn-mini btn-secondary" data-gen-sc-wazuh-rules="1">${escapeHtml(t('cov.gen_rules_btn'))}</button>` +
+          `<button type="button" class="btn btn-mini btn-secondary hidden" data-copy-sc-wazuh-rules="1">${escapeHtml(t('cov.copy_rules_btn'))}</button>` +
+        `</div>` +
+      `</div>` +
+      `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;">${stepPills}</div>` +
+      blindHtml;
+
+    const genBtn = box.querySelector('[data-gen-sc-wazuh-rules]');
+    const copyBtn = box.querySelector('[data-copy-sc-wazuh-rules]');
+    if (genBtn) {
+      genBtn.addEventListener('click', async () => {
+        if (!state.customScenarioYaml || !state.customScenarioId) return;
+        genBtn.disabled = true;
+        try {
+          const archContent = ($('arch-input') && $('arch-input').value.trim()) || '';
+          const resp = await apiJson('/api/v1/rules/generate', {
+            method: 'POST',
+            body: JSON.stringify({
+              content: archContent || null,
+              format: $('input-format') ? $('input-format').value : 'auto',
+              architecture: archContent ? null : state.architecture,
+              scenario_ids: [state.customScenarioId],
+              custom_scenarios_yaml: state.customScenarioYaml,
+              rule_format: 'wazuh',
+            }),
+          });
+          if (previewEl) {
+            previewEl.textContent = resp.wazuh_xml || '';
+            previewEl.classList.remove('hidden');
+          }
+          if (copyBtn) copyBtn.classList.remove('hidden');
+        } catch (err) {
+          showError(`Wazuh rule generation failed: ${err.message}`);
+        } finally {
+          genBtn.disabled = false;
+        }
+      });
+    }
+    if (copyBtn) {
+      copyBtn.addEventListener('click', async () => {
+        try {
+          if (previewEl && previewEl.textContent && navigator.clipboard) {
+            await navigator.clipboard.writeText(previewEl.textContent);
+            const orig = copyBtn.textContent;
+            copyBtn.textContent = t('cov.copied');
+            setTimeout(() => { copyBtn.textContent = orig; }, 1200);
+          }
+        } catch (_) {
+        }
+      });
+    }
+  }
+
+  function renderScenarioThreatFrameworks(fw) {
+    const box = $('sc-frameworks-box');
+    const previewEl = $('sc-wazuh-rules-preview');
+    if (!box) return;
+    if (!fw || !fw.diamond_model || !fw.cyber_kill_chain) {
+      box.classList.add('hidden');
+      box.innerHTML = '';
+      return;
+    }
+    const isKo = state.lang === 'ko';
+    const dm = fw.diamond_model;
+    const kc = fw.cyber_kill_chain;
+    const d3 = Array.isArray(fw.d3fend_countermeasures) ? fw.d3fend_countermeasures : [];
+    const kcPills = (kc.stages || []).map((st) => {
+      const lbl = isKo ? (st.stage_ko || st.stage) : st.stage;
+      return `<span class="badge mono">${st.covered ? '✓' : '·'} ${escapeHtml(lbl)}</span>`;
+    }).join(' ');
+    const d3Pills = d3.slice(0, 6).map((c) => (
+      `<span class="badge mono" title="${escapeHtml(c.name || '')}">${escapeHtml(c.id)}</span>`
+    )).join(' ');
+    const cjStr = (dm.victim && Array.isArray(dm.victim.crown_jewels_reached) && dm.victim.crown_jewels_reached.length > 0)
+      ? dm.victim.crown_jewels_reached.join(', ')
+      : ((dm.victim && dm.victim.final_target) || '-');
+    box.classList.remove('hidden', 'is-warn', 'is-err');
+    box.innerHTML =
+      `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">` +
+        `<strong>${escapeHtml(t('tm.fw_title'))}</strong>` +
+        `<button type="button" class="btn btn-mini btn-secondary" data-toggle-attack-flow="1">${escapeHtml(t('tm.flow_btn'))}</button>` +
+      `</div>` +
+      `<div class="muted mono" style="margin-top:4px;font-size:11px;">` +
+        `${escapeHtml(t('tm.diamond'))}: ${escapeHtml(dm.adversary)} → ${escapeHtml(cjStr)} (${(dm.capability && dm.capability.mitre_techniques ? dm.capability.mitre_techniques.length : 0)} TTPs)` +
+      `</div>` +
+      `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;"><strong>${escapeHtml(t('tm.kill_chain'))} ${escapeHtml(kc.stages_covered)}/${escapeHtml(kc.stages_total)}:</strong> ${kcPills}</div>` +
+      (d3Pills ? `<div style="margin-top:4px;display:flex;flex-wrap:wrap;gap:4px;"><strong>${escapeHtml(t('tm.d3fend'))}:</strong> ${d3Pills}</div>` : '');
+    const flowBtn = box.querySelector('[data-toggle-attack-flow]');
+    if (flowBtn && previewEl) {
+      flowBtn.addEventListener('click', () => {
+        previewEl.textContent = JSON.stringify(fw.attack_flow_v2 || {}, null, 2);
+        previewEl.classList.remove('hidden');
+      });
+    }
+  }
+
   async function generateCustomScenario() {
     clearError();
     const prompt = $('sc-gen-prompt').value.trim();
-    if (!prompt) {
+    const threatGroupVal = ($('sc-gen-threat-group') && $('sc-gen-threat-group').value) || 'auto';
+    const execModeVal = ($('sc-gen-mode') && $('sc-gen-mode').value) || 'kill_chain';
+    const qualityModeVal = ($('sc-gen-quality') && $('sc-gen-quality').value) || 'balanced';
+    const numCandsVal = execModeVal === 'atomic'
+      ? 1
+      : (qualityModeVal === 'balanced' ? 2 : 3);
+    const pathVal = ($('sc-gen-attack-path') && $('sc-gen-attack-path').value) || '';
+    const pathHops = pathVal ? pathVal.split('|').filter(Boolean) : [];
+    if (!prompt && threatGroupVal === 'auto' && pathHops.length === 0) {
       showError(t('scope.sc_gen_empty_err'));
       return;
     }
     const genBtn = $('btn-gen-scenario');
     const statusEl = $('sc-gen-status');
+    renderScenarioDetectionCoverage(null);
+    renderScenarioThreatFrameworks(null);
     genBtn.disabled = true;
     genBtn.textContent = t('scope.sc_gen_running');
     statusEl.textContent = t('scope.sc_gen_running');
+    let genProgressTimer = null;
     try {
       const archContent = $('arch-input').value.trim();
       const useLlm = $('use-llm').checked;
       const isLlmActive = Boolean(useLlm && state.health && state.health.llm_enabled);
+      if (isLlmActive) {
+        const tStartMs = Date.now();
+        const isKoP = state.lang === 'ko';
+        const tickStage = () => {
+          const sec = Math.floor((Date.now() - tStartMs) / 1000);
+          let stageLbl = '';
+          if (qualityModeVal === 'deep') {
+            if (sec < 18) stageLbl = isKoP ? '1/3 병렬 후보 생성 중 (Best-of-3)...' : '1/3 Generating 3 parallel candidates...';
+            else if (sec < 38) stageLbl = isKoP ? '2/3 Purple-Team LLM 심사 중...' : '2/3 Running Purple-Team LLM Judge...';
+            else stageLbl = isKoP ? '3/3 Critique-Polish 교정·재심사 중...' : '3/3 Critique-Polish refine & re-judge...';
+          } else {
+            if (sec < 18) stageLbl = isKoP ? '1/2 병렬 후보 생성 중 (Best-of-2)...' : '1/2 Generating 2 parallel candidates...';
+            else stageLbl = isKoP ? '2/2 Purple-Team LLM 심사·검증 중...' : '2/2 Running LLM Judge & verification...';
+          }
+          statusEl.textContent = `${stageLbl} (${sec}s)`;
+        };
+        tickStage();
+        genProgressTimer = setInterval(tickStage, 1000);
+      }
       const resp = await apiJson('/api/v1/scenarios/compile', {
         method: 'POST',
         body: JSON.stringify({
-          prompt,
+          prompt: prompt || null,
           content: archContent || null,
           format: $('input-format').value,
           architecture: archContent ? null : state.architecture,
-          num_candidates: 3,
+          num_candidates: numCandsVal,
+          quality_mode: qualityModeVal,
           attacker_profile: ($('sc-gen-attacker') && $('sc-gen-attacker').value) || 'auto',
           attack_goal: ($('sc-gen-goal') && $('sc-gen-goal').value) || 'auto',
           detail_level: ($('sc-gen-detail') && $('sc-gen-detail').value) || 'standard',
           stealth_level: ($('sc-gen-stealth') && $('sc-gen-stealth').value) || 'balanced',
+          threat_group: threatGroupVal !== 'auto' ? threatGroupVal : null,
+          execution_mode: execModeVal,
+          attack_path_hops: pathHops,
           use_llm: useLlm,
           strict_llm: isLlmActive,
           lang: state.lang,
         }),
       });
+      if (genProgressTimer !== null) {
+        clearInterval(genProgressTimer);
+        genProgressTimer = null;
+      }
       const firstSc = (resp.scenarios && resp.scenarios[0]) || null;
       state.customScenarioYaml = resp.yaml || null;
       state.customScenarioId = firstSc ? firstSc.id : null;
@@ -1764,21 +2094,28 @@
       renderCustomScenarioBar();
       const cands = resp.candidates || [];
       const bestScScore = resp.best_score;
+      const timingTag = typeof resp.generation_timing_ms === 'number'
+        ? (resp.generation_timing_ms >= 1000 ? ` · ${(resp.generation_timing_ms / 1000).toFixed(1)}s` : ` · ${Math.round(resp.generation_timing_ms)}ms`)
+        : '';
       if (firstSc && bestScScore && cands.length > 1) {
         statusEl.textContent = state.lang === 'ko'
-          ? `Best-of-${cands.length} 선별: ${firstSc.id} (${bestScScore.total}/100점 · ${state.customScenarioSteps}단계)`
-          : `Best-of-${cands.length}: ${firstSc.id} (${bestScScore.total}/100 · ${state.customScenarioSteps} steps)`;
+          ? `Best-of-${cands.length} 선별: ${firstSc.id} (${bestScScore.total}/100점 · ${state.customScenarioSteps}단계${timingTag})`
+          : `Best-of-${cands.length}: ${firstSc.id} (${bestScScore.total}/100 · ${state.customScenarioSteps} steps${timingTag})`;
       } else {
-        statusEl.textContent = firstSc ? `${firstSc.id} (${state.customScenarioSteps} steps)` : '';
+        statusEl.textContent = firstSc ? `${firstSc.id} (${state.customScenarioSteps} steps${timingTag})` : '';
       }
       const judgeBox = $('sc-llm-judge-box');
       if (judgeBox && bestScScore) {
         const isKo = state.lang === 'ko';
         const modeLbl = bestScScore.mode === 'hybrid_rubric_llm'
-          ? (isKo ? `정량 50%(${bestScScore.rubric_score}) + LLM 심사 50%(${bestScScore.llm_judge_score})` : `Rubric 50%(${bestScScore.rubric_score}) + LLM Judge 50%(${bestScScore.llm_judge_score})`)
-          : (isKo ? '정량 루브릭 100%' : 'Normalized Rubric 100%');
+          ? (isKo ? `정량 30%(${bestScScore.rubric_score}) + LLM 심사관 70%(${bestScScore.llm_judge_score})` : `Rubric 30%(${bestScScore.rubric_score}) + LLM Judge 70%(${bestScScore.llm_judge_score})`)
+          : (isKo ? '정량 루브릭 100% (LLM 미연결)' : 'Normalized Rubric 100% (no LLM)');
         const metricLabels = {
-          path_realism: isKo ? '경로 현실성' : 'Path Realism',
+          path_realism: isKo ? '자산 간 이동·정체 방지' : 'Cross-Node Hops',
+          movement_and_causality: isKo ? '수직/수평·인과 연쇄' : 'Movement & Facts',
+          vector_specificity: isKo ? '이동 수단 명시성' : 'Vector Clarity',
+          triage_and_correlation: isKo ? '60초 트리아지·버스트' : 'Triage & Burst',
+          objective_and_crown_jewel: isKo ? '핵심 자산 도달' : 'Crown Jewel',
           kill_chain_progression: isKo ? '킬체인 전개' : 'Kill-Chain',
           telemetry_visibility: isKo ? '로그 가시성' : 'Telemetry',
           signal_realism: isKo ? '배경 현실성' : 'Signal',
@@ -1788,11 +2125,14 @@
         )).join(' ');
         const candListHtml = cands.length > 1
           ? `<div style="margin-top:4px; font-size:11.5px;" class="muted">` +
-            cands.map((c, idx) => `#${idx + 1} ${escapeHtml(c.id)}: ${c.score && c.score.disqualified ? 'DISQ' : `${escapeHtml(c.score ? c.score.total : '-')}점`}`).join(' · ') +
+            cands.map((c, idx) => `#${idx + 1} ${escapeHtml(c.id)}: ${c.score && c.score.disqualified ? 'DISQ' : `${escapeHtml(c.score ? c.score.total : '-')}${isKo ? '점' : ''}`}`).join(' · ') +
             `</div>`
           : '';
         const rationaleHtml = bestScScore.llm_rationale
           ? `<div style="margin-top:5px;"><strong>${isKo ? '심사관(Purple-Team LLM) 총평:' : 'LLM Judge:'}</strong> ${escapeHtml(bestScScore.llm_rationale)}</div>`
+          : '';
+        const critiquesHtml = Array.isArray(bestScScore.llm_critiques) && bestScScore.llm_critiques.length > 0
+          ? `<ul style="margin:4px 0 0 16px; padding:0; font-size:11.5px;" class="muted">${bestScScore.llm_critiques.map((cr) => `<li>${escapeHtml(cr)}</li>`).join('')}</ul>`
           : '';
         judgeBox.classList.remove('hidden', 'is-warn', 'is-err');
         if (!bestScScore.gate_passed) judgeBox.classList.add('is-err');
@@ -1801,8 +2141,12 @@
           `<strong>${escapeHtml(bestScScore.total)}/100 · ${escapeHtml(modeLbl)}</strong>` +
           (mHtml ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${mHtml}</div>` : '') +
           candListHtml +
-          rationaleHtml;
+          rationaleHtml +
+          critiquesHtml;
       }
+      renderScenarioDetectionCoverage(resp.detection_coverage || null);
+      renderScenarioThreatFrameworks(resp.threat_frameworks || null);
+      if (resp.attack_tree) renderAttackTreeBox(resp.attack_tree);
       const customScName = ($('sc-gen-name') && $('sc-gen-name').value.trim()) || null;
       await saveScenarioToWorkspace(
         customScName || (firstSc && (firstSc.name || firstSc.id)) || prompt.slice(0, 48),
@@ -1815,6 +2159,10 @@
       statusEl.textContent = '';
       showError(`Scenario compilation failed: ${err.message}`);
     } finally {
+      if (genProgressTimer !== null) {
+        clearInterval(genProgressTimer);
+        genProgressTimer = null;
+      }
       genBtn.disabled = false;
       genBtn.textContent = t('scope.sc_gen_run');
     }
@@ -1854,12 +2202,43 @@
   }
 
   function wireEvents() {
+    document.body.classList.remove('sidebar-open');
     document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
       btn.addEventListener('click', () => switchView(btn.getAttribute('data-view')));
     });
 
     $('btn-view-all-events').addEventListener('click', () => switchView('events'));
     $('active-context-pill').addEventListener('click', () => switchView('scope'));
+    if ($('ctx-topo-btn')) $('ctx-topo-btn').addEventListener('click', () => switchView('scope'));
+    if ($('ctx-scenario-btn')) $('ctx-scenario-btn').addEventListener('click', () => switchView('simulation'));
+    if ($('btn-sidebar-toggle')) {
+      $('btn-sidebar-toggle').addEventListener('click', () => {
+        document.body.classList.toggle('sidebar-open');
+      });
+    }
+    if ($('sidebar-backdrop')) {
+      $('sidebar-backdrop').addEventListener('click', () => {
+        document.body.classList.remove('sidebar-open');
+      });
+    }
+    if ($('live-subtabs')) {
+      $('live-subtabs').querySelectorAll('[data-live-tab]').forEach((tabBtn) => {
+        tabBtn.addEventListener('click', () => {
+          const target = tabBtn.getAttribute('data-live-tab');
+          $('live-subtabs').querySelectorAll('[data-live-tab]').forEach((b) => {
+            const active = b === tabBtn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-selected', active ? 'true' : 'false');
+          });
+          document.querySelectorAll('#view-live [data-live-panel]').forEach((panel) => {
+            panel.classList.toggle('hidden', panel.getAttribute('data-live-panel') !== target);
+          });
+        });
+      });
+    }
+    if ($('btn-wf-topo')) $('btn-wf-topo').addEventListener('click', () => switchView('scope'));
+    if ($('btn-wf-sim')) $('btn-wf-sim').addEventListener('click', () => runSimulation({ animate: true }));
+    if ($('btn-wf-live')) $('btn-wf-live').addEventListener('click', () => switchView('live'));
     $('quick-scenario-select').addEventListener('change', (e) => {
       const val = e.target.value;
       if (val === 'multi' || val === 'custom_active') return;
@@ -1939,13 +2318,6 @@
     $('btn-llm-close').addEventListener('click', closeLlmModal);
     $('btn-llm-cancel').addEventListener('click', closeLlmModal);
     $('btn-llm-apply').addEventListener('click', applyLlmModalConfig);
-    const {
-      selectReplayTab,
-      openReplayModal,
-      closeReplayModal,
-      executeSiemReplay,
-      previewReplayFormat,
-    } = window.createArchSimReplayModal({ state, $, t, escapeHtml, apiJson, buildScalePayload });
     liveLab = window.createArchSimLiveLab({
       state,
       $,
@@ -1972,150 +2344,13 @@
     liveLab.wireLiveLab();
     auditView = window.createArchSimAuditView({ state, $, t, escapeHtml, apiJson });
     auditView.wireAuditView();
-    $('btn-replay-siem').addEventListener('click', openReplayModal);
-    $('btn-replay-close').addEventListener('click', closeReplayModal);
-    $('btn-replay-cancel').addEventListener('click', closeReplayModal);
-    $('btn-replay-send').addEventListener('click', executeSiemReplay);
-    $('btn-replay-preview').addEventListener('click', previewReplayFormat);
-    wireBackdropClose($('replay-modal'), closeReplayModal);
-    document.querySelectorAll('.llm-mode-tab[data-replay-tab]').forEach((btn) => {
-      btn.addEventListener('click', () => selectReplayTab(btn.getAttribute('data-replay-tab')));
-    });
-    $('btn-ollama-refresh').addEventListener('click', () => {
-      refreshOllamaModelsList().catch(() => {});
-    });
-    $('btn-api-models-fetch').addEventListener('click', () => {
-      fetchLiveApiModels(false).catch(() => {});
-    });
-    wireBackdropClose($('llm-config-modal'), closeLlmModal);
-    document.querySelectorAll('.llm-mode-tab[data-llm-mode]').forEach((btn) => {
-      btn.addEventListener('click', () => selectLlmModalMode(btn.getAttribute('data-llm-mode')));
-    });
-    $('llm-api-provider').addEventListener('change', (e) => {
-      applyApiProviderPreset(e.target.value, true);
-    });
-    document.querySelectorAll('.lang-btn[data-lang]').forEach((btn) => {
-      btn.addEventListener('click', () => applyLanguage(btn.getAttribute('data-lang'), true));
-    });
-    $('btn-replay-flow').addEventListener('click', () => playTopologyFlowAnimation());
-    $('btn-pb-prev').addEventListener('click', () => {
-      if (state.pbSteps.length === 0) return;
-      state.pbPaused = true;
-      if (state.pbTimer !== null) {
-        clearTimeout(state.pbTimer);
-        state.pbTimer = null;
-      }
-      $('btn-pb-pause').innerHTML = '&#9654;';
-      renderPlaybackUpToStep(Math.max(0, state.pbIdx - 1), false);
-    });
-    $('btn-pb-next').addEventListener('click', () => {
-      if (state.pbSteps.length === 0) return;
-      state.pbPaused = true;
-      if (state.pbTimer !== null) {
-        clearTimeout(state.pbTimer);
-        state.pbTimer = null;
-      }
-      $('btn-pb-pause').innerHTML = '&#9654;';
-      renderPlaybackUpToStep(Math.min(state.pbSteps.length - 1, state.pbIdx + 1), true);
-    });
-    $('btn-pb-pause').addEventListener('click', () => {
-      if (state.pbSteps.length === 0) return;
-      if (state.pbIdx >= state.pbSteps.length - 1) {
-        playTopologyFlowAnimation();
-        return;
-      }
-      state.pbPaused = !state.pbPaused;
-      $('btn-pb-pause').innerHTML = state.pbPaused ? '&#9654;' : '&#9208;';
-      if (!state.pbPaused) {
-        scheduleNextPlaybackStep();
-      } else if (state.pbTimer !== null) {
-        clearTimeout(state.pbTimer);
-        state.pbTimer = null;
-      }
-    });
-    $('btn-pb-close').addEventListener('click', () => stopTopologyFlowAnimation(true));
-    $('btn-dismiss-error').addEventListener('click', clearError);
-    $('btn-predict').addEventListener('click', runPredictOnly);
-    $('btn-simulate').addEventListener('click', () => runSimulation({ animate: true }));
     $('btn-download').addEventListener('click', downloadStream);
-    $('btn-help-tour').addEventListener('click', () => startTour(0));
-    $('btn-tour-close').addEventListener('click', () => closeTour(true));
-    $('btn-tour-skip').addEventListener('click', () => closeTour(true));
-    $('btn-tour-prev').addEventListener('click', () => {
-      if (state.tourStepIdx > 0) {
-        state.tourStepIdx -= 1;
-        renderTourStep();
-      }
-    });
-    $('btn-tour-next').addEventListener('click', () => {
-      const steps = getTourSteps();
-      if (state.tourStepIdx >= steps.length - 1) {
-        closeTour(true);
-      } else {
-        state.tourStepIdx += 1;
-        renderTourStep();
-      }
-    });
-    wireBackdropClose($('tour-overlay'), () => closeTour(true));
-    $('btn-mitre-inspect').addEventListener('click', () => {
-      if (!state.selectedMitreTech) return;
-      $('filter-nature').value = 'malicious';
-      $('filter-source').value = 'all';
-      $('filter-severity').value = 'all';
-      $('filter-search').value = state.selectedMitreTech;
-      state.selectedBucketIdx = null;
-      $('btn-clear-bucket').classList.add('hidden');
-      switchView('events');
-      renderTimeline();
-      renderEventTable();
-    });
     window.addEventListener('resize', () => {
-      if (state.tourActive) {
-        const steps = getTourSteps();
-        const step = steps[state.tourStepIdx];
-        if (step) positionTourOverlay(step.selector);
-      }
     });
 
-    $('btn-cmd-palette').addEventListener('click', openCommandPalette);
-    wireBackdropClose($('cmd-palette-modal'), closeCommandPalette);
-    $('cmd-palette-input').addEventListener('input', (e) => renderCommandList(e.target.value));
-    $('cmd-palette-input').addEventListener('keydown', (e) => {
-      const listEl = $('cmd-palette-list');
-      if (e.key === 'ArrowDown') {
-        e.preventDefault();
-        highlightCmdOption(listEl, state.cmdSelectedIdx + 1);
-      } else if (e.key === 'ArrowUp') {
-        e.preventDefault();
-        highlightCmdOption(listEl, state.cmdSelectedIdx - 1);
-      } else if (e.key === 'Enter') {
-        e.preventDefault();
-        const active = listEl.querySelector('.cmd-option.active') || listEl.querySelector('.cmd-option');
-        if (active) active.click();
-      }
-    });
     document.addEventListener('keydown', (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        if ($('cmd-palette-modal').classList.contains('hidden')) {
-          openCommandPalette();
-        } else {
-          closeCommandPalette();
-        }
-      } else if (e.key === 'Escape' && state.tourActive) {
-        closeTour(true);
-      } else if (state.tourActive && e.key === 'ArrowRight') {
-        e.preventDefault();
-        $('btn-tour-next').click();
-      } else if (state.tourActive && e.key === 'ArrowLeft') {
-        e.preventDefault();
-        $('btn-tour-prev').click();
-      } else if (e.key === 'Escape' && !$('llm-config-modal').classList.contains('hidden')) {
+      if (e.key === 'Escape' && !$('llm-config-modal').classList.contains('hidden')) {
         closeLlmModal();
-      } else if (e.key === 'Escape' && !$('replay-modal').classList.contains('hidden')) {
-        $('replay-modal').classList.add('hidden');
-      } else if (e.key === 'Escape' && !$('cmd-palette-modal').classList.contains('hidden')) {
-        closeCommandPalette();
       }
     });
 
@@ -2224,6 +2459,8 @@
       const panel = $('sc-gen-panel');
       panel.classList.toggle('hidden');
       if (!panel.classList.contains('hidden')) {
+        refreshAttackPathOptions();
+        refreshAttackTreePanel();
         $('sc-gen-prompt').focus();
       }
     });
@@ -2231,6 +2468,8 @@
       $('sc-gen-panel').classList.add('hidden');
     });
     $('btn-gen-scenario').addEventListener('click', generateCustomScenario);
+    $('btn-cti-analyze').addEventListener('click', analyzeCtiAdvisory);
+    $('btn-refresh-attack-tree').addEventListener('click', refreshAttackTreePanel);
     $('btn-refine-topo').addEventListener('click', refineTopology);
     $('topo-refine-input').addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
@@ -2247,13 +2486,6 @@
     });
     $('btn-sc-auto-adapt').addEventListener('click', applyAutoAdaptedScenario);
     $('btn-preview-export').addEventListener('click', previewExportFormat);
-    ['replay-syslog-format', 'replay-splunk-format', 'replay-os-format', 'replay-strip-labels'].forEach((id) => {
-      const el = $(id);
-      if (el) el.addEventListener('change', () => {
-        const prev = $('replay-preview-box');
-        if (prev) prev.classList.add('hidden');
-      });
-    });
     $('btn-clear-custom-sc').addEventListener('click', () => {
       state.customScenarioYaml = null;
       state.customScenarioId = null;
@@ -2262,6 +2494,8 @@
       renderCustomScenarioBar();
       renderWorkspaceSelectors();
       renderVerifyStrip($('sc-verify-badge'), null);
+      renderScenarioDetectionCoverage(null);
+      renderScenarioThreatFrameworks(null);
       saveDraft();
     });
 
@@ -2705,9 +2939,6 @@
         await runSimulation({ animate: false, fastInit: true });
       }
       try {
-        if (!localStorage.getItem('archsim.tour_seen')) {
-          setTimeout(() => startTour(0), 420);
-        }
       } catch (_) {
       }
     } catch (err) {

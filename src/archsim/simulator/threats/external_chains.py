@@ -42,93 +42,101 @@ def run_external_chain(
         else:
             sqli_path = sqli_raw
             sqli_payload = "admin' UNION SELECT username,password_hash FROM users--"
+        session_tag = f"sess-{corr_id[-8:]}"
         has_waf = topo.has_any_asset_type((AssetType.WAF, AssetType.CDN))
         if has_waf:
-            events.append(
-                _make_event(
-                    topo, actor, LogSourceType.WAF, start_ts + timedelta(seconds=6),
+            ev1 = _make_event(
+                topo, actor, LogSourceType.WAF, start_ts + timedelta(seconds=6),
+                corr_id, _next_step(), "Initial Access", "T1190",
+                "waf_sqli_detection", "block", "blocked", Severity.HIGH,
+                "10.10.1.5", "aws_waf", "edge_waf",
+                {
+                    "http_method": "POST",
+                    "uri_path": sqli_path,
+                    "payload_sample": sqli_payload,
+                    "waf_rule_matched": "AWSManagedRulesSQLiRuleSet:SQLi_BODY",
+                    "status_code": 403,
+                    "session_id": session_tag,
+                    "dst_port": 443,
+                },
+                preferred_asset_types=(AssetType.WAF, AssetType.CDN),
+            )
+            ev1.labels["movement_type"] = "initial_access"
+            ev1.labels["movement_vector"] = "SQLi POST blocked by WAF (HTTPS/443)"
+            events.append(ev1)
+        if topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
+            base_offset = 20 if has_waf else 0
+            ev2 = _make_event(
+                topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=base_offset),
+                corr_id, _next_step(), "Reconnaissance", "T1595",
+                "http_recon_scan", "get", "failure", Severity.LOW,
+                "10.10.1.10", "aws_alb", "public_alb",
+                {
+                    "http_method": "GET",
+                    "uri_path": "/.env",
+                    "probe_paths": ["/.env", "/wp-admin/install.php", "/actuator/heapdump"],
+                    "status_code": 404,
+                    "user_agent": actor.user_agent,
+                    "session_id": session_tag,
+                    "dst_port": 443,
+                },
+                preferred_asset_types=(
+                    AssetType.LOAD_BALANCER,
+                    AssetType.WEB_APP,
+                    AssetType.API_GATEWAY,
+                    AssetType.MICROSERVICE,
+                    AssetType.CDN,
+                ),
+            )
+            ev2.labels["movement_type"] = "horizontal_lateral" if has_waf else "initial_access"
+            ev2.labels["movement_vector"] = "HTTP/443 recon scan past edge"
+            events.append(ev2)
+            if not has_waf:
+                ev2b = _make_event(
+                    topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=36),
                     corr_id, _next_step(), "Initial Access", "T1190",
-                    "waf_sqli_detection", "block", "blocked", Severity.HIGH,
-                    "10.10.1.5", "aws_waf", "edge_waf",
+                    "http_sqli_probe", "post", "failure", Severity.HIGH,
+                    "10.10.1.10", "nginx", "public_alb",
                     {
                         "http_method": "POST",
                         "uri_path": sqli_path,
                         "payload_sample": sqli_payload,
-                        "waf_rule_matched": "AWSManagedRulesSQLiRuleSet:SQLi_BODY",
-                        "status_code": 403,
+                        "status_code": 400,
+                        "user_agent": actor.user_agent,
+                        "session_id": session_tag,
+                        "dst_port": 443,
                     },
-                    preferred_asset_types=(AssetType.WAF, AssetType.CDN),
+                    preferred_asset_types=(
+                        AssetType.LOAD_BALANCER,
+                        AssetType.WEB_APP,
+                        AssetType.API_GATEWAY,
+                        AssetType.MICROSERVICE,
+                    ),
                 )
-            )
-        if topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
-            base_offset = 18 if has_waf else 0
-            for idx, path in enumerate(("/.env", "/wp-admin/install.php", "/actuator/heapdump"), start=1):
-                events.append(
-                    _make_event(
-                        topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=base_offset + idx * 7),
-                        corr_id, _next_step(), "Reconnaissance", "T1595",
-                        "http_recon_scan", "get", "failure", Severity.LOW,
-                        "10.10.1.10", "aws_alb", "public_alb",
-                        {"http_method": "GET", "uri_path": path, "status_code": 404, "user_agent": actor.user_agent},
-                        preferred_asset_types=(
-                            AssetType.LOAD_BALANCER,
-                            AssetType.WEB_APP,
-                            AssetType.API_GATEWAY,
-                            AssetType.MICROSERVICE,
-                            AssetType.CDN,
-                        ),
-                    )
-                )
-            if not has_waf:
-                events.append(
-                    _make_event(
-                        topo, actor, LogSourceType.HTTP_ACCESS, start_ts + timedelta(seconds=38),
-                        corr_id, _next_step(), "Initial Access", "T1190",
-                        "http_sqli_probe", "post", "failure", Severity.HIGH,
-                        "10.10.1.10", "nginx", "public_alb",
-                        {
-                            "http_method": "POST",
-                            "uri_path": sqli_path,
-                            "payload_sample": sqli_payload,
-                            "status_code": 400,
-                            "user_agent": actor.user_agent,
-                        },
-                        preferred_asset_types=(
-                            AssetType.LOAD_BALANCER,
-                            AssetType.WEB_APP,
-                            AssetType.API_GATEWAY,
-                            AssetType.MICROSERVICE,
-                        ),
-                    )
-                )
-        if rng.random() < 0.4:
-            events.extend(
-                _emit_blind_probe(
-                    topo,
-                    actor,
-                    start_ts + timedelta(seconds=48),
-                    corr_id,
-                    _next_step,
-                    scenario,
-                    rng,
-                    domain.corporate_domain,
-                    plan,
-                )
-            )
+                ev2b.labels["movement_type"] = "vertical_escalation"
+                ev2b.labels["movement_vector"] = "SQLi POST probe (HTTPS/443)"
+                events.append(ev2b)
         if topo.has_any_asset_type((AssetType.IDP_SSO,)):
             corp_dom = domain.corporate_domain
-            target_users = (f"admin@{corp_dom}", f"finance@{corp_dom}", f"j.kim@{corp_dom}")
-            for idx, target_user in enumerate(target_users, start=1):
-                events.append(
-                    _make_event(
-                        topo, actor, LogSourceType.IDP_AUTH, start_ts + timedelta(seconds=65 + idx * 4),
-                        corr_id, _next_step(), "Credential Access", "T1110.004",
-                        "credential_stuffing", "user_login", "failure", Severity.MEDIUM,
-                        "10.10.2.20", "okta", "idp_sso",
-                        {"target_username": target_user, "failure_reason": "LOCKED_OR_INVALID", "geo_country": actor.geo_country, "user_agent": actor.user_agent},
-                        preferred_asset_types=(AssetType.IDP_SSO,),
-                    )
-                )
+            ev3 = _make_event(
+                topo, actor, LogSourceType.IDP_AUTH, start_ts + timedelta(seconds=42),
+                corr_id, _next_step(), "Credential Access", "T1110.004",
+                "credential_stuffing", "user_login", "failure", Severity.MEDIUM,
+                "10.10.2.20", "okta", "idp_sso",
+                {
+                    "target_username": f"admin@{corp_dom}",
+                    "targeted_accounts": [f"admin@{corp_dom}", f"finance@{corp_dom}", f"j.kim@{corp_dom}"],
+                    "failure_reason": "LOCKED_OR_INVALID",
+                    "geo_country": actor.geo_country,
+                    "user_agent": actor.user_agent,
+                    "session_id": session_tag,
+                    "dst_port": 443,
+                },
+                preferred_asset_types=(AssetType.IDP_SSO,),
+            )
+            ev3.labels["movement_type"] = "horizontal_lateral"
+            ev3.labels["movement_vector"] = "HTTPS/443 credential stuffing"
+            events.append(ev3)
 
     elif scenario == "compromised_workload_k8s_secrets":
         k8s_comp, _, _, _ = topo.resolve_threat_target(

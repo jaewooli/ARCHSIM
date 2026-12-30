@@ -427,7 +427,11 @@ def build_simulation_campaigns(
         first = evs_sorted[0]
         sc_id = str(first.labels.get("scenario_id") or "custom_threat")
         sc_meta = ATTACK_SCENARIOS.get(sc_id)
-        sc_name = str(getattr(sc_meta, "name", None) or sc_id.replace("_", " ").title())
+        sc_name = str(
+            first.labels.get("scenario_name")
+            or getattr(sc_meta, "name", None)
+            or sc_id.replace("_", " ").title()
+        )
         tactics: list[str] = []
         techniques: list[str] = []
         targets: list[str] = []
@@ -445,9 +449,39 @@ def build_simulation_campaigns(
                 targets.append(ev.dst_component)
 
             dst_comp_obj = comp_map.get(ev.dst_component)
-            src_comp = prev_comp or (
+            src_comp = str(ev.details.get("src_component") or "") or prev_comp or (
                 "external" if ev.actor_category == ActorCategory.EXTERNAL_ATTACKER else (ev.hostname or "endpoint")
             )
+            m_type = str(ev.details.get("movement_type") or ev.labels.get("movement_type") or "")
+            if not m_type:
+                if idx == 1:
+                    m_type = "initial_access"
+                elif tactic in ("Exfiltration", "Impact", "Collection"):
+                    m_type = "objective_impact"
+                elif tactic == "Defense Evasion":
+                    m_type = "defense_evasion"
+                elif src_comp == ev.dst_component or tactic in ("Privilege Escalation", "Credential Access"):
+                    m_type = "vertical_escalation"
+                else:
+                    m_type = "horizontal_lateral"
+            m_vec = str(ev.details.get("movement_vector") or ev.labels.get("movement_vector") or "")
+            if not m_vec:
+                parts: list[str] = []
+                if ev.details.get("cve"):
+                    parts.append(str(ev.details["cve"]))
+                if ev.details.get("role_arn"):
+                    parts.append(f"AssumeRole({ev.details['role_arn']})")
+                elif ev.details.get("protocol"):
+                    p_str = f"/{ev.details['dst_port']}" if ev.details.get("dst_port") else ""
+                    parts.append(f"{ev.details['protocol']}{p_str}")
+                elif ev.details.get("command_line"):
+                    parts.append(str(ev.details["command_line"])[:60])
+                elif ev.details.get("uri_path"):
+                    parts.append(f"{ev.details.get('http_method', 'HTTP')} {ev.details['uri_path']}")
+                else:
+                    parts.append(f"{ev.action} ({tech or tactic})")
+                m_vec = " via ".join(parts)
+
             steps.append(
                 {
                     "step": idx,
@@ -455,6 +489,8 @@ def build_simulation_campaigns(
                     "timestamp": ev.timestamp.isoformat(),
                     "src_component": src_comp,
                     "dst_component": ev.dst_component,
+                    "movement_type": m_type,
+                    "movement_vector": m_vec,
                     "dst_role": ASSET_ROLE_BY_TYPE.get(dst_comp_obj.type, "workload") if dst_comp_obj else "workload",
                     "dst_type": dst_comp_obj.type.value if dst_comp_obj else "",
                     "src_ip": ev.src_ip,
@@ -491,6 +527,7 @@ def build_simulation_campaigns(
                 "campaign_id": cid,
                 "scenario_id": sc_id,
                 "scenario_name": sc_name,
+                "is_custom": sc_id not in ATTACK_SCENARIOS,
                 "campaign_outcome": camp_outcome,
                 "defense_control": defense_control,
                 "defense_reason": defense_reason,
@@ -509,7 +546,9 @@ def build_simulation_campaigns(
         )
 
     _outcome_rank = {"breached": 0, "contained": 1, "blocked": 2}
-    campaigns.sort(key=lambda c: (_outcome_rank.get(c["campaign_outcome"], 3), c["start_time"]))
+    campaigns.sort(
+        key=lambda c: (0 if c["is_custom"] else 1, _outcome_rank.get(c["campaign_outcome"], 3), c["start_time"])
+    )
     return campaigns
 
 

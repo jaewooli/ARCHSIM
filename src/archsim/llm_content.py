@@ -1114,11 +1114,7 @@ def generate_telemetry_plan(
     lang_hint = (
         "\nWrite `service_summary` and `business_workflows` in natural Korean (keep all technical identifiers, URIs, SQL, domains, and slugs in ASCII)."
         if lang == "ko"
-        else (
-            "\nWrite `service_summary` and `business_workflows` in natural Japanese (keep all technical identifiers, URIs, SQL, domains, and slugs in ASCII)."
-            if lang == "ja"
-            else ""
-        )
+        else ""
     )
 
     try:

@@ -262,7 +262,7 @@ def test_topology_auto_healing_and_attack_order_invariants():
     assert ("edge_waf", "public_alb") in edge_pairs
     assert ("public_alb", "prod_eks") in edge_pairs
     assert ("prod_eks", "prod_rds") in edge_pairs
-    assert ("corp_email", "corporate_workstations") in edge_pairs
+    assert ("corporate_workstations", "corp_email") in edge_pairs
     assert ("corporate_workstations", "corp_edr") in edge_pairs
 
     scale_web = ScaleConfig(

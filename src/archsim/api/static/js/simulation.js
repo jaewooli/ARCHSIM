@@ -48,13 +48,23 @@
     const shortTs = step.timestamp ? step.timestamp.replace('T', ' ').slice(0, 19) : '-';
 
     const isKo = state.lang === 'ko';
-    const isJa = state.lang === 'ja';
-    const lblTs = isKo ? '발생 시각' : (isJa ? '発生時刻' : 'Timestamp');
-    const lblSc = isKo ? '시나리오' : (isJa ? 'シナリオ' : 'Scenario');
-    const lblAct = isKo ? '행위자' : (isJa ? 'アクター' : 'Actor');
-    const lblRoute = isKo ? '공격 경로' : (isJa ? '攻撃経路' : 'Route');
-    const lblAction = isKo ? '행위 · 결과' : (isJa ? 'アクション' : 'Action');
-    const lblSrc = isKo ? '로그 소스' : (isJa ? 'ログソース' : 'Log Source');
+    const lblTs = isKo ? '발생 시각' : 'Timestamp';
+    const lblSc = isKo ? '시나리오' : 'Scenario';
+    const lblAct = isKo ? '행위자' : 'Actor';
+    const lblRoute = isKo ? '공격 경로' : 'Route';
+    const lblAction = isKo ? '행위 · 결과' : 'Action';
+    const lblSrc = isKo ? '로그 소스' : 'Log Source';
+
+    const fmtMoveBadge = (mtype, isKo) => {
+      const m = String(mtype || '');
+      if (m === 'initial_access') return `<span class="badge" style="background:var(--amber-bg);color:var(--amber);border-color:var(--amber-border);">${isKo ? '초기 침투' : 'Initial Access'}</span>`;
+      if (m === 'vertical_escalation') return `<span class="badge" style="background:var(--violet-bg);color:var(--violet);border-color:var(--violet-border);">${isKo ? '⬆ 수직 이동 (권한 상승)' : '⬆ Vertical PrivEsc'}</span>`;
+      if (m === 'horizontal_lateral') return `<span class="badge" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border);">${isKo ? '➡ 수평 이동 (측면 이동)' : '➡ Horizontal Lateral'}</span>`;
+      if (m === 'objective_impact') return `<span class="badge" style="background:var(--rose-bg);color:var(--rose);border-color:var(--rose-border);">${isKo ? '목표 달성 / 영향' : 'Objective Impact'}</span>`;
+      if (m === 'defense_evasion') return `<span class="badge">${isKo ? '탐지 회피' : 'Defense Evasion'}</span>`;
+      return '';
+    };
+    const lblMove = isKo ? '이동 유형 · 수단' : 'Movement';
 
     insp.innerHTML = `
       <div class="sim-insp-kv">
@@ -62,6 +72,7 @@
         <span class="muted">${lblSc}</span><strong>${escapeHtml(camp.scenario_name)} (${escapeHtml(camp.scenario_id)})</strong>
         <span class="muted">${lblAct}</span><span class="mono">${escapeHtml(camp.username)} (${escapeHtml(camp.actor_category)})</span>
         <span class="muted">${lblRoute}</span><strong class="mono">${escapeHtml(fmtComp(step.src_component))} (${escapeHtml(step.src_ip)}) → ${escapeHtml(fmtComp(step.dst_component))} (${escapeHtml(step.dst_ip || '-')})</strong>
+        ${step.movement_type || step.movement_vector ? `<span class="muted">${lblMove}</span><span>${fmtMoveBadge(step.movement_type, isKo)} <span class="mono" style="font-size:11.5px;">${escapeHtml(step.movement_vector || '')}</span></span>` : ''}
         <span class="muted">MITRE</span><span><strong>${escapeHtml(tacticName)}</strong> · <span class="badge mono">${escapeHtml(step.mitre_technique || '-')}</span></span>
         <span class="muted">${lblAction}</span><span class="mono">${escapeHtml(step.action)} · <span class="pill pill-sev-${escapeHtml(step.severity)}">${escapeHtml(step.severity)}</span> · ${escapeHtml(step.outcome)}</span>
         <span class="muted">${lblSrc}</span><span class="mono">${escapeHtml(step.log_source)} (${escapeHtml(step.vendor)})</span>
@@ -207,7 +218,7 @@
       if (dp && (dp.source === 'llm' || dp.service_summary || (dp.business_workflows && dp.business_workflows.length > 0))) {
         const isLlm = dp.source === 'llm';
         const badgeText = isLlm
-          ? (state.lang === 'ko' ? '✨ AI 업무·트래픽 맥락 프로파일' : (state.lang === 'ja' ? '✨ AI 業務・トラフィック文脈' : '✨ AI Business & Traffic Context'))
+          ? (state.lang === 'ko' ? '✨ AI 업무·트래픽 맥락 프로파일' : '✨ AI Business & Traffic Context')
           : (state.lang === 'ko' ? '규칙 최소 폴백 프로파일' : 'Thin Rule Fallback Profile');
         const wfChips = (dp.business_workflows || [])
           .slice(0, 5)
@@ -239,19 +250,24 @@
       const rankList = state.lastSimRanking || [];
       const best = state.lastSimScore;
       if (best && rankList.length > 0) {
+        const isKo = state.lang === 'ko';
         const metricLabels = {
-          path_realism: state.lang === 'ko' ? '경로 현실성' : 'Path Realism',
-          kill_chain_progression: state.lang === 'ko' ? '킬체인 전개' : 'Kill-Chain',
-          telemetry_visibility: state.lang === 'ko' ? '로그 가시성' : 'Telemetry Tc',
-          signal_realism: state.lang === 'ko' ? '배경 현실성' : 'Signal Balance',
+          path_realism: isKo ? '자산 간 이동·정체 방지' : 'Cross-Node Hops',
+          movement_and_causality: isKo ? '수직/수평·인과 연쇄' : 'Movement & Facts',
+          vector_specificity: isKo ? '이동 수단 명시성' : 'Vector Clarity',
+          triage_and_correlation: isKo ? '60초 트리아지·버스트' : 'Triage & Burst',
+          objective_and_crown_jewel: isKo ? '핵심 자산 도달' : 'Crown Jewel',
+          kill_chain_progression: isKo ? '킬체인 전개' : 'Kill-Chain',
+          telemetry_visibility: isKo ? '로그 가시성' : 'Telemetry Tc',
+          signal_realism: isKo ? '배경 현실성' : 'Signal Balance',
         };
         const gateText = best.gate_passed
-          ? (state.lang === 'ko' ? '✓ Hard Gate 통과' : '✓ Hard Gate PASS')
-          : (state.lang === 'ko' ? '✕ Hard Gate 탈락' : '✕ Hard Gate FAIL');
+          ? (isKo ? '✓ Hard Gate 통과' : '✓ Hard Gate PASS')
+          : (isKo ? '✕ Hard Gate 탈락' : '✕ Hard Gate FAIL');
         const modeText = best.mode === 'hybrid_rubric_llm'
-          ? (state.lang === 'ko' ? `정량 50%(${best.rubric_score}) + LLM 심사 50%(${best.llm_judge_score})` : `Rubric 50%(${best.rubric_score}) + LLM Judge 50%(${best.llm_judge_score})`)
-          : (state.lang === 'ko' ? '정량 Rubric 100%' : 'Normalized Rubric 100%');
-        const headline = state.lang === 'ko'
+          ? (isKo ? `정량 30%(${best.rubric_score}) + LLM 심사 70%(${best.llm_judge_score})` : `Rubric 30%(${best.rubric_score}) + LLM Judge 70%(${best.llm_judge_score})`)
+          : (isKo ? '정량 Rubric 100%' : 'Normalized Rubric 100%');
+        const headline = isKo
           ? `${gateText} · Best-of-${rankList.length} 최고점 ${best.total}/100점 (${modeText})`
           : `${gateText} · Best-of-${rankList.length} Top ${best.total}/100 (${modeText})`;
         const metricChips = (best.metrics || [])
@@ -259,25 +275,28 @@
             const lbl = metricLabels[m.key] || m.key;
             const pct = Math.round((m.raw_ratio || 0) * 100);
             const wt = Math.round((m.weight || 0) * 100);
-            const wtLbl = state.lang === 'ko' ? '가중치' : (state.lang === 'ja' ? '重み' : 'weight');
+            const wtLbl = isKo ? '가중치' : 'weight';
             return `<span class="sim-cand-pill" title="${escapeHtml(`${lbl} (${wtLbl} ${wt}%): ${m.explanation}`)}">${escapeHtml(lbl)} ${pct}% (${m.points}/${wt})</span>`;
           })
           .join('');
         const pills = rankList
           .map((c) => {
             const winCls = c.selected ? ' is-winner' : '';
-            const stratLbl = state.lang === 'ko'
+            const stratLbl = isKo
               ? (c.strategy_label_ko || `seed ${c.seed}`)
               : (c.strategy_label_en || `seed ${c.seed}`);
             if (c.disqualified || (c.score && c.score.disqualified)) {
               return `<span class="sim-cand-pill" title="${escapeHtml((c.score && c.score.disqualification_reason) || '')}">#${c.rank} ${escapeHtml(stratLbl)}: DISQUALIFIED</span>`;
             }
-            const mark = c.selected ? (state.lang === 'ko' ? ' ✓ 선정' : ' ✓ Selected') : '';
+            const mark = c.selected ? (isKo ? ' ✓ 선정' : ' ✓ Selected') : '';
             return `<span class="sim-cand-pill${winCls}" title="seed ${escapeHtml(c.seed)} · ${escapeHtml(c.campaigns || 0)} campaigns">#${c.rank} ${escapeHtml(stratLbl)}: ${escapeHtml(c.score.total)}/100${mark}</span>`;
           })
           .join('');
         const rationaleHtml = best.llm_rationale
           ? `<div class="muted" style="width:100%;font-size:11.5px;">LLM Judge: ${escapeHtml(best.llm_rationale)}</div>`
+          : '';
+        const critiquesHtml = Array.isArray(best.llm_critiques) && best.llm_critiques.length > 0
+          ? `<ul class="muted" style="margin:2px 0 0 16px;padding:0;font-size:11.5px;">${best.llm_critiques.map((cr) => `<li>${escapeHtml(cr)}</li>`).join('')}</ul>`
           : '';
         scoreStrip.innerHTML =
           `<div style="display:flex;flex-direction:column;gap:6px;width:100%;">` +
@@ -287,6 +306,7 @@
             `</div>` +
             (metricChips ? `<div class="sim-score-pills">${metricChips}</div>` : '') +
             rationaleHtml +
+            critiquesHtml +
           `</div>`;
         scoreStrip.classList.remove('hidden');
       } else {
@@ -351,13 +371,27 @@
         const defBanner = s.details && s.details.defense_control
           ? `<div class="sim-step-snippet mono" style="color:var(--emerald)">🛡 ${escapeHtml(s.details.defense_control)}: ${escapeHtml(s.details.defense_reason || s.details.defense_rule || s.outcome)}</div>`
           : '';
+        const isKo = state.lang === 'ko';
+        const mvTag = s.movement_type === 'vertical_escalation'
+          ? `<span class="badge" style="background:var(--violet-bg);color:var(--violet);border-color:var(--violet-border);font-size:10.5px;">${isKo ? '⬆ 수직' : '⬆ Vert'}</span>`
+          : s.movement_type === 'horizontal_lateral'
+            ? `<span class="badge" style="background:var(--accent-soft);color:var(--accent);border-color:var(--accent-border);font-size:10.5px;">${isKo ? '➡ 수평' : '➡ Horiz'}</span>`
+            : s.movement_type === 'initial_access'
+              ? `<span class="badge" style="background:var(--amber-bg);color:var(--amber);border-color:var(--amber-border);font-size:10.5px;">${isKo ? '침투' : 'Init'}</span>`
+              : s.movement_type === 'objective_impact'
+                ? `<span class="badge" style="background:var(--rose-bg);color:var(--rose);border-color:var(--rose-border);font-size:10.5px;">${isKo ? '목표' : 'Goal'}</span>`
+                : '';
+        const vecHtml = s.movement_vector
+          ? `<div class="muted mono" style="font-size:11px;margin-top:2px;">${isKo ? '수단:' : 'Vector:'} ${escapeHtml(s.movement_vector)}</div>`
+          : '';
         return `
           <div class="sim-step-card sev-${escapeHtml(s.severity)}${i === state.simStepIdx ? ' is-active' : ''}" data-step-idx="${i}">
             <div class="sim-step-head">
               <span class="mono"><strong>#${s.step}</strong> · ${escapeHtml(shortTime)} UTC · ${escapeHtml(s.log_source)}</span>
-              <span>${s.is_blind_probe ? '<span class="badge mono" title="Blind probe (no valid target asset)">PROBE</span> ' : ''}<span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
+              <span>${mvTag} ${s.is_blind_probe ? '<span class="badge mono" title="Blind probe (no valid target asset)">PROBE</span> ' : ''}<span class="badge mono">${escapeHtml(s.mitre_technique || '-')}</span> <span class="pill pill-sev-${escapeHtml(s.severity)}">${escapeHtml(s.outcome)}</span></span>
             </div>
             <div class="sim-step-route mono">${escapeHtml(fmtComp(s.src_component))} &rarr; ${escapeHtml(fmtComp(s.dst_component))} · ${escapeHtml(s.action)} <span class="muted">(${escapeHtml(tacticName)})</span></div>
+            ${vecHtml}
             ${s.snippet ? `<div class="sim-step-snippet mono">${escapeHtml(s.snippet)}</div>` : ''}
             ${defBanner}
           </div>

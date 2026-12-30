@@ -330,11 +330,14 @@ def predict_cohorts(
         for cat, (rule, _) in matched_baseline.items()
         if cat not in overrides
     }
-    threat_weights = {
-        cat: float(max(1, sum(1 for sc in threat_by_category[cat] if custom_scenarios and sc.id in custom_scenarios)))
-        for cat in threat_by_category
-        if cat not in overrides
-    }
+    threat_weights: dict[ActorCategory, float] = {}
+    for cat in threat_by_category:
+        if cat in overrides:
+            continue
+        custom_cnt = sum(
+            1 for sc in threat_by_category[cat] if custom_scenarios and sc.id in custom_scenarios
+        )
+        threat_weights[cat] = float(10 * custom_cnt) if custom_cnt > 0 else 1.0
 
     if dynamic_total > 0 and not baseline_weights and not (threat_weights and scale.threat_ratio > 0):
         raise ValueError(

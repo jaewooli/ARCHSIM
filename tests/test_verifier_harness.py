@@ -387,3 +387,51 @@ def test_all_builtin_scenarios_and_api_endpoints_verify_cleanly():
     sim_verify = r_sim.json()["verification"]
     assert sim_verify["topology"]["passed"] is True
     assert sim_verify["attack_chains"]["passed"] is True
+
+
+def test_same_node_stalling_rejected_and_penalized():
+    """S-INV-6 rejects 3+ consecutive steps stalled on one component, and 5-axis rubric penalizes stalling."""
+    from archsim.models import ActorCategory, LogSourceType, Severity
+    from archsim.scoring import score_scenario_candidate
+    from archsim.simulator.dsl import CustomAttackScenario, CustomScenarioStep
+    from archsim.verifier import VerificationReport, verify_custom_scenario
+
+    spec = _base_enterprise_spec()
+    stalled = CustomAttackScenario(
+        id="stalled_eks",
+        name="Stalled EKS Only",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        steps=[
+            CustomScenarioStep(target_component="edge_waf", log_source=LogSourceType.HTTP_ACCESS, mitre_tactic="Initial Access", mitre_technique="T1190", event_type="waf_hit", action="exploit", severity=Severity.HIGH, delay_seconds=0),
+            CustomScenarioStep(target_component="prod_eks", log_source=LogSourceType.K8S_AUDIT, mitre_tactic="Execution", mitre_technique="T1609", event_type="pod_exec", action="exec", severity=Severity.HIGH, delay_seconds=20),
+            CustomScenarioStep(target_component="prod_eks", log_source=LogSourceType.CLOUD_AUDIT, mitre_tactic="Credential Access", mitre_technique="T1552.005", event_type="imds_read", action="get_token", severity=Severity.HIGH, delay_seconds=20),
+            CustomScenarioStep(target_component="prod_eks", log_source=LogSourceType.CLOUD_AUDIT, mitre_tactic="Defense Evasion", mitre_technique="T1562.008", event_type="stop_log", action="StopLogging", severity=Severity.CRITICAL, delay_seconds=20),
+        ],
+    )
+    rep_stalled = verify_custom_scenario(stalled, spec)
+    assert rep_stalled.passed is False
+    assert any(e.code == "S-INV-6" for e in rep_stalled.errors)
+
+    pivoted = CustomAttackScenario(
+        id="pivoted_eks_iam_s3",
+        name="Pivoted EKS to IAM to S3",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        steps=[
+            CustomScenarioStep(source_component="external", target_component="edge_waf", movement_type="initial_access", movement_vector="HTTPS/443 exploit", log_source=LogSourceType.HTTP_ACCESS, mitre_tactic="Initial Access", mitre_technique="T1190", event_type="waf_hit", action="exploit", severity=Severity.HIGH, delay_seconds=0, burst_count=5, produces_facts=["entry"], details={"src_ip": "{client_ip}", "session_id": "{session_id}", "uri_path": "/api"}),
+            CustomScenarioStep(source_component="edge_waf", target_component="public_alb", movement_type="horizontal_lateral", movement_vector="HTTPS/443 forward", log_source=LogSourceType.HTTP_ACCESS, mitre_tactic="Lateral Movement", mitre_technique="T1021", event_type="alb_fwd", action="forward", severity=Severity.HIGH, delay_seconds=20, requires_facts=["entry"], produces_facts=["pod"], details={"src_ip": "{client_ip}", "session_id": "{session_id}", "uri_path": "/admin"}),
+            CustomScenarioStep(source_component="public_alb", target_component="prod_eks", movement_type="vertical_escalation", movement_vector="IRSA token read", log_source=LogSourceType.K8S_AUDIT, mitre_tactic="Credential Access", mitre_technique="T1552.005", event_type="irsa_read", action="get:secret", severity=Severity.CRITICAL, delay_seconds=20, requires_facts=["pod"], produces_facts=["cred"], details={"session_id": "{session_id}", "namespace": "prod", "role_arn": "{assumed_role_arn}"}),
+            CustomScenarioStep(source_component="prod_eks", target_component="prod_s3", movement_type="objective_impact", movement_vector="Stolen temp key GetObject", log_source=LogSourceType.STORAGE_ACCESS, mitre_tactic="Exfiltration", mitre_technique="T1530", event_type="s3_exfil", action="GetObject", severity=Severity.CRITICAL, delay_seconds=20, requires_facts=["cred"], details={"session_id": "{session_id}", "access_key_id": "{temp_access_key}", "bucket": "exports"}),
+        ],
+    )
+    rep_piv = verify_custom_scenario(pivoted, spec)
+    assert rep_piv.passed is True
+    assert rep_piv.checks_passed == 6 and rep_piv.checks_total == 6
+
+    fake_ok = VerificationReport(passed=True, checks_passed=6, checks_total=6)
+    s_stalled = score_scenario_candidate(stalled, spec, fake_ok)
+    s_pivoted = score_scenario_candidate(pivoted, spec, fake_ok)
+    assert s_pivoted.total > s_stalled.total + 25.0
+    stalled_path = next(m for m in s_stalled.metrics if m.key == "path_realism")
+    pivoted_path = next(m for m in s_pivoted.metrics if m.key == "path_realism")
+    assert pivoted_path.raw_ratio > stalled_path.raw_ratio
+

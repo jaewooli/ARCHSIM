@@ -1444,47 +1444,6 @@ class LiveSessionManager:
                 self._drill_active = False
         return rec_dict
 
-    def set_mission(self, mission_id: str | None, *, lang: str = "en") -> None:
-        if mission_id is not None:
-            from archsim.missions import get_mission
-
-            get_mission(mission_id)
-        with self._lock:
-            self._active_mission_id = mission_id
-            self._mission_lang = lang
-
-    def schedule_mission_stages(self, mission_id: str, *, lang: str = "en") -> dict[str, Any]:
-        from archsim.missions import get_mission, serialize_mission_briefing
-
-        mission = get_mission(mission_id)
-        with self._lock:
-            if not self._running or self._spec is None:
-                raise RuntimeError("No active live session. Start a live session first.")
-            now_dt = datetime.now(timezone.utc)
-            now_mono = time.monotonic()
-            rng = random.Random(random.SystemRandom().randint(1000, 999_999))
-            steps: list[ScheduledDrillStep] = []
-            for idx, st in enumerate(mission.stages):
-                trig_dt = now_dt + timedelta(seconds=st.delay_seconds)
-                steps.append(
-                    ScheduledDrillStep(
-                        step_index=idx + 1,
-                        scenario_id=st.scenario_id,
-                        trigger_mono=now_mono + st.delay_seconds,
-                        trigger_at=trig_dt.isoformat().replace("+00:00", "Z"),
-                        time_scale=st.time_scale,
-                        seed=rng.randint(1000, 999_999),
-                    )
-                )
-            self._active_mission_id = mission.mission_id
-            self._mission_lang = lang
-            self._drill_id = f"mission-{mission.mission_id[:16]}-{uuid.uuid4().hex[:6]}"
-            self._drill_active = True
-            self._drill_blind = True
-            self._drill_steps = steps
-            self._drill_custom_map = dict(self._custom_scenarios)
-            return serialize_mission_briefing(mission, lang=lang)
-
     def revoke_action(self, action_type: ActiveResponseActionType, target: str) -> bool:
         return self._active_responses.revoke_action(action_type, target)
 
@@ -1627,10 +1586,6 @@ class LiveSessionManager:
             agent_summary_fn = getattr(sink_obj, "agent_summary", None) if sink_obj is not None else None
             virtual_agents = agent_summary_fn() if callable(agent_summary_fn) else None
             mission_brief = None
-            if self._active_mission_id:
-                from archsim.missions import get_mission, serialize_mission_briefing
-
-                mission_brief = serialize_mission_briefing(get_mission(self._active_mission_id), lang=self._mission_lang)
             ar_snap = self._active_responses.snapshot()
             isolated_hosts = sorted(str(r.get("target") or "") for r in ar_snap.get("isolated_hosts", []) if r.get("target"))
             comp_ids = [c.id for c in self._spec.components] if self._spec is not None else []
@@ -1763,31 +1718,6 @@ class LiveSessionManager:
                 "drill": self._drill_snapshot_locked(mask_blind=False) if self._drill_id else None,
                 "injections": records,
             }
-
-    def after_action_report(self, *, lang: str = "en") -> dict[str, Any]:
-        from archsim.missions import compute_after_action_report, get_mission
-
-        with self._lock:
-            mission = get_mission(self._active_mission_id) if self._active_mission_id else None
-            records = [self._injections[iid].model_dump(mode="json") for iid in self._injection_order]
-            history = list(self._action_history)
-            cj_ids = (
-                [c.id for c in self._spec.components if c.criticality == "tier0_crown_jewel"]
-                if self._spec is not None
-                else []
-            )
-            started_iso = self._started_at.isoformat().replace("+00:00", "Z") if self._started_at else None
-            arch_name = self._architecture_name
-        return compute_after_action_report(
-            architecture_name=arch_name,
-            mission=mission,
-            started_at=started_iso,
-            injections=records,
-            action_history=history,
-            crown_jewel_ids=cj_ids,
-            lang=lang,
-        )
-
 
 LIVE_MANAGER = LiveSessionManager()
 atexit.register(LIVE_MANAGER.stop)

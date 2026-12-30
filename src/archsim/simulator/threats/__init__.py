@@ -66,6 +66,15 @@ def generate_threat_chain(
         arch_s3_plan = plan.components.get(arch_s3_comp.id) if arch_s3_comp else None
         arch_k8s_plan = plan.components.get(arch_k8s_comp.id) if arch_k8s_comp else None
 
+        # Campaign-scoped Fact-Chaining artifacts (identical across every step in this chain)
+        temp_access_key = f"ASIA{rng.randbytes(8).hex().upper()}"
+        session_id = f"sess-{corr_id[:10]}"
+        stolen_token = f"eyJhbGciOiJSUzI1NiJ9.{corr_id[:12]}"
+        assumed_role_arn = f"arn:aws:iam::123456789012:role/{default_svc}-prod-role"
+        parent_pid = str(rng.randint(1200, 9800))
+        attacker_ip = actor.source_ip
+        comp_ip_map: dict[str, str] = {}
+
         for st in custom_def.steps:
             cur_ts = cur_ts + timedelta(seconds=st.delay_seconds)
             if actor.endpoint is not None:
@@ -102,32 +111,81 @@ def generate_threat_chain(
                 "{bucket}": arch_s3_plan.storage_bucket if arch_s3_plan else comp_plan.storage_bucket,
                 "{namespace}": k8s_ns,
                 "{service}": default_svc,
+                "{temp_access_key}": temp_access_key,
+                "{assumed_role_arn}": assumed_role_arn,
+                "{session_id}": session_id,
+                "{stolen_token}": stolen_token,
+                "{parent_pid}": parent_pid,
+                "{client_ip}": attacker_ip,
+                "{attacker_ip}": attacker_ip,
             }
-            details = {k: _expand_custom_value(v, replacements) for k, v in st.details.items()}
-            if st.log_source.value.startswith("edr_") and actor.endpoint is None and "os_type" not in details:
-                details["os_type"] = endpointless_os
-
-            ev = _make_event(
-                topo,
-                actor,
-                st.log_source,
-                cur_ts,
-                corr_id,
-                _next_step(),
-                st.mitre_tactic,
-                st.mitre_technique,
-                st.event_type,
-                st.action,
-                st.outcome,
-                st.severity,
-                "10.30.0.10",
-                "custom_sensor",
-                fallback_comp_id,
-                details,
-                preferred_asset_types=pref,
+            step_src_comp = (getattr(st, "source_component", None) or "").strip()
+            step_src_ip: str | None = None
+            if step_src_comp and step_src_comp not in ("external", "endpoint"):
+                if step_src_comp in comp_ip_map:
+                    step_src_ip = comp_ip_map[step_src_comp]
+                elif step_src_comp in topo.by_id:
+                    step_src_ip = topo.pick_instance(topo.by_id[step_src_comp], affinity_key=actor.actor_id).ip_address
+            expanded_vector = (
+                _expand_custom_value(st.movement_vector, replacements)
+                if getattr(st, "movement_vector", "")
+                else ""
             )
-            ev.labels["is_custom_scenario"] = True
-            events.append(ev)
+
+            burst_total = max(1, min(20, getattr(st, "burst_count", 1) or 1))
+            burst_gap = max(1, min(30, getattr(st, "burst_interval_seconds", 2) or 2))
+            for burst_idx in range(burst_total):
+                if burst_idx > 0:
+                    cur_ts = cur_ts + timedelta(seconds=burst_gap)
+                details = {k: _expand_custom_value(v, replacements) for k, v in st.details.items()}
+                details.setdefault("correlation_session", session_id)
+                if getattr(st, "movement_type", None):
+                    details.setdefault("movement_type", st.movement_type)
+                if expanded_vector:
+                    details.setdefault("movement_vector", expanded_vector)
+                if step_src_comp:
+                    details.setdefault("src_component", step_src_comp)
+                if burst_total > 1:
+                    details["attempt_number"] = burst_idx + 1
+                    details["burst_total"] = burst_total
+                if st.log_source.value.startswith("edr_") and actor.endpoint is None and "os_type" not in details:
+                    details["os_type"] = endpointless_os
+
+                ev = _make_event(
+                    topo,
+                    actor,
+                    st.log_source,
+                    cur_ts,
+                    corr_id,
+                    _next_step(),
+                    st.mitre_tactic,
+                    st.mitre_technique,
+                    st.event_type,
+                    st.action,
+                    st.outcome,
+                    st.severity,
+                    "10.30.0.10",
+                    "custom_sensor",
+                    fallback_comp_id,
+                    details,
+                    src_ip_override=step_src_ip,
+                    preferred_asset_types=pref,
+                    target_component_override=target_override or None,
+                )
+                ev.labels["is_custom_scenario"] = True
+                ev.labels["scenario_name"] = custom_def.name
+                if getattr(st, "movement_type", None):
+                    ev.labels["movement_type"] = st.movement_type
+                if expanded_vector:
+                    ev.labels["movement_vector"] = expanded_vector
+                if getattr(st, "requires_facts", None) or getattr(st, "produces_facts", None):
+                    ev.labels["fact_chain"] = {
+                        "requires": list(st.requires_facts),
+                        "produces": list(st.produces_facts),
+                    }
+                if ev.dst_component and ev.dst_ip:
+                    comp_ip_map[ev.dst_component] = ev.dst_ip
+                events.append(ev)
 
     elif scenario == "dynamic_graph_intrusion":
         events.extend(

@@ -19,7 +19,7 @@
         parts.push(`<rect class="topo-badge-isolated" x="${x}" y="-9" width="${w}" height="15" rx="5"/>`);
         parts.push(`<text class="topo-badge-isolated-text" x="${x + w / 2}" y="1.5" text-anchor="middle">ISOLATED</text>`);
       } else if (hits > 0) {
-        const txt = `LIVE ×${hits}`;
+        const txt = `ALERT ×${hits}`;
         const w = Math.max(48, txt.length * 5.6 + 10);
         const x = TOPO_NODE_W - w - 8;
         parts.push(`<rect class="topo-badge-live-hit" x="${x.toFixed(1)}" y="-9" width="${w.toFixed(1)}" height="15" rx="5"/>`);
@@ -189,34 +189,47 @@
     return (fleetEntry && fleetEntry.count) || 1;
   }
 
-  const TIER_ORDER = ['external', 'dmz', 'internal_app', 'internal_data'];
-  const PERIMETER_EDGE_TYPES = new Set(['waf', 'cdn', 'dns', 'email_gateway', 'vpn', 'firewall']);
-  const DATA_CONTROL_TYPES = new Set(['database', 'object_storage', 'data_warehouse', 'cache', 'secrets_manager', 'siem', 'iam']);
+  const TIER_ORDER = ['external', 'dmz', 'internal_app', 'corporate', 'internal_data'];
+  const EXTERNAL_EDGE_SAAS_TYPES = new Set(['cdn', 'email_gateway', 'idp_sso']);
+  const DMZ_PERIMETER_TYPES = new Set(['firewall', 'waf', 'vpn', 'load_balancer', 'api_gateway']);
+  const CORPORATE_TYPES = new Set(['workstation', 'active_directory', 'edr', 'dlp']);
+  const DATA_CONTROL_TYPES = new Set([
+    'database', 'object_storage', 'data_warehouse', 'cache',
+    'secrets_manager', 'siem', 'iam', 'bastion', 'cicd', 'git_repo', 'container_registry',
+  ]);
 
   function classifySecurityTier(comp) {
     const zone = comp.zone || '';
+    const tp = comp.type || '';
     const isPublic = comp.exposure === 'public';
+
+    // 1. External / Global Edge / Public SaaS (outside org perimeter)
     if (zone === 'internet') {
       return 'external';
     }
-    if (isPublic && PERIMETER_EDGE_TYPES.has(comp.type)) {
+    if (isPublic && (EXTERNAL_EDGE_SAAS_TYPES.has(tp) || tp === 'dns')) {
       return 'external';
     }
+
+    // 2. DMZ / Perimeter (org boundary appliances & public web tier)
     if (zone === 'dmz') {
       return 'dmz';
     }
-    if (zone === 'data' || zone === 'cloud_control_plane') {
-      return 'internal_data';
-    }
-    if (zone === 'private_app' || zone === 'corporate' || zone === 'management') {
-      return 'internal_app';
-    }
-    if (isPublic) {
+    if (isPublic && (DMZ_PERIMETER_TYPES.has(tp) || tp === 'web_app')) {
       return 'dmz';
     }
-    if (DATA_CONTROL_TYPES.has(comp.type)) {
+
+    // 3. Corporate / Employee Endpoints & Office Security
+    if (zone === 'corporate' || CORPORATE_TYPES.has(tp)) {
+      return 'corporate';
+    }
+
+    // 4. Internal Data, Identity Control & Management Plane
+    if (zone === 'data' || zone === 'management' || zone === 'cloud_control_plane' || DATA_CONTROL_TYPES.has(tp)) {
       return 'internal_data';
     }
+
+    // 5. Internal App & Workload Tier (private_app)
     return 'internal_app';
   }
 
@@ -546,6 +559,9 @@
         <marker id="arrow-threat" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--rose)"/>
         </marker>
+        <marker id="arrow-trust" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--violet)"/>
+        </marker>
       </defs>
     `;
 
@@ -574,8 +590,10 @@
       const curveOffset = totalPair > 1 ? (seenIdx - (totalPair - 1) / 2) * 32 : 0;
 
       const isThreatEdge = (malHitsByComp[edge.source] || 0) > 0 && (malHitsByComp[edge.target] || 0) > 0;
+      const isTrustEdge = edge.edge_type === 'identity_trust';
       let edgeKind = 'default';
       if (isThreatEdge) edgeKind = 'threat';
+      else if (isTrustEdge) edgeKind = 'trust';
       else if (srcComp.zone === 'dmz' || srcComp.exposure === 'public') edgeKind = 'public';
       else if (srcComp.zone === 'private_app' || dstComp.zone === 'data') edgeKind = 'app';
       else if (srcComp.zone === 'corporate' || srcComp.zone === 'management') edgeKind = 'internal';
@@ -586,12 +604,14 @@
         `<path id="topo-edge-path-${idx}" class="${edgeCls}" d="${geom.d}" marker-end="url(#arrow-${edgeKind})"/>`
       );
       if (edge.protocol) {
-        const labelTxt = String(edge.protocol);
+        const labelTxt = isTrustEdge ? `IAM · ${edge.protocol}` : String(edge.protocol);
         const pillW = Math.max(28, labelTxt.length * 6.5 + 12);
+        const pillCls = isTrustEdge ? 'topo-edge-pill pill-trust' : 'topo-edge-pill';
+        const txtCls = isTrustEdge ? 'topo-edge-label label-trust' : 'topo-edge-label';
         edgeParts.push(
           `<g id="topo-edge-label-${idx}" transform="translate(${geom.lx.toFixed(1)}, ${geom.ly.toFixed(1)})">` +
-            `<rect class="topo-edge-pill" x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="18" rx="9"/>` +
-            `<text class="topo-edge-label" x="0" y="3.5" text-anchor="middle">${escapeHtml(labelTxt)}</text>` +
+            `<rect class="${pillCls}" x="${(-pillW / 2).toFixed(1)}" y="-9" width="${pillW.toFixed(1)}" height="18" rx="9"/>` +
+            `<text class="${txtCls}" x="0" y="3.5" text-anchor="middle">${escapeHtml(labelTxt)}</text>` +
           '</g>'
         );
       }
@@ -612,10 +632,31 @@
       const isAppliance = role === 'network';
       const fleetCount = getComponentFleetCount(comp.id);
       const tier = classifySecurityTier(comp, null);
+      const isCloudSaasManaged = (c) => {
+        if (!c || c.type === 'workstation' || c.type === 'vm_server' || c.type === 'bastion') return false;
+        if (c.metadata && c.metadata.hosting_model === 'managed_saas') return true;
+        const v = String(c.vendor || '').toLowerCase();
+        return [
+          'okta', 'aws_iam', 'crowdstrike_falcon', 'github_actions', 'github', 'proofpoint',
+          'aws_s3', 'aws_waf', 'aws_apigw', 'aws_rds', 'aws_ecr', 'aws_kms', 'aws_secrets_manager',
+          'azure_ad', 'entra_id', 'google_workspace', 'microsoft_365', 'cloudflare', 'cloudflare_waf',
+          'aws_cloudfront', 'aws_lambda',
+        ].includes(v);
+      };
+      const getSiemVendorTag = (c) => {
+        const v = String((c && c.vendor) || '').toLowerCase();
+        if (v.includes('splunk')) return { tag: 'SIEM · SPLUNK', pill: 'SIEM MGR' };
+        if (v.includes('elastic')) return { tag: 'SIEM · ELASTIC', pill: 'SIEM MGR' };
+        if (v.includes('sentinel')) return { tag: 'SIEM · SENTINEL', pill: 'SIEM MGR' };
+        if (v.includes('qradar')) return { tag: 'SIEM · QRADAR', pill: 'SIEM MGR' };
+        if (v.includes('wazuh')) return { tag: 'SIEM · WAZUH', pill: 'WAZUH #000' };
+        return { tag: 'SIEM · MGR', pill: 'SIEM MGR' };
+      };
+      const siemInfo = isSiemMgr ? getSiemVendorTag(comp) : null;
       const tagText = isSiemMgr
-        ? 'SIEM · WAZUH MGR'
+        ? siemInfo.tag
         : isAppliance
-          ? (tier === 'external' ? 'NET · EDGE' : 'NET · DMZ')
+          ? (tier === 'external' ? 'NET · EXT' : 'NET · DMZ')
           : `${roleSt.tag} · ${(ZONE_STYLE[comp.zone] || ZONE_STYLE.private_app).tag}`;
       const zoneCls = comp.zone ? `zone-${escapeHtml(comp.zone)}` : '';
       const liveOv = state.liveOverlay && state.liveOverlay.running ? state.liveOverlay : null;
@@ -637,7 +678,8 @@
       const typeInfo = getAssetTypeInfo ? getAssetTypeInfo(comp.type) : { label: comp.type, desc: '' };
       const rawName = typeInfo.label || comp.name || comp.id;
       const label = rawName.length > 18 ? `${rawName.slice(0, 17)}…` : rawName;
-      const rawSub = `${comp.id} · ${comp.ip_address || '-'}`;
+      const isManagedSaas = isCloudSaasManaged(comp);
+      const rawSub = isManagedSaas ? `${comp.id} · SaaS / Managed` : `${comp.id} · ${comp.ip_address || '-'}`;
       const sub = rawSub.length > 29 ? `${rawSub.slice(0, 28)}…` : rawSub;
       const hoverDesc = typeInfo.desc ? ` — ${typeInfo.desc}` : '';
 
@@ -655,7 +697,7 @@
         const mgrW = 72;
         const mgrX = TOPO_NODE_W - mgrW - 10;
         nodeParts.push(`<rect class="topo-siem-pill" x="${mgrX.toFixed(1)}" y="12" width="${mgrW}" height="17" rx="5"/>`);
-        nodeParts.push(`<text class="topo-siem-text" x="${(mgrX + mgrW / 2).toFixed(1)}" y="23.5" text-anchor="middle">SERVER #000</text>`);
+        nodeParts.push(`<text class="topo-siem-text" x="${(mgrX + mgrW / 2).toFixed(1)}" y="23.5" text-anchor="middle">${escapeHtml(siemInfo.pill)}</text>`);
       } else {
         const fleetStr = `×${fleetCount}`;
         const fleetW = Math.max(28, fleetStr.length * 6.5 + 10);
@@ -701,17 +743,29 @@
       labelGroupEl: p.hasLabel ? svg.querySelector(`#topo-edge-label-${p.idx}`) : null,
     }));
 
+    applySelectionFocus();
+
     svg.querySelectorAll('.topo-node').forEach((el) => {
-      el.addEventListener('click', () => {
+      el.addEventListener('click', (ev) => {
+        ev.stopPropagation();
         if (state.topoSuppressClick) return;
         const nodeId = el.getAttribute('data-node-id');
-        state.selectedNodeId = nodeId;
-        svg.querySelectorAll('.topo-node').forEach((n) => {
-          n.classList.toggle('selected', n.getAttribute('data-node-id') === nodeId);
-        });
+        state.selectedNodeId = state.selectedNodeId === nodeId ? null : nodeId;
+        applySelectionFocus();
         renderNodeInspector();
       });
     });
+
+    svg.onclick = (ev) => {
+      if (state.topoSuppressClick) return;
+      if (ev.target === svg || (ev.target && ev.target.classList && ev.target.classList.contains('topo-lane-bg'))) {
+        if (state.selectedNodeId) {
+          state.selectedNodeId = null;
+          applySelectionFocus();
+          renderNodeInspector();
+        }
+      }
+    };
 
     if (options.fit || (state.topoNeedsFit && container && container.clientWidth > 0)) {
       state.topoNeedsFit = false;
@@ -1034,6 +1088,38 @@
       : '';
   }
 
+  function applySelectionFocus() {
+    const svg = $('topology-svg');
+    if (!svg) return;
+    const selId = state.selectedNodeId;
+    const connectedNodes = new Set();
+    if (selId) {
+      connectedNodes.add(selId);
+      (state.topoEdgesMeta || []).forEach((em) => {
+        if (em.srcId === selId || em.dstId === selId) {
+          connectedNodes.add(em.srcId);
+          connectedNodes.add(em.dstId);
+        }
+      });
+    }
+    svg.querySelectorAll('.topo-node').forEach((n) => {
+      const nid = n.getAttribute('data-node-id');
+      n.classList.toggle('selected', Boolean(selId && nid === selId));
+      n.classList.toggle('is-flow-connected', Boolean(selId && connectedNodes.has(nid)));
+      n.classList.toggle('is-dimmed', Boolean(selId && !connectedNodes.has(nid)));
+    });
+    (state.topoEdgesMeta || []).forEach((em) => {
+      const isConn = Boolean(selId && (em.srcId === selId || em.dstId === selId));
+      if (em.pathEl) {
+        em.pathEl.classList.toggle('is-flow-connected', isConn);
+        em.pathEl.classList.toggle('is-dimmed', Boolean(selId && !isConn));
+      }
+      if (em.labelGroupEl) {
+        em.labelGroupEl.classList.toggle('is-dimmed', Boolean(selId && !isConn));
+      }
+    });
+  }
+
   function renderNodeInspector() {
     const pane = $('node-inspector');
     const arch = state.architecture;
@@ -1233,8 +1319,153 @@
         `</span></div>`
       : '';
 
+    const ASSET_WHY_KO = {
+      bastion: '내부 앱·K8s·DB 서버의 SSH(22) 포트를 외부에 직접 열지 않고, MFA와 세션 녹화가 적용된 단 하나의 통제 경유지로 관리 접속을 집중시켜 공격 표면을 최소화하기 위해 필요합니다.',
+      waf: '외부 사용자의 HTTP/HTTPS 요청이 웹/앱 서버에 닿기 전에 SQLi·XSS·SSRF·봇 공격을 1차 차단하기 위해 경계에 배치합니다.',
+      cdn: '전 세계 엣지에서 정적 콘텐츠를 캐싱해 속도를 높이고, 대규모 DDoS 트래픽이 원본 서버까지 도달하지 않도록 흡수합니다.',
+      load_balancer: '외부 트래픽을 여러 내부 서버로 분산하고 장애 노드를 자동 제외하며, 내부 서버의 실제 사설 IP를 외부에 숨깁니다.',
+      api_gateway: '다수의 백엔드 API 진입점을 하나로 통합해 JWT 인증, 호출량 제한(Rate Limit), 로깅을 일관되게 강제합니다.',
+      web_app: '외부·내부 사용자의 실제 웹/비즈니스 요청을 처리하는 핵심 서버로, DMZ 뒤쪽 사설망에서 DB/캐시와 통신합니다.',
+      firewall: '인터넷·DMZ·내부망·데이터망 사이의 허용 포트와 프로토콜만 통과시켜 침해 시 측면 이동(Lateral Movement)을 막습니다.',
+      vpn: '재택근무자나 외부 운영자가 암호화 터널과 MFA를 거쳐 안전하게 사내망·관리망에 접속할 수 있게 합니다.',
+      dns: '내부/외부 도메인 이름을 IP로 변환하며, 악성 C2 비코닝이나 DNS 터널링 유출을 탐지하는 핵심 로그원입니다.',
+      kubernetes: '컨테이너 기반 마이크로서비스를 자동 배포·확장·복구하며, 네임스페이스와 NetworkPolicy로 워크로드를 격리합니다.',
+      vm_server: '독립 OS 위에서 레거시 애플리케이션, 배치 작업, 내부 관리 도구를 실행하는 범용 서버입니다.',
+      serverless: '상시 서버 없이 이벤트 발생 시 코드만 실행해 운영 부담을 줄이며, IAM 실행 역할의 최소 권한 관리가 핵심입니다.',
+      microservice: '결제·인증·주문 등 특정 도메인 기능만 독립적으로 처리해 장애 격리와 개별 확장을 가능하게 합니다.',
+      idp_sso: '임직원과 관리자의 통합 로그인(SSO)과 MFA 정책을 중앙에서 통제해 계정 탈취 피해를 막습니다.',
+      iam: '클라우드 리소스 접근 권한과 임시 자격증명(STS)을 제어하는 최상위 권한 평면입니다.',
+      active_directory: '사내 Windows PC와 서버의 계정·그룹·보안 정책(GPO)을 중앙 관리하는 Tier-0 디렉터리 서버입니다.',
+      secrets_manager: 'DB 비밀번호·API 키·인증서를 소스코드에 넣지 않고 암호화 보관·자동 순환하기 위해 필요합니다.',
+      workstation: '임직원·개발자·관리자가 업무를 수행하는 물리 PC로, 피싱·악성코드 등 초기 침투가 가장 빈번한 지점입니다.',
+      edr: '사내 단말과 서버의 프로세스·파일·네트워크 행위를 실시간 감시하고 침해 시 원격 격리를 수행합니다.',
+      siem: '전체 인프라와 단말의 보안 로그를 격리된 관리망(#000)으로 모아 상관분석·탐지·침해대응을 수행하는 관제 핵심입니다.',
+      dlp: '개인정보·기밀 문서가 이메일·웹·스토리지로 무단 반출되는 것을 탐지·차단합니다.',
+      email_gateway: '사내 메일함에 도달하기 전에 피싱 링크·악성 첨부파일·스푸핑 메일을 1차 검사·격리합니다.',
+      database: '고객·결제·업무 핵심 데이터를 저장하는 최상위 보호 자산(Crown Jewel)으로, 앱 티어 지정 포트 외 접근을 차단합니다.',
+      object_storage: '대용량 파일·백업·로그를 저장하며, 퍼블릭 버킷 오설정이나 IAM 탈취 시 대량 유출 표적이 됩니다.',
+      data_warehouse: '전사 분석·정산 데이터를 집약하는 저장소로, 내부자 대량 조회/반출 감시가 필수입니다.',
+      cache: '세션 토큰과 빈번한 조회 데이터를 메모리에 보관해 DB 부하를 줄이고 응답 속도를 높입니다.',
+      cicd: '코드 빌드·테스트·배포를 자동화하는 핵심 파이프라인으로, 변조 시 프로덕션 전체에 악성 코드가 배포될 수 있습니다.',
+      git_repo: '소스코드와 인프라 코드(IaC)의 원본을 관리하며, 브랜치 보호·코드 리뷰로 공급망 변조를 방지합니다.',
+      container_registry: '검증된 컨테이너 이미지를 보관·배포하며, 취약점 스캔과 이미지 서명으로 악성 컨테이너 유입을 막습니다.',
+    };
+
+    const compMeta = (comp.metadata && typeof comp.metadata === 'object') ? comp.metadata : {};
+    const hostingKey = String(compMeta.hosting_model || '').trim();
+    const hostingLabels = {
+      dedicated_server: t('insp.host_dedicated'),
+      cluster: t('insp.host_cluster'),
+      managed_saas: t('insp.host_managed'),
+      appliance: t('insp.host_appliance'),
+      endpoint_fleet: t('insp.host_fleet'),
+    };
+    const runningSvcs = Array.isArray(compMeta.running_services) ? compMeta.running_services.filter(Boolean) : [];
+    const internalArch = typeof compMeta.internal_architecture === 'string' ? compMeta.internal_architecture.trim() : '';
+    const secRole = state.lang === 'ko' && ASSET_WHY_KO[comp.type]
+      ? ASSET_WHY_KO[comp.type]
+      : (typeof compMeta.security_role === 'string' ? compMeta.security_role.trim() : '');
+
+    // Upstream / Downstream connected flow summary
+    const upEdges = [];
+    const downEdges = [];
+    const seenUp = new Set();
+    const seenDown = new Set();
+    (state.architecture && state.architecture.edges || []).forEach((e) => {
+      const isTrust = e.edge_type === 'identity_trust';
+      if (e.target === comp.id && !seenUp.has(e.source)) {
+        seenUp.add(e.source);
+        upEdges.push({ id: e.source, isTrust });
+      }
+      if (e.source === comp.id && !seenDown.has(e.target)) {
+        seenDown.add(e.target);
+        downEdges.push({ id: e.target, isTrust });
+      }
+    });
+    const jumpBtnStyle = 'font-size:10px;cursor:pointer;background:var(--bg-card);border:1px solid var(--border-strong);color:var(--text);padding:2px 7px;border-radius:999px;';
+    const trustBtnStyle = 'font-size:10px;cursor:pointer;background:var(--violet-bg);border:1px dashed var(--violet);color:var(--violet);padding:2px 7px;border-radius:999px;font-weight:600;';
+    const renderJumpChip = (item) => `<button type="button" class="pill mono" data-insp-jump="${escapeHtml(item.id)}" title="${item.isTrust ? 'Identity/IAM Trust' : 'Network Flow'}" style="${item.isTrust ? trustBtnStyle : jumpBtnStyle}">${item.isTrust ? 'IAM ' : ''}${escapeHtml(item.id)}</button>`;
+    const flowLinksHtml = (upEdges.length > 0 || downEdges.length > 0)
+      ? `<div><div class="kv-key" style="margin-bottom:3px;">${state.lang === 'ko' ? '연결된 네트워크 · 권한 신뢰 흐름 (클릭 이동)' : 'Connected Network & Trust Flow (click to jump)'}</div>` +
+        `<div style="font-size:10.5px;display:flex;flex-wrap:wrap;gap:4px;align-items:center;">` +
+          (upEdges.length > 0 ? `<span class="muted">${state.lang === 'ko' ? '유입:' : 'In:'}</span>` + upEdges.map(renderJumpChip).join('') + `<span class="muted">→</span>` : '') +
+          `<strong class="mono" style="color:var(--accent);">${escapeHtml(comp.id)}</strong>` +
+          (downEdges.length > 0 ? `<span class="muted">→</span>` + downEdges.map(renderJumpChip).join('') : '') +
+        `</div></div>`
+      : '';
+    function buildInternalArchitectureSvg(compId, hostLabel, stages, svcs) {
+      const stageList = stages.slice(0, 4);
+      const svcList = svcs.slice(0, 5);
+      const w = 360;
+      const stageY = 28;
+      const stageH = 26;
+      const svcY = stageList.length > 0 ? 74 : 30;
+      const h = svcList.length > 0 ? svcY + 34 : (stageList.length > 0 ? stageY + stageH + 16 : 64);
+      const parts = [];
+      parts.push(`<svg viewBox="0 0 ${w} ${h}" style="width:100%;height:auto;display:block;" role="img" aria-label="Internal asset diagram">`);
+      parts.push(`<rect x="2" y="2" width="${w - 4}" height="${h - 4}" rx="8" fill="var(--bg-card)" stroke="var(--border-strong)" stroke-dasharray="4 3" stroke-width="1"/>`);
+      parts.push(`<text x="10" y="16" font-size="9.5" font-weight="700" fill="var(--text-muted)" font-family="var(--font-mono)">${escapeHtml(compId)} · ${escapeHtml(hostLabel)}</text>`);
+      if (stageList.length > 0) {
+        const gap = 12;
+        const pad = 10;
+        const boxW = Math.floor((w - pad * 2 - gap * (stageList.length - 1)) / stageList.length);
+        stageList.forEach((st, i) => {
+          const x = pad + i * (boxW + gap);
+          const short = st.length > 17 ? `${st.slice(0, 16)}…` : st;
+          parts.push(`<rect x="${x}" y="${stageY}" width="${boxW}" height="${stageH}" rx="5" fill="var(--accent-soft)" stroke="var(--accent-border)" stroke-width="1"/>`);
+          parts.push(`<text x="${x + boxW / 2}" y="${stageY + 16}" font-size="8.2" font-weight="600" fill="var(--text)" text-anchor="middle">${escapeHtml(short)}</text>`);
+          if (i < stageList.length - 1) {
+            const ax1 = x + boxW + 2;
+            const ax2 = x + boxW + gap - 2;
+            const ay = stageY + stageH / 2;
+            parts.push(`<line x1="${ax1}" y1="${ay}" x2="${ax2}" y2="${ay}" stroke="var(--accent)" stroke-width="1.3"/>`);
+            parts.push(`<polygon points="${ax2},${ay} ${ax2 - 3.5},${ay - 2.5} ${ax2 - 3.5},${ay + 2.5}" fill="var(--accent)"/>`);
+          }
+        });
+      }
+      if (svcList.length > 0) {
+        const pad = 10;
+        const gap = 6;
+        const pillW = Math.floor((w - pad * 2 - gap * (svcList.length - 1)) / svcList.length);
+        svcList.forEach((svc, i) => {
+          const x = pad + i * (pillW + gap);
+          const short = svc.length > 13 ? `${svc.slice(0, 12)}…` : svc;
+          parts.push(`<rect x="${x}" y="${svcY}" width="${pillW}" height="22" rx="4" fill="var(--bg-elevated)" stroke="var(--border)" stroke-width="1"/>`);
+          parts.push(`<text x="${x + pillW / 2}" y="${svcY + 14}" font-size="8.2" font-family="var(--font-mono)" fill="var(--text-secondary)" text-anchor="middle">${escapeHtml(short)}</text>`);
+        });
+      }
+      parts.push('</svg>');
+      return parts.join('');
+    }
+
+    const archStages = internalArch ? internalArch.split(/\s*(?:→|->)\s*/).filter(Boolean) : [];
+    const internalSvg = (archStages.length > 0 || runningSvcs.length > 0)
+      ? `<div style="margin:2px 0;">${buildInternalArchitectureSvg(comp.id, hostingLabels[hostingKey] || hostingKey || comp.type, archStages, runningSvcs)}</div>`
+      : '';
+
+    const internalHtml = (hostingKey || runningSvcs.length > 0 || internalArch || secRole || flowLinksHtml)
+      ? `<div style="margin:8px 0 10px;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg-subtle);display:flex;flex-direction:column;gap:6px;">` +
+          `<div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px;">` +
+            `<strong style="font-size:11.5px;white-space:nowrap;">${escapeHtml(t('insp.internal_title'))}</strong>` +
+            (hostingKey ? `<span class="badge mono" style="font-size:10px;white-space:nowrap;">${escapeHtml(hostingLabels[hostingKey] || hostingKey)}</span>` : '') +
+          `</div>` +
+          internalSvg +
+          flowLinksHtml +
+          (runningSvcs.length > 0
+            ? `<div><div class="kv-key" style="margin-bottom:3px;">${escapeHtml(t('insp.running_services'))}</div><div style="display:flex;flex-wrap:wrap;gap:4px;">${runningSvcs.map((s) => `<span class="pill mono" style="font-size:10px;">${escapeHtml(String(s))}</span>`).join('')}</div></div>`
+            : '') +
+          (internalArch
+            ? `<div><div class="kv-key">${escapeHtml(t('insp.internal_arch'))}</div><div class="mono" style="font-size:10.5px;color:var(--text);">${escapeHtml(internalArch)}</div></div>`
+            : '') +
+          (secRole
+            ? `<div><div class="kv-key">${escapeHtml(t('insp.security_role'))}</div><div style="font-size:11.5px;color:var(--text-secondary);">${escapeHtml(secRole)}</div></div>`
+            : '') +
+        `</div>`
+      : '';
+
     pane.innerHTML = `
       ${typeInfo.desc ? `<div class="sim-narrative" style="margin-bottom:10px"><strong>${escapeHtml(typeInfo.label)}</strong><div style="margin-top:3px">${escapeHtml(typeInfo.desc)}</div></div>` : ''}
+      ${internalHtml}
       ${liveStatusRow}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.comp_id'))}</span><strong class="mono">${escapeHtml(comp.id)}</strong></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.role'))}</span><strong>${escapeHtml(roleSt.tag)} · ${escapeHtml(roleLabel)}</strong></div>
@@ -1244,7 +1475,7 @@
       ${fleetEntry && fleetEntry.subnet_cidr ? `<div class="kv-row"><span class="kv-key">${state.lang === 'ko' ? '대표 서브넷' : 'Primary Subnet'}</span><span class="mono">${escapeHtml(fleetEntry.subnet_cidr)}</span></div>` : ''}
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.type'))}</span><span>${escapeHtml(typeInfo.label)} <span class="muted mono">(${escapeHtml(comp.type)})</span></span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.zone'))}</span><span>${escapeHtml(comp.zone)}</span></div>
-      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(comp.ip_address || '-')}</span></div>
+      <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.ip'))}</span><span class="mono">${escapeHtml(hostingKey === 'managed_saas' ? (state.lang === 'ko' ? 'SaaS / Managed (외부 관리형)' : 'SaaS / Managed') : (comp.ip_address || '-'))}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.fqdn'))}</span><span class="mono">${escapeHtml(comp.fqdn || '-')}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.vendor'))}</span><span>${escapeHtml(comp.vendor || '-')}</span></div>
       <div class="kv-row"><span class="kv-key">${escapeHtml(t('insp.exposure'))}</span><span>${comp.exposure === 'public' ? escapeHtml(t('insp.public')) : escapeHtml(comp.exposure)}</span></div>
@@ -1256,6 +1487,19 @@
       ${groupHtml}
       ${instHtml}
     `;
+
+    pane.querySelectorAll('[data-insp-jump]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetId = btn.getAttribute('data-insp-jump');
+        if (targetId) {
+          state.selectedNodeId = targetId;
+          inspFilterSubnet = '';
+          inspFilterGroup = '';
+          applySelectionFocus();
+          renderNodeInspector();
+        }
+      });
+    });
 
     pane.querySelectorAll('[data-insp-subnet]').forEach((btn) => {
       btn.addEventListener('click', () => {

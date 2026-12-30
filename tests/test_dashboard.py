@@ -35,13 +35,11 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     js_chunks = [r_js.text]
     for mod_path in (
         "/static/js/i18n.js",
-        "/static/js/tour.js",
         "/static/js/events.js",
         "/static/js/mitre.js",
         "/static/js/topology.js",
         "/static/js/simulation.js",
         "/static/js/llm_modal.js",
-        "/static/js/replay_modal.js",
         "/static/js/live_lab.js",
         "/static/js/audit_view.js",
         "/static/js/workspace.js",
@@ -86,19 +84,18 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
     assert total_actors_tag is not None
     assert "value=" not in total_actors_tag.group(0)
 
-    for expected_id in ("activity-feed", "severity-strip", "zone-filter-pills", "cmd-palette-modal", "btn-theme-toggle"):
+    for expected_id in ("activity-feed", "severity-strip", "zone-filter-pills", "active-selection-bar", "btn-theme-toggle"):
         assert expected_id in html_ids
     for view_name in ("dashboard", "live", "graph", "events", "mitre", "audit", "scope"):
         assert f'data-view="{view_name}"' in html and f'id="view-{view_name}"' in html
 
     i18n_src = (STATIC_DIR / "js" / "i18n.js").read_text(encoding="utf-8")
     en_sec = i18n_src.split("ko: {")[0]
-    ko_sec = i18n_src.split("ko: {")[1].split("ja: {")[0]
-    ja_sec = i18n_src.split("ja: {")[1].split("};")[0]
+    ko_sec = i18n_src.split("ko: {")[1].split("};")[0]
     used_i18n_keys = set(re.findall(r'data-i18n(?:-(?:placeholder|title|tip))?="([^"]+)"', html)) | set(
         re.findall(r"\bt\(\s*'([^']+)'", js)
     )
-    for locale_name, sec in (("en", en_sec), ("ko", ko_sec), ("ja", ja_sec)):
+    for locale_name, sec in (("en", en_sec), ("ko", ko_sec)):
         locale_keys = set(re.findall(r"'([^']+)':", sec))
         missing_keys = used_i18n_keys - locale_keys
         assert missing_keys == set(), f"Missing i18n keys in '{locale_name}': {sorted(missing_keys)}"
@@ -324,7 +321,7 @@ def test_best_of_n_scenario_and_simulation_scoring():
     assert d_sim["candidate_ranking"][0]["score"]["total"] >= d_sim["candidate_ranking"][1]["score"]["total"]
     assert d_sim["score"]["gate_passed"] is True
     assert d_sim["score"]["disqualified"] is False
-    assert len(d_sim["score"]["metrics"]) == 4
+    assert len(d_sim["score"]["metrics"]) == 5
     assert all(0.0 <= m["raw_ratio"] <= 1.0 and m["explanation"] for m in d_sim["score"]["metrics"])
 
     from archsim.parsers import parse_architecture_text

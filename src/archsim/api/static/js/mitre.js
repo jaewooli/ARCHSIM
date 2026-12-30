@@ -20,9 +20,7 @@
       name: techId,
       desc: state.lang === 'ko'
         ? '시뮬레이션된 공격 체인에서 관측된 MITRE ATT&CK 기법입니다.'
-        : state.lang === 'ja'
-          ? 'シミュレーションされた攻撃チェーンで観測された MITRE ATT&CK 手法です。'
-          : 'MITRE ATT&CK technique observed in the simulated attack chain.',
+        : 'MITRE ATT&CK technique observed in the simulated attack chain.',
     };
   }
 

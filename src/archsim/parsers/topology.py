@@ -24,11 +24,16 @@ def _coerce_asset_type(raw: str) -> AssetType:
         "nlb": "load_balancer",
         "elb": "load_balancer",
         "apigw": "api_gateway",
+        "apigateway": "api_gateway",
         "api": "api_gateway",
+        "cloudfront": "cdn",
+        "wafv2": "waf",
         "k8s": "kubernetes",
         "eks": "kubernetes",
         "aks": "kubernetes",
         "gke": "kubernetes",
+        "docker": "kubernetes",
+        "container": "microservice",
         "ec2": "vm_server",
         "vm": "vm_server",
         "server": "vm_server",
@@ -38,9 +43,13 @@ def _coerce_asset_type(raw: str) -> AssetType:
         "postgres": "database",
         "mysql": "database",
         "s3": "object_storage",
+        "bucket": "object_storage",
         "blob": "object_storage",
         "gcs": "object_storage",
         "okta": "idp_sso",
+        "entra": "idp_sso",
+        "entra_id": "idp_sso",
+        "azure_ad": "idp_sso",
         "sso": "idp_sso",
         "idp": "idp_sso",
         "ad": "active_directory",
@@ -50,12 +59,19 @@ def _coerce_asset_type(raw: str) -> AssetType:
         "crowdstrike": "edr",
         "defender": "edr",
         "sentinelone": "edr",
+        "wazuh": "siem",
+        "splunk": "siem",
+        "opensearch": "siem",
+        "fortigate": "firewall",
+        "paloalto": "firewall",
         "github": "git_repo",
         "gitlab": "git_repo",
         "jenkins": "cicd",
         "github_actions": "cicd",
         "ecr": "container_registry",
         "vault": "secrets_manager",
+        "kms": "secrets_manager",
+        "secretsmanager": "secrets_manager",
         "ssh": "bastion",
         "jumpbox": "bastion",
         "redis": "cache",
@@ -169,11 +185,20 @@ def parse_topology_dict(
             p = int(edge["port"])
             if 1 <= p <= 65535:
                 parsed_ports.append(p)
+        proto_str = str(edge.get("protocol") or "https")
+        raw_et = str(edge.get("edge_type") or "").strip().lower()
+        if raw_et in ("network", "identity_trust"):
+            edge_type_val: str = raw_et
+        elif any(tok in proto_str.lower() for tok in ("saml", "oidc", "irsa", "iam", "sts", "kerberos", "trust")):
+            edge_type_val = "identity_trust"
+        else:
+            edge_type_val = "network"
         edges.append(
             InfraEdge(
                 source=src,
                 target=dst,
-                protocol=str(edge.get("protocol") or "https"),
+                protocol=proto_str,
+                edge_type=edge_type_val,  # type: ignore[arg-type]
                 allowed_ports=parsed_ports,
                 description=str(edge.get("description") or ""),
             )

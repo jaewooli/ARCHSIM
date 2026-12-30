@@ -378,3 +378,165 @@ def test_llm_attack_payloads_propagate_into_threat_events():
         "novapay_vault" in str(ev.details.get("sql_statement", ""))
         for ev in ins_events
     )
+
+
+def test_nl_topology_extracts_cves_misconfigs_crown_jewels_and_options() -> None:
+    from fastapi.testclient import TestClient
+
+    from archsim.api.app import app
+
+    client = TestClient(app)
+    resp = client.post(
+        "/api/v1/topology/generate",
+        json={
+            "prompt": "CVE-2021-44228 취약점이 있는 웹 서버, IMDSv1 허용된 EKS, MFA 없는 Okta, 핵심 자산 PostgreSQL DB, 퍼블릭 S3 버킷",
+            "cloud_env": "aws",
+            "solutions": "CrowdStrike EDR, Wazuh SIEM",
+            "detail_level": "standard",
+            "business_context": "Fintech Card Settlement",
+            "use_llm": False,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    arch = body["architecture"]
+    comps = {c["type"]: c for c in arch["components"]}
+    assert "edr" in comps and comps["edr"]["vendor"] == "crowdstrike_falcon"
+    assert "siem" in comps and comps["siem"]["vendor"] == "wazuh"
+    assert "CVE-2021-44228" in comps["web_app"]["vulnerabilities"]
+    assert "imds_v1" in comps["kubernetes"]["vulnerabilities"]
+    assert comps["kubernetes"]["metadata"].get("imds_v1") is True
+    assert "mfa_disabled" in comps["idp_sso"]["vulnerabilities"]
+    assert comps["idp_sso"]["metadata"].get("mfa_enforced") is False
+    assert comps["object_storage"]["exposure"] == "public"
+    assert comps["database"]["criticality"] == "tier0_crown_jewel"
+    assert comps["database"]["metadata"]["hosting_model"] == "managed_saas"  # aws_rds
+    assert comps["web_app"]["metadata"]["hosting_model"] == "dedicated_server"
+    assert len(comps["web_app"]["metadata"]["running_services"]) >= 2
+    assert comps["web_app"]["metadata"]["internal_architecture"]
+    assert comps["web_app"]["metadata"]["security_role"]
+    assert any(e.get("allowed_ports") for e in arch["edges"])
+    assert "Fintech Card Settlement" in arch["description"]
+
+
+def test_phase1_blueprints_identity_trust_and_security_posture():
+    """Verify edge_type identity_trust, 4 blueprints, posture seeding, and attack-paths API."""
+    from fastapi.testclient import TestClient
+
+    from archsim.api import app as app_mod
+    from archsim.models import AssetType
+    from archsim.parsers.natural_language import (
+        TOPOLOGY_BLUEPRINTS,
+        apply_security_posture,
+        apply_topology_generation_options,
+    )
+    from archsim.parsers.topology import parse_topology_text
+
+    # Auto-infer identity_trust edge_type from protocol
+    spec_inferred = parse_topology_text(
+        """
+name: TrustDemo
+components:
+  - {id: okta, name: Okta, type: idp_sso, zone: cloud_control_plane, vendor: okta, exposure: public}
+  - {id: iam, name: AWS IAM, type: iam, zone: cloud_control_plane, vendor: aws_iam, exposure: restricted}
+  - {id: eks, name: EKS, type: kubernetes, zone: private_app, vendor: aws_eks, exposure: internal}
+edges:
+  - {source: okta, target: iam, protocol: saml/oidc}
+  - {source: eks, target: iam, protocol: irsa/oidc}
+  - {source: eks, target: okta, protocol: https}
+"""
+    )
+    edge_types = {(e.source, e.target): e.edge_type for e in spec_inferred.edges}
+    assert edge_types[("okta", "iam")] == "identity_trust"
+    assert edge_types[("eks", "iam")] == "identity_trust"
+    assert edge_types[("eks", "okta")] == "network"
+
+    # All 4 blueprints generate valid specs with identity_trust edges
+    for bp_key in ("aws_eks_saas", "onprem_ad_dmz", "fintech_segmented", "cloud_data_platform"):
+        assert bp_key in TOPOLOGY_BLUEPRINTS
+        bp_spec = apply_topology_generation_options(spec_inferred, blueprint=bp_key)
+        assert len(bp_spec.components) >= 10
+        assert any(e.edge_type == "identity_trust" for e in bp_spec.edges)
+
+        vuln_spec = apply_security_posture(bp_spec, "vulnerable_lab")
+        assert any(c.vulnerabilities for c in vuln_spec.components)
+        hard_spec = apply_security_posture(vuln_spec, "hardened")
+        for c in hard_spec.components:
+            if c.type in (AssetType.IDP_SSO, AssetType.VPN):
+                assert c.metadata.get("mfa_enabled") is True
+            assert "imds_v1" not in c.vulnerabilities
+
+    # API endpoint returns attack paths and choke points
+    client = TestClient(app_mod)
+    r_gen = client.post(
+        "/api/v1/topology/generate",
+        json={
+            "prompt": "AWS SaaS",
+            "blueprint": "aws_eks_saas",
+            "security_posture": "vulnerable_lab",
+            "use_llm": False,
+        },
+    )
+    assert r_gen.status_code == 200, r_gen.text
+    gdata = r_gen.json()
+    assert gdata["attack_paths"]
+    assert "edge_type: identity_trust" in gdata["yaml"]
+
+    r_paths = client.post(
+        "/api/v1/topology/attack-paths",
+        json={"architecture": gdata["architecture"]},
+    )
+    assert r_paths.status_code == 200, r_paths.text
+    pdata = r_paths.json()
+    assert len(pdata["attack_paths"]) >= 1
+    first_hops = pdata["attack_paths"][0]["hops"]
+    assert first_hops and all(len(h) < 48 and "InfraComponent" not in h for h in first_hops)
+    assert "InfraComponent" not in pdata["attack_paths"][0]["choke_point"]
+    assert pdata["choke_points"]
+
+
+def test_posture_caps_and_blueprint_anchor_merging():
+    """Verify vulnerable_lab caps LLM spam to <=6, hardened clears to 0, and blueprint anchors merge missing assets."""
+    from archsim.models import ArchitectureSpec, AssetType, InfraComponent, NetworkZone
+    from archsim.parsers.natural_language import apply_security_posture, merge_missing_blueprint_anchors
+    from archsim.verifier import verify_topology
+
+    spam_comps = [
+        InfraComponent(
+            id=f"srv_{i}",
+            name=f"Server {i}",
+            type=AssetType.VM_SERVER,
+            zone=NetworkZone.PRIVATE_APP,
+            exposure="internal",
+            vulnerabilities=[f"adv_{i}_a", f"adv_{i}_b", f"CVE-2024-100{i}"],
+        )
+        for i in range(10)
+    ]
+    spam_spec = ArchitectureSpec(name="SpamLab", components=spam_comps, edges=[])
+    capped = apply_security_posture(spam_spec, "vulnerable_lab")
+    assert sum(len(c.vulnerabilities) for c in capped.components) <= 6
+    assert all(len(c.vulnerabilities) <= 2 for c in capped.components)
+
+    hard = apply_security_posture(capped, "hardened")
+    assert sum(len(c.vulnerabilities) for c in hard.components) == 0
+
+    real = apply_security_posture(spam_spec, "realistic")
+    assert 1 <= sum(len(c.vulnerabilities) for c in real.components) <= 3
+
+    # Merge missing anchors into partial onprem_ad_dmz LLM output
+    partial = ArchitectureSpec(
+        name="PartialHospital",
+        components=[
+            InfraComponent(id="web_portal_dmz", name="Web", type=AssetType.WEB_APP, zone=NetworkZone.DMZ, exposure="public"),
+            InfraComponent(id="emr_was", name="WAS", type=AssetType.VM_SERVER, zone=NetworkZone.PRIVATE_APP, exposure="internal"),
+            InfraComponent(id="emr_db", name="DB", type=AssetType.DATABASE, zone=NetworkZone.DATA, exposure="restricted"),
+        ],
+        edges=[],
+    )
+    merged = merge_missing_blueprint_anchors(partial, "onprem_ad_dmz")
+    mtypes = {c.type for c in merged.components}
+    assert {AssetType.ACTIVE_DIRECTORY, AssetType.SIEM, AssetType.BASTION, AssetType.WORKSTATION} <= mtypes
+    assert verify_topology(merged).passed is True
+    assert verify_topology(merged).checks_passed == verify_topology(merged).checks_total
+
+

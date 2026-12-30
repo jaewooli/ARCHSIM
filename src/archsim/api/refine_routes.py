@@ -41,14 +41,15 @@ from archsim.models import (
 )
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
-from archsim.rules_gen import RuleFormat, generate_detection_rules
+from archsim.rules_gen import RuleFormat, evaluate_scenario_detection_coverage, generate_detection_rules
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     CustomScenarioStep,
+    _infer_missing_movement_fields,
     load_custom_scenarios_yaml,
 )
-from archsim.verifier import verify_topology
+from archsim.verifier import repair_topology_deterministic, verify_custom_scenario, verify_topology
 
 router = APIRouter(prefix="/api/v1", tags=["refine-preview"])
 
@@ -172,8 +173,12 @@ def _serialize_architecture_yaml(spec: ArchitectureSpec) -> str:
             "target": e.target,
             "protocol": e.protocol,
         }
+        if e.edge_type != "network":
+            edge_item["edge_type"] = e.edge_type
         if e.allowed_ports:
             edge_item["allowed_ports"] = list(e.allowed_ports)
+        if e.description:
+            edge_item["description"] = e.description
         edges_out.append(edge_item)
 
     doc: dict[str, Any] = {
@@ -206,7 +211,7 @@ def _compute_topology_diff(before: ArchitectureSpec, after: ArchitectureSpec) ->
 
     def _edge_key(e: InfraEdge) -> str:
         ports = ",".join(str(p) for p in sorted(e.allowed_ports))
-        return f"{e.source}->{e.target}({e.protocol}{':' + ports if ports else ''})"
+        return f"{e.source}->{e.target}({e.edge_type}:{e.protocol}{':' + ports if ports else ''})"
 
     b_edges = {_edge_key(e) for e in before.edges}
     a_edges = {_edge_key(e) for e in after.edges}
@@ -409,6 +414,60 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
                 if cve not in targets[0].vulnerabilities:
                     targets[0].vulnerabilities.append(cve)
 
+    # Exposure, Zone, and explicit Edge Connect/Disconnect adjustments per clause
+    for clause in clauses:
+        cl_low = clause.lower()
+        mentioned = [
+            c for c in spec.components
+            if c.id.lower() in cl_low or (len(c.name) >= 3 and c.name.lower() in cl_low)
+        ]
+        if not mentioned:
+            for keywords, atype, *_ in _ASSET_RULE_ALIASES:
+                if any(kw in cl_low for kw in keywords):
+                    mentioned.extend(c for c in spec.components if c.type == atype)
+
+        # Exposure changes
+        if mentioned:
+            new_exp: Literal["public", "internal", "restricted"] | None = None
+            if any(w in cl_low for w in ("exposure=public", "public", "외부 공개", "퍼블릭", "공개")):
+                new_exp = "public"
+            elif any(w in cl_low for w in ("exposure=restricted", "restricted", "제한", "격리")):
+                new_exp = "restricted"
+            elif any(w in cl_low for w in ("exposure=internal", "internal", "내부")):
+                new_exp = "internal"
+            if new_exp is not None and any(
+                w in cl_low for w in ("exposure", "노출", "변경", "바꿔", "set", "make", "공개", "내부", "제한")
+            ):
+                for c in mentioned:
+                    c.exposure = new_exp
+
+            # Zone changes
+            zone_map: tuple[tuple[tuple[str, ...], NetworkZone], ...] = (
+                (("dmz",), NetworkZone.DMZ),
+                (("private_app", "private app", "프라이빗"), NetworkZone.PRIVATE_APP),
+                (("corporate", "사내망", "코퍼레이트"), NetworkZone.CORPORATE),
+                (("management", "mgmt", "관리망"), NetworkZone.MANAGEMENT),
+                (("cloud_control_plane", "control_plane"), NetworkZone.CLOUD_CONTROL_PLANE),
+                (("zone=data", "data zone", "데이터 존"), NetworkZone.DATA),
+            )
+            for z_kws, z_val in zone_map:
+                if any(zk in cl_low for zk in z_kws):
+                    for c in mentioned:
+                        c.zone = z_val
+                    break
+
+        # Connect / Disconnect two mentioned components
+        if len(mentioned) >= 2:
+            src_c, dst_c = mentioned[0], mentioned[1]
+            if any(w in cl_low for w in ("disconnect", "unlink", "연결 해제", "끊")):
+                spec.edges = [
+                    e for e in spec.edges
+                    if not ((e.source == src_c.id and e.target == dst_c.id) or (e.source == dst_c.id and e.target == src_c.id))
+                ]
+            elif any(w in cl_low for w in ("connect", "link", "연결", "이어")):
+                if not any(e.source == src_c.id and e.target == dst_c.id for e in spec.edges):
+                    spec.edges.append(InfraEdge(source=src_c.id, target=dst_c.id, protocol="https", allowed_ports=[443]))
+
     enriched = enrich_architecture(spec)
     diff = _compute_topology_diff(base_spec, enriched)
     return enriched, _format_diff_summary(diff, lang)
@@ -435,7 +494,7 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
     llm_warnings: list[str] = []
 
     if cfg is not None:
-        lang_name = "Korean" if req.lang == "ko" else ("Japanese" if req.lang == "ja" else "English")
+        lang_name = "Korean" if req.lang == "ko" else "English"
         topo_payload = {
             "name": base_spec.name,
             "description": base_spec.description,
@@ -459,14 +518,16 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
                     "source": e.source,
                     "target": e.target,
                     "protocol": e.protocol,
+                    "edge_type": e.edge_type,
                     "allowed_ports": list(e.allowed_ports),
+                    "description": e.description,
                 }
                 for e in base_spec.edges
             ],
         }
         sys_prompt = (
             "You are a senior security architect performing a surgical edit on an existing ArchSim topology. "
-            "Apply ONLY the requested changes and preserve all unrelated components, IDs, edges, and metadata. "
+            "Apply ONLY the requested changes and preserve all unrelated components, IDs, edges, edge_type ('network' vs 'identity_trust'), and metadata. "
             f"Respond ONLY with raw JSON (write 'diff_summary' in {lang_name}): "
             '{"topology": {"name": "...", "description": "...", "environments": [...], '
             '"components": [...], "edges": [...]}, "diff_summary": "concise change summary"}.'
@@ -491,6 +552,8 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
 
     if refined_spec is None:
         refined_spec, diff_summary = _refine_topology_rules(base_spec, req.instruction, req.lang)
+    else:
+        refined_spec, _ = repair_topology_deterministic(refined_spec)
 
     diff = _compute_topology_diff(base_spec, refined_spec)
     if not diff_summary:
@@ -935,7 +998,7 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
     llm_warnings: list[str] = []
 
     if cfg is not None:
-        lang_name = "Korean" if req.lang == "ko" else ("Japanese" if req.lang == "ja" else "English")
+        lang_name = "Korean" if req.lang == "ko" else "English"
         topo_brief = {
             "components": [{"id": c.id, "type": c.type.value, "log_sources": [s.value for s in c.log_sources]} for c in spec.components],
             "detected_log_sources": [s.value for s in spec.detected_log_sources],
@@ -969,9 +1032,15 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
     if refined is None:
         refined, diff_summary = _refine_scenarios_rules(scenarios, spec, req.instruction, req.lang)
 
+    normalized: list[CustomAttackScenario] = []
+    for sc in refined:
+        fixed_steps = _infer_missing_movement_fields(sc.steps, spec, actor_category=sc.actor_category)
+        normalized.append(sc.model_copy(update={"steps": fixed_steps}))
+    refined = normalized
+
     dumped = [sc.model_dump(mode="json") for sc in refined]
     yaml_text = yaml.safe_dump({"scenarios": dumped}, sort_keys=False, allow_unicode=True)
-    return {
+    out: dict[str, Any] = {
         "count": len(dumped),
         "scenarios": dumped,
         "yaml": yaml_text,
@@ -981,6 +1050,10 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
         "used_llm": used_llm,
         "llm_warnings": llm_warnings,
     }
+    if refined:
+        out["verification"] = verify_custom_scenario(refined[0], spec).model_dump(mode="json")
+        out["detection_coverage"] = evaluate_scenario_detection_coverage(refined[0], spec)
+    return out
 
 
 def _strip_incompatible_os_details(details: dict[str, Any], new_source: LogSourceType, os_filter: str) -> dict[str, Any]:
@@ -1151,14 +1224,18 @@ def api_scenario_compatibility(req: ScenarioCompatibilityRequest) -> dict[str, A
 
             step_data = st.model_dump(mode="json")
             step_data["target_component"] = new_target
+            src_c = step_data.get("source_component")
+            if src_c and src_c not in ("external", "endpoint") and src_c not in comp_by_id:
+                step_data["source_component"] = None
             step_data["log_source"] = new_source.value
             step_data["os_filter"] = new_os
             step_data["details"] = new_details
             step_data["preferred_asset_types"] = [t.value if hasattr(t, "value") else str(t) for t in new_pref_types]
             new_steps.append(CustomScenarioStep.model_validate(step_data))
 
+        repaired_steps = _infer_missing_movement_fields(new_steps, spec, actor_category=sc.actor_category)
         sc_data = sc.model_dump(mode="json")
-        sc_data["steps"] = [s.model_dump(mode="json") for s in new_steps]
+        sc_data["steps"] = [s.model_dump(mode="json") for s in repaired_steps]
         remapped_scenarios.append(CustomAttackScenario.model_validate(sc_data))
 
     score = round(100 * compatible_steps / max(1, total_steps))

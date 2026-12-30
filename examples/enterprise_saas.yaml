@@ -1,128 +1,227 @@
 name: "Enterprise Cloud SaaS + Corporate EDR"
-description: "Public AWS SaaS architecture with corporate endpoints monitored by CrowdStrike EDR, Okta SSO, VPN, Bastion, EKS, RDS, S3, and GitHub Actions."
+description: "Realistic AWS SaaS architecture: external SaaS (Okta SSO, Proofpoint, CrowdStrike, GitHub Actions) + DMZ edge (WAF, ALB, API GW, VPN) + EKS workload cluster (hosting web/API pods) + ECR/RDS/S3 + Bastion & Splunk SIEM."
 environments:
   - production
 components:
   - id: edge_waf
     name: "AWS WAFv2"
     type: waf
+    zone: dmz
     vendor: aws_waf
     exposure: public
   - id: public_alb
     name: "Production Application Load Balancer"
     type: load_balancer
+    zone: dmz
     vendor: aws_alb
     exposure: public
   - id: api_gw
     name: "Partner & Mobile API Gateway"
     type: api_gateway
+    zone: dmz
     vendor: aws_apigw
     exposure: public
   - id: prod_eks
     name: "Production EKS Cluster"
     type: kubernetes
+    zone: private_app
     vendor: aws_eks
     exposure: internal
+    metadata:
+      hosting_model: cluster
+      running_services:
+        - kube-apiserver
+        - ingress-nginx
+        - web-frontend-pod
+        - checkout-api-pod
+        - auth-service-pod
+      internal_architecture: "Ingress Controller → Web/API Service Pods → VPC CNI / IAM IRSA → RDS & S3"
   - id: prod_rds
     name: "Customer PostgreSQL RDS"
     type: database
+    zone: data
     vendor: aws_rds
     exposure: restricted
+    criticality: tier0_crown_jewel
   - id: prod_s3
     name: "Sensitive Exports S3 Bucket"
     type: object_storage
+    zone: data
     vendor: aws_s3
     exposure: restricted
+    criticality: tier0_crown_jewel
   - id: corp_okta
     name: "Okta Enterprise SSO"
     type: idp_sso
+    zone: cloud_control_plane
     vendor: okta
     exposure: public
+    criticality: tier0_crown_jewel
   - id: aws_iam
     name: "AWS IAM Control Plane"
     type: iam
+    zone: cloud_control_plane
     vendor: aws_iam
     exposure: restricted
+    criticality: tier0_crown_jewel
   - id: corp_edr
-    name: "CrowdStrike Falcon EDR"
+    name: "CrowdStrike Falcon EDR (SaaS)"
     type: edr
+    zone: cloud_control_plane
     vendor: crowdstrike_falcon
     exposure: internal
   - id: corporate_workstations
     name: "Corporate Employee Workstations"
     type: workstation
+    zone: corporate
     vendor: crowdstrike_falcon
     exposure: internal
   - id: corp_email
-    name: "Proofpoint Email Security"
+    name: "Proofpoint Email Security (SaaS)"
     type: email_gateway
+    zone: internet
     vendor: proofpoint
     exposure: public
   - id: corp_vpn
     name: "GlobalProtect Remote VPN"
     type: vpn
+    zone: dmz
     vendor: paloalto_globalprotect
     exposure: public
   - id: mgmt_bastion
-    name: "Production SSH Bastion"
+    name: "Production Ops Bastion"
     type: bastion
+    zone: management
     vendor: openssh
     exposure: restricted
   - id: gh_actions
-    name: "GitHub Actions CI/CD"
+    name: "GitHub Repo & Actions CI/CD (SaaS)"
     type: cicd
+    zone: cloud_control_plane
     vendor: github_actions
+    exposure: restricted
+  - id: prod_ecr
+    name: "AWS ECR Container Registry"
+    type: container_registry
+    zone: management
+    vendor: aws_ecr
     exposure: restricted
   - id: vault_secrets
     name: "HashiCorp Vault"
     type: secrets_manager
+    zone: management
     vendor: hashicorp_vault
     exposure: restricted
+    criticality: tier0_crown_jewel
   - id: secops_siem
     name: "Splunk Enterprise SIEM"
     type: siem
+    zone: management
     vendor: splunk
     exposure: restricted
 edges:
   - source: edge_waf
     target: public_alb
     protocol: https
+    allowed_ports: [443]
   - source: edge_waf
     target: api_gw
     protocol: https
+    allowed_ports: [443]
   - source: public_alb
     target: prod_eks
     protocol: https
+    allowed_ports: [443, 8443]
   - source: api_gw
     target: prod_eks
     protocol: https
+    allowed_ports: [443, 8443]
   - source: prod_eks
     target: prod_rds
     protocol: tcp/5432
+    allowed_ports: [5432]
   - source: prod_eks
     target: prod_s3
     protocol: https
+    allowed_ports: [443]
   - source: prod_eks
     target: vault_secrets
     protocol: https
-  - source: corp_vpn
-    target: mgmt_bastion
-    protocol: tcp/443
-  - source: mgmt_bastion
-    target: prod_eks
-    protocol: ssh
-  - source: gh_actions
-    target: prod_eks
+    allowed_ports: [8200]
+  - source: prod_eks
+    target: prod_ecr
     protocol: https
-  - source: corp_email
-    target: corporate_workstations
-    protocol: smtp
+    allowed_ports: [443]
+  - source: corporate_workstations
+    target: corp_okta
+    protocol: https
+    allowed_ports: [443]
+  - source: corporate_workstations
+    target: corp_email
+    protocol: https
+    allowed_ports: [443]
+  - source: corporate_workstations
+    target: corp_vpn
+    protocol: https
+    allowed_ports: [443]
   - source: corporate_workstations
     target: corp_edr
     protocol: https
+    allowed_ports: [443]
+  - source: corp_vpn
+    target: mgmt_bastion
+    protocol: ssh
+    allowed_ports: [22]
+  - source: mgmt_bastion
+    target: prod_eks
+    protocol: https
+    allowed_ports: [443]
+    description: "kubectl API access via audited Bastion"
+  - source: gh_actions
+    target: prod_ecr
+    protocol: https
+    allowed_ports: [443]
+    description: "Push signed container images"
+  - source: gh_actions
+    target: prod_eks
+    protocol: https
+    allowed_ports: [443]
+    description: "Deploy manifests via OIDC"
   - source: corp_okta
     target: aws_iam
     protocol: saml/oidc
+    edge_type: identity_trust
+    allowed_ports: [443]
+    description: "Okta SAML/OIDC federation to AWS IAM"
+  - source: prod_eks
+    target: aws_iam
+    protocol: irsa/oidc
+    edge_type: identity_trust
+    allowed_ports: [443]
+    description: "EKS Pod IRSA OIDC IAM Role Trust"
+  - source: gh_actions
+    target: aws_iam
+    protocol: oidc
+    edge_type: identity_trust
+    allowed_ports: [443]
+    description: "GitHub Actions OIDC Deployment Role Trust"
+  - source: aws_iam
+    target: prod_s3
+    protocol: iam-policy/https
+    edge_type: identity_trust
+    allowed_ports: [443]
+    description: "Cloud IAM role/policy access to S3 data plane"
+  - source: aws_iam
+    target: vault_secrets
+    protocol: iam-policy/https
+    edge_type: identity_trust
+    allowed_ports: [443]
+    description: "Cloud IAM role/policy access to Vault secrets plane"
   - source: corp_edr
     target: secops_siem
     protocol: https
+    allowed_ports: [8088]
+  - source: prod_eks
+    target: secops_siem
+    protocol: https
+    allowed_ports: [8088]

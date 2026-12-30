@@ -363,6 +363,201 @@ def verify_topology(
     )
 
 
+_EXTERNAL_SAAS_VENDORS_REPAIR: frozenset[str] = frozenset(
+    {
+        "okta",
+        "crowdstrike_falcon",
+        "github_actions",
+        "github",
+        "proofpoint",
+        "azure_ad",
+        "entra_id",
+        "google_workspace",
+        "microsoft_365",
+    }
+)
+
+_PROTOCOL_DEFAULT_PORTS: dict[str, list[int]] = {
+    "https": [443],
+    "http": [80],
+    "ssh": [22],
+    "rdp": [3389],
+    "dns": [53],
+    "smtp": [25],
+    "smtps": [465, 587],
+    "imaps": [993],
+    "ldap": [389],
+    "ldaps": [636],
+    "saml/oidc": [443],
+    "oidc": [443],
+    "tls": [443],
+}
+
+
+def _infer_ports_from_protocol(protocol: str) -> list[int]:
+    p = (protocol or "").strip().lower()
+    if not p:
+        return []
+    if p in _PROTOCOL_DEFAULT_PORTS:
+        return list(_PROTOCOL_DEFAULT_PORTS[p])
+    m = re.search(r"(\d{2,5})", p)
+    if m:
+        port = int(m.group(1))
+        if 1 <= port <= 65535:
+            return [port]
+    return []
+
+
+def _repair_topology_realism(repaired: ArchitectureSpec, repairs: list[str]) -> None:
+    """Auto-correct common unrealistic protocols, cloud SaaS zoning, and missing core links."""
+    comp_by_id = {c.id: c for c in repaired.components}
+
+    # 1. Cloud SaaS zoning normalization
+    for comp in repaired.components:
+        if comp.type == AssetType.WORKSTATION:
+            continue
+        v_low = (comp.vendor or "").lower()
+        if v_low in _EXTERNAL_SAAS_VENDORS_REPAIR and comp.zone in (
+            NetworkZone.CORPORATE,
+            NetworkZone.MANAGEMENT,
+            NetworkZone.PRIVATE_APP,
+        ):
+            new_zone = NetworkZone.INTERNET if v_low == "proofpoint" else NetworkZone.CLOUD_CONTROL_PLANE
+            repairs.append(f"Moved cloud SaaS '{comp.id}' ({comp.vendor}) from '{comp.zone.value}' -> '{new_zone.value}'")
+            comp.zone = new_zone
+            comp.ip_address = None
+            comp.fqdn = None
+
+    # 2. Protocol & direction realism fixes + allowed_ports inference
+    for edge in repaired.edges:
+        src = comp_by_id.get(edge.source)
+        dst = comp_by_id.get(edge.target)
+        if src is None or dst is None:
+            continue
+        proto = (edge.protocol or "").lower()
+        ports = set(edge.allowed_ports or [])
+
+        if src.type == AssetType.EMAIL_GATEWAY and dst.type == AssetType.WORKSTATION and ("smtp" in proto or 25 in ports):
+            edge.source, edge.target = dst.id, src.id
+            edge.protocol = "https"
+            edge.allowed_ports = [443]
+            repairs.append(f"Normalized unrealistic SMTP edge -> '{edge.source} -> {edge.target}' (https/443)")
+        elif src.type == AssetType.VPN and dst.type == AssetType.BASTION and ("443" in proto or (443 in ports and 22 not in ports)):
+            edge.protocol = "ssh"
+            edge.allowed_ports = [22]
+            repairs.append(f"Normalized VPN->Bastion protocol on '{edge.source} -> {edge.target}' -> ssh (22)")
+        elif src.type == AssetType.BASTION and dst.type == AssetType.KUBERNETES and ("ssh" in proto or 22 in ports):
+            edge.protocol = "https"
+            edge.allowed_ports = [443]
+            repairs.append(f"Normalized Bastion->Kubernetes protocol on '{edge.source} -> {edge.target}' -> https (443, kubectl)")
+
+        if not edge.allowed_ports:
+            inferred = _infer_ports_from_protocol(edge.protocol)
+            if inferred:
+                edge.allowed_ports = inferred
+
+    # 3. Missing realistic core connections (workstation -> SSO/VPN, cicd -> registry -> k8s)
+    existing_pairs = {(e.source, e.target) for e in repaired.edges}
+    ws_comps = [c for c in repaired.components if c.type == AssetType.WORKSTATION]
+    sso_comps = [c for c in repaired.components if c.type == AssetType.IDP_SSO]
+    vpn_comps = [c for c in repaired.components if c.type == AssetType.VPN]
+    if ws_comps and sso_comps:
+        if not any((w.id, s.id) in existing_pairs or (s.id, w.id) in existing_pairs for w in ws_comps for s in sso_comps):
+            repaired.edges.append(InfraEdge(source=ws_comps[0].id, target=sso_comps[0].id, protocol="https", allowed_ports=[443]))
+            existing_pairs.add((ws_comps[0].id, sso_comps[0].id))
+            repairs.append(f"Connected workstation '{ws_comps[0].id}' -> IdP/SSO '{sso_comps[0].id}' (https/443)")
+    if ws_comps and vpn_comps:
+        if not any((w.id, v.id) in existing_pairs or (v.id, w.id) in existing_pairs for w in ws_comps for v in vpn_comps):
+            repaired.edges.append(InfraEdge(source=ws_comps[0].id, target=vpn_comps[0].id, protocol="https", allowed_ports=[443]))
+            existing_pairs.add((ws_comps[0].id, vpn_comps[0].id))
+            repairs.append(f"Connected workstation '{ws_comps[0].id}' -> VPN '{vpn_comps[0].id}' (https/443)")
+
+    cicd_comps = [c for c in repaired.components if c.type == AssetType.CICD]
+    reg_comps = [c for c in repaired.components if c.type == AssetType.CONTAINER_REGISTRY]
+    k8s_comps = [c for c in repaired.components if c.type == AssetType.KUBERNETES]
+    if cicd_comps and reg_comps and (cicd_comps[0].id, reg_comps[0].id) not in existing_pairs:
+        repaired.edges.append(InfraEdge(source=cicd_comps[0].id, target=reg_comps[0].id, protocol="https", allowed_ports=[443]))
+        existing_pairs.add((cicd_comps[0].id, reg_comps[0].id))
+        repairs.append(f"Connected CI/CD '{cicd_comps[0].id}' -> registry '{reg_comps[0].id}' (https/443)")
+    if k8s_comps and reg_comps and (k8s_comps[0].id, reg_comps[0].id) not in existing_pairs:
+        repaired.edges.append(InfraEdge(source=k8s_comps[0].id, target=reg_comps[0].id, protocol="https", allowed_ports=[443]))
+        existing_pairs.add((k8s_comps[0].id, reg_comps[0].id))
+        repairs.append(f"Connected Kubernetes '{k8s_comps[0].id}' -> registry '{reg_comps[0].id}' (https/443)")
+
+    # 4. Identity / Cloud Trust edges (BloodHound / Wiz model: IRSA, OIDC, AD)
+    iam_comps = [c for c in repaired.components if c.type == AssetType.IAM]
+    if iam_comps:
+        iam_id = iam_comps[0].id
+        if k8s_comps and (k8s_comps[0].id, iam_id) not in existing_pairs:
+            repaired.edges.append(
+                InfraEdge(
+                    source=k8s_comps[0].id,
+                    target=iam_id,
+                    protocol="irsa/oidc",
+                    edge_type="identity_trust",
+                    allowed_ports=[443],
+                    description="EKS/K8s Pod IRSA OIDC Role Trust",
+                )
+            )
+            existing_pairs.add((k8s_comps[0].id, iam_id))
+            repairs.append(f"Added identity_trust edge '{k8s_comps[0].id}' -> '{iam_id}' (irsa/oidc)")
+        if sso_comps and (sso_comps[0].id, iam_id) not in existing_pairs:
+            repaired.edges.append(
+                InfraEdge(
+                    source=sso_comps[0].id,
+                    target=iam_id,
+                    protocol="saml/oidc",
+                    edge_type="identity_trust",
+                    allowed_ports=[443],
+                    description="IdP SAML/OIDC federation to Cloud IAM",
+                )
+            )
+            existing_pairs.add((sso_comps[0].id, iam_id))
+            repairs.append(f"Added identity_trust edge '{sso_comps[0].id}' -> '{iam_id}' (saml/oidc)")
+        if cicd_comps and (cicd_comps[0].id, iam_id) not in existing_pairs:
+            repaired.edges.append(
+                InfraEdge(
+                    source=cicd_comps[0].id,
+                    target=iam_id,
+                    protocol="oidc",
+                    edge_type="identity_trust",
+                    allowed_ports=[443],
+                    description="CI/CD OIDC deployment role trust",
+                )
+            )
+            existing_pairs.add((cicd_comps[0].id, iam_id))
+            repairs.append(f"Added identity_trust edge '{cicd_comps[0].id}' -> '{iam_id}' (oidc)")
+        for data_c in repaired.components:
+            if data_c.type in (AssetType.OBJECT_STORAGE, AssetType.SECRETS_MANAGER) and (iam_id, data_c.id) not in existing_pairs:
+                repaired.edges.append(
+                    InfraEdge(
+                        source=iam_id,
+                        target=data_c.id,
+                        protocol="iam-policy/https",
+                        edge_type="identity_trust",
+                        allowed_ports=[443],
+                        description="Cloud IAM role/policy access to data plane",
+                    )
+                )
+                existing_pairs.add((iam_id, data_c.id))
+                repairs.append(f"Added identity_trust edge '{iam_id}' -> '{data_c.id}' (iam-policy/https)")
+    ad_comps = [c for c in repaired.components if c.type == AssetType.ACTIVE_DIRECTORY]
+    if ws_comps and ad_comps:
+        if not any((w.id, a.id) in existing_pairs or (a.id, w.id) in existing_pairs for w in ws_comps for a in ad_comps):
+            repaired.edges.append(
+                InfraEdge(
+                    source=ws_comps[0].id,
+                    target=ad_comps[0].id,
+                    protocol="kerberos/ldap",
+                    edge_type="identity_trust",
+                    allowed_ports=[88, 389, 636],
+                    description="Corporate workstation Active Directory Kerberos/LDAP trust",
+                )
+            )
+            existing_pairs.add((ws_comps[0].id, ad_comps[0].id))
+            repairs.append(f"Added identity_trust edge '{ws_comps[0].id}' -> '{ad_comps[0].id}' (kerberos/ldap)")
+
+
 def repair_topology_deterministic(
     spec: ArchitectureSpec,
     user_prompt: str | None = None,
@@ -404,6 +599,8 @@ def repair_topology_deterministic(
             default_vendor = ASSET_CATALOG[comp.type].default_vendor
             repairs.append(f"Normalized incompatible vendor '{comp.vendor}' on '{comp.id}' -> '{default_vendor}'")
             comp.vendor = default_vendor
+
+    _repair_topology_realism(repaired, repairs)
 
     before_edges = {(e.source, e.target) for e in repaired.edges}
     repaired = enrich_architecture(repaired)
@@ -541,7 +738,20 @@ def _is_reachable_step(
     if foothold_set and comp.id in topo_graph:
         for fid in foothold_set:
             if fid in topo_graph and nx.has_path(topo_graph, fid, comp.id):
-                if nx.shortest_path_length(topo_graph, fid, comp.id) <= 2:
+                sp_len = nx.shortest_path_length(topo_graph, fid, comp.id)
+                if sp_len == 1:
+                    return True, ""
+                if sp_len == 2:
+                    if rec.actor_category == ActorCategory.EXTERNAL_ATTACKER and not cred_set:
+                        mid_nodes = nx.shortest_path(topo_graph, fid, comp.id)[1:-1]
+                        guard_types = (AssetType.WAF, AssetType.FIREWALL, AssetType.BASTION)
+                        if any(
+                            mid in comp_by_id
+                            and comp_by_id[mid].type in guard_types
+                            and comp_by_id[mid].type not in seen_types
+                            for mid in mid_nodes
+                        ):
+                            continue
                     return True, ""
 
     return False, (
@@ -828,7 +1038,226 @@ def verify_custom_scenario(
         errors,
         failed_checks,
     )
-    checks_total = 5
+
+    # S-INV-6: Anti-stalling — forbid 3+ consecutive steps stuck on the same component when multi-asset topology exists
+    if len(spec.components) >= 3 and len(records) >= 3:
+        cur_id: str | None = None
+        cur_run = 0
+        max_run = 0
+        stalled_id = ""
+        for rec in records:
+            if rec.dst_component == cur_id:
+                cur_run += 1
+            else:
+                cur_id = rec.dst_component
+                cur_run = 1
+            if cur_run > max_run:
+                max_run = cur_run
+                stalled_id = cur_id or ""
+        if max_run >= 3:
+            failed_checks.add("S-INV-6")
+            errors.append(
+                VerificationIssue(
+                    code="S-INV-6",
+                    severity="error",
+                    target=scenario.id,
+                    message=(
+                        f"Scenario stalls on '{stalled_id}' for {max_run} consecutive steps without pivoting. "
+                        "Allow at most 2 consecutive steps on one node (local vertical escalation), then pivot across a connected edge."
+                    ),
+                )
+            )
+
+    # S-INV-FACT: Non-blocking Fact-Chain Closure warning (dangling requires_facts)
+    produced_facts: set[str] = set()
+    for idx, st in enumerate(scenario.steps):
+        for req in st.requires_facts:
+            if req and req not in produced_facts:
+                warnings.append(
+                    VerificationIssue(
+                        code="S-INV-FACT",
+                        severity="warning",
+                        target=f"{scenario.id}#step{idx + 1}",
+                        message=f"Step requires fact '{req}' which was not produced by any earlier step.",
+                    )
+                )
+        if st.outcome not in ("blocked", "failure"):
+            produced_facts.update(f for f in st.produces_facts if f)
+
+    # S-INV-PORT, S-INV-TELEM, S-INV-POSTURE: Non-blocking realism & telemetry diagnostics
+    edge_lookup = {(e.source, e.target): e for e in enriched.edges}
+    rev_edge_lookup = {(e.target, e.source): e for e in enriched.edges}
+    for idx, st in enumerate(scenario.steps, start=1):
+        target_label = f"{scenario.id}#step{idx}"
+        details = st.details or {}
+        blob = f"{st.event_type} {st.action} {st.movement_vector or ''} {details}".lower()
+
+        # S-INV-PORT: Allowed-port compliance on traversed edge for non-blocked steps
+        if st.source_component and st.target_component and st.outcome not in ("blocked", "failure"):
+            edge = edge_lookup.get((st.source_component, st.target_component)) or rev_edge_lookup.get(
+                (st.source_component, st.target_component)
+            )
+            raw_port = details.get("dst_port")
+            if edge is not None and edge.allowed_ports and isinstance(raw_port, int) and not isinstance(raw_port, bool):
+                if raw_port not in edge.allowed_ports:
+                    warnings.append(
+                        VerificationIssue(
+                            code="S-INV-PORT",
+                            severity="warning",
+                            target=target_label,
+                            message=(
+                                f"dst_port {raw_port} is not permitted on edge '{edge.source}->{edge.target}' "
+                                f"(allowed_ports={edge.allowed_ports})."
+                            ),
+                        )
+                    )
+
+        # S-INV-TELEM: TTP <-> observable log source attribution realism
+        if st.log_source == LogSourceType.CLOUD_AUDIT and (
+            "169.254.169.254" in blob or "latest/meta-data" in blob
+        ):
+            warnings.append(
+                VerificationIssue(
+                    code="S-INV-TELEM",
+                    severity="warning",
+                    target=target_label,
+                    message=(
+                        "IMDS link-local request (169.254.169.254) is not logged in CloudTrail (cloud_audit); "
+                        "log IMDS access on host/EDR/HTTP telemetry and reserve cloud_audit for subsequent AWS API calls."
+                    ),
+                )
+            )
+        if (
+            st.log_source == LogSourceType.WAF
+            and st.outcome in ("alert", "success")
+            and any(tok in blob for tok in ("jndi:", "cve-2021-44228", "union select", "or 1=1"))
+            and not any(tok in blob for tok in ("bypass", "evasion", "monitor", "encoded", "obfuscat"))
+        ):
+            warnings.append(
+                VerificationIssue(
+                    code="S-INV-TELEM",
+                    severity="warning",
+                    target=target_label,
+                    message=(
+                        "Unobfuscated exploit payload passed WAF with outcome='alert'/'success'; "
+                        "prefer outcome='blocked' + evasion/alternate vector or justify with waf_mode='monitor_only'."
+                    ),
+                )
+            )
+
+        # S-INV-POSTURE: Respect hardened topology controls (IMDSv2, MFA)
+        comp = comp_by_id.get(st.target_component or "")
+        if comp is not None and st.outcome in ("alert", "success"):
+            cmeta = comp.metadata or {}
+            cvulns = {str(v).lower() for v in comp.vulnerabilities}
+            imds_hardened = (
+                cmeta.get("imds_v2_required") is True
+                or cmeta.get("imds_v2_enforced") is True
+                or (cmeta.get("security_posture") == "hardened" and "imds_v1" not in cvulns)
+            )
+            if imds_hardened and ("imds_v1" in blob or "imdsv1" in blob or "169.254.169.254" in blob):
+                warnings.append(
+                    VerificationIssue(
+                        code="S-INV-POSTURE",
+                        severity="warning",
+                        target=target_label,
+                        message=(
+                            f"Target '{comp.id}' enforces IMDSv2/hardened posture; IMDSv1 theft should be blocked or pivoted."
+                        ),
+                    )
+                )
+            if (
+                cmeta.get("mfa_enforced") is True
+                and st.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH)
+                and any(tok in blob for tok in ("stuffing", "brute", "password_login", "valid_accounts"))
+                and not any(tok in blob for tok in ("fatigue", "push", "cookie", "token", "mfa_bypass", "session_hijack"))
+            ):
+                warnings.append(
+                    VerificationIssue(
+                        code="S-INV-POSTURE",
+                        severity="warning",
+                        target=target_label,
+                        message=(
+                            f"Target '{comp.id}' enforces MFA; password-only login should not succeed without MFA-fatigue/token vector."
+                        ),
+                    )
+                )
+
+    # S-INV-CRED: Credential-mechanism conflation & blocked-to-evasion continuity
+    scenario_blobs = [
+        f"{st.event_type} {st.action} {st.movement_vector or ''} {st.details or {}}".lower()
+        for st in scenario.steps
+    ]
+    has_imds = any(
+        any(tok in b for tok in ("169.254.169.254", "imds_v1", "imdsv1", "latest/meta-data"))
+        for b in scenario_blobs
+    )
+    has_imds_success = any(
+        st.outcome in ("alert", "success")
+        and any(tok in b for tok in ("169.254.169.254", "imds_v1", "imdsv1", "latest/meta-data"))
+        for st, b in zip(scenario.steps, scenario_blobs, strict=False)
+    )
+    has_irsa_webid = any("assumerolewithwebidentity" in b for b in scenario_blobs)
+    has_sa_token = any("serviceaccount/token" in b for b in scenario_blobs)
+    if (has_imds_success and has_irsa_webid) or (has_imds and has_irsa_webid and not has_sa_token):
+        warnings.append(
+            VerificationIssue(
+                code="S-INV-CRED",
+                severity="warning",
+                target=scenario.id,
+                message=(
+                    "Scenario conflates EC2 IMDS (169.254.169.254/imds_v1) with EKS IRSA "
+                    "AssumeRoleWithWebIdentity (use ONE coherent credential mechanism, or mark an IMDS probe blocked before pivoting to IRSA)."
+                ),
+            )
+        )
+    _evasion_tokens = (
+        "evas",
+        "bypass",
+        "alternate",
+        "obfuscat",
+        "monitor",
+        "encoded",
+        "fallback",
+        "waf_mode",
+        "nested",
+        "lower:",
+        "upper:",
+        "split",
+    )
+    for idx in range(len(scenario.steps) - 1):
+        prev_st = scenario.steps[idx]
+        next_st = scenario.steps[idx + 1]
+        if prev_st.outcome == "blocked" and next_st.outcome in ("alert", "success"):
+            same_or_downstream = (
+                next_st.target_component == prev_st.target_component
+                or next_st.source_component == prev_st.target_component
+                or (
+                    prev_st.target_component is not None
+                    and next_st.target_component is not None
+                    and (
+                        (prev_st.target_component, next_st.target_component) in edge_lookup
+                        or (prev_st.target_component, next_st.target_component) in rev_edge_lookup
+                    )
+                )
+            )
+            next_ev_blob = (
+                f"{next_st.movement_type or ''} {next_st.movement_vector or ''} {next_st.details or {}}".lower()
+            )
+            if same_or_downstream and not any(tok in next_ev_blob for tok in _evasion_tokens):
+                warnings.append(
+                    VerificationIssue(
+                        code="S-INV-CRED",
+                        severity="warning",
+                        target=f"{scenario.id}#step{idx + 2}",
+                        message=(
+                            f"Step {idx + 2} succeeds immediately after blocked step {idx + 1} "
+                            "without explicit evasion/bypass/alternate-path justification."
+                        ),
+                    )
+                )
+
+    checks_total = 6
     return VerificationReport(
         passed=len(errors) == 0,
         checks_total=checks_total,

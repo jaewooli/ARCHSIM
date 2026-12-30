@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import os
 import re
+import time
 from collections.abc import Awaitable, Callable, Iterable, Iterator
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
@@ -25,14 +26,21 @@ from archsim.api.simulation_helpers import (
 )
 from archsim.api.workspace_routes import router as workspace_router
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
+from archsim.cti_analyzer import analyze_cti_text
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
 from archsim.llm import LLMConfig, LLMError
 from archsim.llm_content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import ArchitectureSpec, AssetType, NetworkZone, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
-from archsim.parsers.natural_language import generate_topology_with_harness
+from archsim.parsers.natural_language import (
+    apply_security_posture,
+    apply_topology_generation_options,
+    generate_topology_with_harness,
+    merge_missing_blueprint_anchors,
+)
 from archsim.predictor import predict_actors
+from archsim.rules_gen import evaluate_scenario_detection_coverage
 from archsim.scoring import apply_llm_judge_to_scores, score_simulation_candidate
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
@@ -40,6 +48,12 @@ from archsim.simulator.dsl import (
     generate_custom_scenario_from_prompt,
     generate_scenarios_best_of_n,
     load_custom_scenarios_yaml,
+)
+from archsim.threat_model import (
+    analyze_scenario_threat_frameworks,
+    analyze_topology_threat_model,
+    build_attack_tree,
+    simulate_attack_defense_what_if,
 )
 from archsim.verifier import VerificationReport, verify_attack_events, verify_topology
 
@@ -132,6 +146,8 @@ class TopologyGenerateRequest(BaseModel):
     name: str | None = Field(default=None, max_length=120)
     scale_preset: str | None = Field(default=None, max_length=32)
     arch_pattern: str | None = Field(default=None, max_length=32)
+    blueprint: str | None = Field(default=None, max_length=48)
+    security_posture: Literal["hardened", "realistic", "vulnerable_lab"] | None = None
     cloud_env: str | None = Field(default=None, max_length=32)
     detail_level: str | None = Field(default=None, max_length=32)
     solutions: str | None = Field(default=None, max_length=600)
@@ -146,6 +162,27 @@ class TopologyReviewRequest(BaseModel):
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     lang: str = Field(default="ko", max_length=8)
+
+
+class CtiAnalyzeRequest(BaseModel):
+    cti_text: str = Field(..., min_length=10, max_length=15_000)
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    use_llm: bool = True
+    lang: str = Field(default="en", max_length=8)
+
+
+class ThreatModelRequest(BaseModel):
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    objective: str | None = Field(default=None, max_length=1000)
+    lang: str = Field(default="en", max_length=8)
+
+
+class ThreatModelWhatIfRequest(ThreatModelRequest):
+    hardened_components: list[str] = Field(default_factory=list, max_length=32)
 
 
 class PredictRequest(BaseModel):
@@ -197,10 +234,14 @@ class ScenarioCompileRequest(BaseModel):
     format: InputFormat = "auto"
     architecture: ArchitectureSpec | None = None
     num_candidates: int = Field(default=3, ge=1, le=5)
+    quality_mode: Literal["balanced", "deep"] | None = None
     attacker_profile: str | None = Field(default=None, max_length=40)
     attack_goal: str | None = Field(default=None, max_length=40)
     detail_level: str | None = Field(default=None, max_length=32)
     stealth_level: str | None = Field(default=None, max_length=32)
+    threat_group: str | None = Field(default=None, max_length=40)
+    execution_mode: Literal["kill_chain", "atomic"] = "kill_chain"
+    attack_path_hops: list[str] = Field(default_factory=list)
     use_llm: bool = True
     strict_llm: bool = False
     lang: str = Field(default="en", max_length=8)
@@ -265,6 +306,11 @@ def _resolve_spec(req: PredictRequest | _BaseSimulateRequest) -> ArchitectureSpe
 @app.get("/", include_in_schema=False)
 def dashboard_index() -> FileResponse:
     return FileResponse(STATIC_DIR / "index.html", headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon() -> Response:
+    return Response(status_code=204)
 
 
 @app.get("/health")
@@ -380,10 +426,16 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
             prompt_text += f"\n[Required Solutions / Vendors] Prefer and include these exact security/infra products where appropriate: {req.solutions.strip()}"
         if req.business_context and req.business_context.strip():
             prompt_text += f"\n[Business & Service Context] Reflect this business domain in component naming and description: {req.business_context.strip()}"
+        if req.blueprint:
+            prompt_text += f"\n[Topology Blueprint: {req.blueprint}] Follow this zone segmentation and core infrastructure skeleton."
+        if req.security_posture == "hardened":
+            prompt_text += "\n[Security Posture: hardened] Emit empty vulnerabilities: [] on every component."
+        elif req.security_posture == "realistic":
+            prompt_text += "\n[Security Posture: realistic] Emit at most 1-2 realistic misconfigurations across the entire topology (not on every node)."
+        elif req.security_posture == "vulnerable_lab":
+            prompt_text += "\n[Security Posture: vulnerable_lab] Emit a focused chainable training path of 4-6 total vulnerabilities across key nodes (max 1-2 per node; do NOT add vulnerabilities to every component)."
         if req.lang == "ko":
             prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Korean (keep component 'id', 'type', 'zone', 'exposure' in English)."
-        elif req.lang == "ja":
-            prompt_text += "\n[Output Language] Write human-readable 'name' and 'description' in Japanese (keep component 'id', 'type', 'zone', 'exposure' in English)."
     try:
         spec, topo_report = generate_topology_with_harness(
             prompt_text,
@@ -398,15 +450,38 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
 
     if spec.description:
         spec.description = re.sub(
-            r"\s*\[(Target Organization Scale|Architecture Pattern|Cloud / Hosting Environment|Detail Level|Required Solutions / Vendors|Business & Service Context|Output Language)[^\]]*\][^\n]*",
+            r"\s*\[(Target Organization Scale|Architecture Pattern|Cloud / Hosting Environment|Detail Level|Required Solutions / Vendors|Business & Service Context|Topology Blueprint|Security Posture|Output Language)[^\]]*\][^\n]*",
             "",
             spec.description,
         ).strip() or req.prompt.strip()[:160]
-    if req.arch_pattern == "onprem_3tier":
-        for comp in spec.components:
-            if comp.type == AssetType.WEB_APP and not any(tok in f"{comp.id} {comp.name}".lower() for tok in ("was", "emr", "app", "api", "internal")):
-                comp.zone = NetworkZone.DMZ
-                comp.exposure = "public"
+    if not _has_llm:
+        spec = apply_topology_generation_options(
+            spec,
+            scale_preset=req.scale_preset,
+            arch_pattern=req.arch_pattern,
+            cloud_env=req.cloud_env,
+            detail_level=req.detail_level,
+            solutions=req.solutions,
+            business_context=req.business_context,
+            security_posture=req.security_posture,
+            blueprint=req.blueprint,
+        )
+    else:
+        if req.blueprint:
+            spec = merge_missing_blueprint_anchors(spec, req.blueprint)
+        if req.security_posture:
+            spec = apply_security_posture(spec, req.security_posture)
+        if req.arch_pattern == "onprem_3tier":
+            for comp in spec.components:
+                if comp.type == AssetType.WEB_APP and not any(tok in f"{comp.id} {comp.name}".lower() for tok in ("was", "emr", "app", "api", "internal")):
+                    comp.zone = NetworkZone.DMZ
+                    comp.exposure = "public"
+
+    prev_attempts = topo_report.repair_attempts
+    prev_repairs = list(topo_report.repairs)
+    topo_report = verify_topology(spec)
+    topo_report.repair_attempts = prev_attempts
+    topo_report.repairs = prev_repairs
 
     yaml_doc: dict[str, Any] = {
         "name": spec.name,
@@ -431,12 +506,15 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
                 "source": e.source,
                 "target": e.target,
                 "protocol": e.protocol,
+                **({"edge_type": e.edge_type} if e.edge_type != "network" else {}),
                 **({"allowed_ports": list(e.allowed_ports)} if e.allowed_ports else {}),
+                **({"description": e.description} if e.description else {}),
             }
             for e in spec.edges
         ],
     }
     yaml_text = yaml.safe_dump(yaml_doc, sort_keys=False, allow_unicode=True)
+    attack_paths_info = _summarize_attack_paths_and_chokes(spec)
     try:
         llm_configured = LLMConfig.from_env() is not None
     except (LLMError, ValueError, TypeError):
@@ -454,7 +532,63 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
         "component_count": len(spec.components),
         "edge_count": len(spec.edges),
         "verification": topo_report.model_dump(mode="json"),
+        "threat_model": analyze_topology_threat_model(spec),
+        **attack_paths_info,
     }
+
+
+def _summarize_attack_paths_and_chokes(spec: ArchitectureSpec) -> dict[str, Any]:
+    from collections import Counter
+
+    from archsim.simulator.context import TopologyContext
+    from archsim.simulator.threats.graph_path import find_attack_paths
+
+    topo_ctx = TopologyContext(spec)
+    raw_paths = find_attack_paths(topo_ctx, max_hops=5, include_internal=True)
+    paths_out: list[dict[str, Any]] = []
+    choke_counter: Counter[str] = Counter()
+    for idx, raw_path in enumerate(raw_paths[:10]):
+        hop_ids: list[str] = []
+        for item in raw_path:
+            node = item[0] if isinstance(item, tuple) else item
+            nid = node.id if hasattr(node, "id") else str(node)
+            if nid and (not hop_ids or hop_ids[-1] != nid):
+                hop_ids.append(nid)
+        if len(hop_ids) < 2:
+            continue
+        inter = hop_ids[1:-1] if len(hop_ids) >= 3 else [hop_ids[0]]
+        for h in inter:
+            choke_counter[h] += 1
+        choke = inter[0]
+        paths_out.append(
+            {
+                "id": f"path_{idx + 1}",
+                "hops": hop_ids,
+                "target": hop_ids[-1],
+                "choke_point": choke,
+                "label": " → ".join(hop_ids),
+            }
+        )
+    chokes_out = [
+        {"component_id": cid, "path_count": cnt}
+        for cid, cnt in choke_counter.most_common(5)
+    ]
+    return {"attack_paths": paths_out, "choke_points": chokes_out}
+
+
+@app.post("/api/v1/topology/attack-paths")
+def api_topology_attack_paths(req: TopologyReviewRequest) -> dict[str, Any]:
+    """Return discovered attack paths and choke points for the current topology."""
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content:
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        raise HTTPException(status_code=400, detail="Provide either 'content' or 'architecture'.")
+    return _summarize_attack_paths_and_chokes(spec)
 
 
 @app.post("/api/v1/topology/review")
@@ -496,7 +630,7 @@ def api_review_topology(req: TopologyReviewRequest) -> dict[str, Any]:
             "deterministic": det_report.model_dump(mode="json"),
         }
 
-    lang_name = "Korean" if req.lang == "ko" else ("Japanese" if req.lang == "ja" else "English")
+    lang_name = "Korean" if req.lang == "ko" else "English"
     topo_brief = {
         "name": spec.name,
         "components": [
@@ -538,10 +672,82 @@ def api_review_topology(req: TopologyReviewRequest) -> dict[str, Any]:
     }
 
 
+@app.post("/api/v1/threat-model/analyze")
+def api_threat_model_analyze(req: ThreatModelRequest) -> dict[str, Any]:
+    """Run formal DFD Trust Boundary / STRIDE / Zero-Trust analysis and build a Schneier AND/OR Attack Tree."""
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content:
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        spec = parse_architecture_text(
+            _DASHBOARD_EXAMPLES[0][4],
+            fmt="topology",
+            name="ThreatModelTarget",
+            use_llm=False,
+        )
+    return {
+        "architecture_name": spec.name,
+        "topology_threat_model": analyze_topology_threat_model(spec),
+        "attack_tree": build_attack_tree(spec, objective=req.objective, max_branches=6, lang=req.lang),
+    }
+
+
+@app.post("/api/v1/threat-model/what-if")
+def api_threat_model_what_if(req: ThreatModelWhatIfRequest) -> dict[str, Any]:
+    """Evaluate an Attack-Defense Tree counterfactual when hardening selected cut-set components."""
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content:
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        spec = parse_architecture_text(
+            _DASHBOARD_EXAMPLES[0][4],
+            fmt="topology",
+            name="ThreatModelTarget",
+            use_llm=False,
+        )
+    tree = build_attack_tree(spec, objective=req.objective, max_branches=6, lang=req.lang)
+    return {
+        "architecture_name": spec.name,
+        "what_if": simulate_attack_defense_what_if(tree, req.hardened_components),
+        "attack_tree": tree,
+    }
+
+
+@app.post("/api/v1/cti/analyze")
+def api_cti_analyze(req: CtiAnalyzeRequest) -> dict[str, Any]:
+    """Analyze raw CTI/CVE advisory text and map affected assets onto the active topology."""
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content:
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        spec = parse_architecture_text(
+            _DASHBOARD_EXAMPLES[0][4],
+            fmt="topology",
+            name="CTITarget",
+            use_llm=False,
+        )
+    try:
+        return analyze_cti_text(req.cti_text, spec, use_llm=req.use_llm, lang=req.lang)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
 @app.post("/api/v1/scenarios/compile")
 def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
-    if not req.yaml_content and not req.prompt:
-        raise HTTPException(status_code=400, detail="Provide either 'yaml_content' or 'prompt'.")
+    if not req.yaml_content and not req.prompt and not req.threat_group and not req.attack_path_hops:
+        raise HTTPException(status_code=400, detail="Provide 'yaml_content', 'prompt', 'threat_group', or 'attack_path_hops'.")
     if req.architecture is not None:
         spec = enrich_architecture(req.architecture.model_copy(deep=True))
     elif req.content:
@@ -564,19 +770,31 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
             use_llm=False,
         )
 
+    t_start = time.perf_counter()
     compiled: dict[str, CustomAttackScenario] = {}
     prompt_report: VerificationReport | None = None
     ranked_candidates: list[dict[str, Any]] = []
     try:
         if req.yaml_content:
             compiled.update(load_custom_scenarios_yaml(req.yaml_content))
-        if req.prompt:
-            sc_prompt_text = req.prompt.strip()
+        if req.prompt or req.threat_group or req.attack_path_hops:
+            sc_prompt_text = (req.prompt or "").strip()
+            if not sc_prompt_text:
+                if req.attack_path_hops:
+                    sc_prompt_text = f"Follow exact attack path: {' -> '.join(req.attack_path_hops)}"
+                elif req.threat_group:
+                    sc_prompt_text = f"Emulate threat group {req.threat_group} against the current topology"
             try:
                 _sc_has_llm = req.use_llm and LLMConfig.from_env() is not None
             except (LLMError, ValueError, TypeError):
                 _sc_has_llm = False
             if _sc_has_llm:
+                if req.threat_group and req.threat_group != "auto":
+                    sc_prompt_text += f"\n[Threat Group Profile: {req.threat_group}] Emulate this adversary's TTPs and Fact-Chaining."
+                if req.execution_mode == "atomic":
+                    sc_prompt_text += "\n[Execution Mode: atomic] Emit a focused 1-2 step atomic TTP test (Stratus Red Team style) for rapid Wazuh rule validation."
+                if req.attack_path_hops:
+                    sc_prompt_text += f"\n[Target Attack Path] Follow these exact component hops in order: {' -> '.join(req.attack_path_hops)}"
                 if req.attacker_profile and req.attacker_profile != "auto":
                     sc_prompt_text += f"\n[Attacker Profile: {req.attacker_profile}] Use actor_category='{req.attacker_profile}'."
                 if req.attack_goal and req.attack_goal != "auto":
@@ -591,13 +809,23 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
                     sc_prompt_text += "\n[Stealth Style: stealth] Favor low-noise living-off-the-land, valid accounts, and slow credential/data collection."
                 elif req.stealth_level == "noisy":
                     sc_prompt_text += "\n[Stealth Style: noisy] Include aggressive scanning, brute-force, or high-impact noisy actions."
+            eff_mode: Literal["balanced", "deep"] = req.quality_mode or "deep"
+            eff_candidates = min(2, req.num_candidates) if eff_mode == "balanced" else req.num_candidates
             sc_obj, prompt_report, ranked_candidates = generate_scenarios_best_of_n(
                 sc_prompt_text,
                 spec,
-                num_candidates=req.num_candidates,
+                num_candidates=eff_candidates,
+                quality_mode=eff_mode,
                 use_llm=req.use_llm,
                 allow_fallback=not req.strict_llm,
                 lang=req.lang,
+                attacker_profile=req.attacker_profile,
+                attack_goal=req.attack_goal,
+                detail_level=req.detail_level,
+                stealth_level=req.stealth_level,
+                threat_group=req.threat_group if req.threat_group != "auto" else None,
+                execution_mode=req.execution_mode,
+                attack_path_hops=req.attack_path_hops or None,
             )
             compiled[sc_obj.id] = sc_obj
     except LLMError as exc:
@@ -617,6 +845,13 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
     if ranked_candidates:
         out["candidates"] = ranked_candidates
         out["best_score"] = ranked_candidates[0]["score"]
+    if compiled:
+        first_sc = next(iter(compiled.values()))
+        out["detection_coverage"] = evaluate_scenario_detection_coverage(first_sc, spec)
+        out["threat_frameworks"] = analyze_scenario_threat_frameworks(first_sc, spec)
+    out["attack_tree"] = build_attack_tree(spec, objective=req.prompt, max_branches=5, lang=req.lang)
+    out["quality_mode"] = req.quality_mode or "deep"
+    out["generation_timing_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
     return out
 
 

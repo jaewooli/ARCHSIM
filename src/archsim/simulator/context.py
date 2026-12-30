@@ -29,12 +29,48 @@ def compute_component_fleet_counts(
     *,
     human_endpoints: int = 0,
 ) -> dict[str, int]:
-    """Single source of truth for scale-aware provisioned instance counts per logical component."""
+    """Single source of truth for logical, scale-aware provisioned instance counts per component.
+
+    Only assets that genuinely scale horizontally (endpoints, web/app/compute workloads) grow
+    with actor count; HA infrastructure pairs cap at 2 (Active-Standby / Primary-Replica);
+    single control planes and managed cloud/SaaS services stay at 1.
+    """
+    from archsim.wazuh_agent import MANAGED_AGENTLESS_VENDORS
+
     actors = max(1, total_actors)
     ws_count = max(1, sum(1 for c in spec.components if c.type == AssetType.WORKSTATION))
     counts: dict[str, int] = {}
 
+    singleton_types = {
+        AssetType.SIEM,
+        AssetType.EDR,
+        AssetType.DLP,
+        AssetType.IAM,
+        AssetType.IDP_SSO,
+        AssetType.CDN,
+        AssetType.OBJECT_STORAGE,
+        AssetType.DATA_WAREHOUSE,
+        AssetType.SECRETS_MANAGER,
+        AssetType.EMAIL_GATEWAY,
+        AssetType.GIT_REPO,
+        AssetType.CONTAINER_REGISTRY,
+        AssetType.CICD,
+    }
+    ha_pair_types = {
+        AssetType.LOAD_BALANCER,
+        AssetType.API_GATEWAY,
+        AssetType.WAF,
+        AssetType.FIREWALL,
+        AssetType.VPN,
+        AssetType.DNS,
+        AssetType.BASTION,
+        AssetType.ACTIVE_DIRECTORY,
+        AssetType.DATABASE,
+        AssetType.CACHE,
+    }
+
     for comp in spec.components:
+        v_low = (comp.vendor or "").strip().lower()
         if comp.type == AssetType.WORKSTATION:
             base_ep = human_endpoints if human_endpoints > 0 else max(2, round(actors * 0.4))
             count = max(1, round(base_ep / ws_count))
@@ -46,9 +82,9 @@ def compute_component_fleet_counts(
             elif actors <= 400:
                 count = 6
             elif actors <= 1500:
-                count = 16
+                count = 12
             else:
-                count = min(120, max(24, round(actors / 80)))
+                count = min(60, max(16, round(actors / 100)))
         elif comp.type in (AssetType.WEB_APP, AssetType.VM_SERVER):
             if actors <= 35:
                 count = 1
@@ -57,26 +93,15 @@ def compute_component_fleet_counts(
             elif actors <= 400:
                 count = 4
             elif actors <= 1500:
-                count = 12
+                count = 8
             else:
-                count = min(100, max(20, round(actors / 100)))
-        elif comp.type in (
-            AssetType.LOAD_BALANCER,
-            AssetType.API_GATEWAY,
-            AssetType.WAF,
-            AssetType.FIREWALL,
-            AssetType.VPN,
-            AssetType.DNS,
-            AssetType.BASTION,
-            AssetType.CICD,
-        ):
-            count = 1 if actors <= 35 else (2 if actors <= 400 else (3 if actors <= 1500 else 4))
-        elif comp.type in (AssetType.DATABASE, AssetType.CACHE, AssetType.DATA_WAREHOUSE):
-            count = 1 if actors <= 35 else (2 if actors <= 400 else (4 if actors <= 1500 else 8))
-        elif comp.type in (AssetType.OBJECT_STORAGE, AssetType.SECRETS_MANAGER, AssetType.ACTIVE_DIRECTORY):
-            count = 1 if actors <= 120 else (2 if actors <= 1500 else 3)
+                count = min(48, max(14, round(actors / 120)))
+        elif comp.type in singleton_types or v_low in MANAGED_AGENTLESS_VENDORS:
+            count = 1
+        elif comp.type in ha_pair_types:
+            count = 1 if actors <= 400 else 2
         else:
-            count = 1 if actors <= 1500 else 2
+            count = 1
         counts[comp.id] = count
     return counts
 

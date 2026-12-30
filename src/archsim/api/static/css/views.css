@@ -1007,6 +1007,13 @@ select {
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
+  overflow: hidden;
+}
+
+.sim-score-strip > div {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
 }
 
 .sim-score-strip.hidden {
@@ -1017,12 +1024,15 @@ select {
   font-size: 12.5px;
   font-weight: 700;
   color: var(--text);
+  overflow-wrap: anywhere;
 }
 
 .sim-score-pills {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .sim-cand-pill {
@@ -1033,6 +1043,10 @@ select {
   border: 1px solid var(--border);
   background: var(--bg-subtle);
   color: var(--text-muted);
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
 }
 
 .sim-cand-pill.is-winner {
@@ -1267,25 +1281,6 @@ select {
   }
   .sim-studio-split {
     grid-template-columns: 1fr;
-  }
-  .artex-shell {
-    grid-template-columns: 1fr;
-  }
-  .sidebar {
-    position: static;
-    height: auto;
-    border-right: none;
-    border-bottom: 1px solid var(--border);
-  }
-  .sidebar-nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .nav-group-label {
-    display: none;
-  }
-  .nav-item {
-    width: auto;
   }
   .dashboard-split,
   .topology-grid,

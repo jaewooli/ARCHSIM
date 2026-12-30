@@ -2,8 +2,9 @@ from __future__ import annotations
 
 import hashlib
 import re
+from typing import Literal
 
-from archsim.catalog import ASSET_CATALOG
+from archsim.catalog import ASSET_CATALOG, ASSET_INTERNAL_PROFILES
 from archsim.models import (
     ArchitectureSpec,
     AssetType,
@@ -92,13 +93,30 @@ def _assign_component_fqdn(comp: InfraComponent, default_env: str, used_fqdns: s
 
 
 def enrich_component(component: InfraComponent) -> InfraComponent:
-    """Ensure a component has sane default log sources and vendor metadata."""
+    """Ensure a component has sane default log sources, vendor, and internal architecture metadata."""
+    from archsim.wazuh_agent import MANAGED_AGENTLESS_VENDORS
+
     meta = ASSET_CATALOG.get(component.type)
     if meta:
         if not component.log_sources:
             component.log_sources = list(meta.log_sources)
         if not component.vendor or component.vendor == "generic":
             component.vendor = meta.default_vendor
+    prof = ASSET_INTERNAL_PROFILES.get(component.type)
+    if prof:
+        v_low = (component.vendor or "").strip().lower()
+        if "hosting_model" not in component.metadata:
+            component.metadata["hosting_model"] = (
+                "managed_saas" if v_low in MANAGED_AGENTLESS_VENDORS else prof.hosting_model
+            )
+        elif v_low in MANAGED_AGENTLESS_VENDORS and component.metadata.get("hosting_model") == "dedicated_server":
+            component.metadata["hosting_model"] = "managed_saas"
+        if "running_services" not in component.metadata:
+            component.metadata["running_services"] = list(prof.running_services)
+        if "internal_architecture" not in component.metadata:
+            component.metadata["internal_architecture"] = prof.internal_architecture
+        if "security_role" not in component.metadata:
+            component.metadata["security_role"] = prof.security_role
     return component
 
 
@@ -129,11 +147,28 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
     for c in spec.components:
         by_type.setdefault(c.type, []).append(c)
 
-    def _add_edge(src_id: str, dst_id: str, protocol: str, desc: str) -> None:
+    def _add_edge(
+        src_id: str,
+        dst_id: str,
+        protocol: str,
+        desc: str,
+        *,
+        edge_type: Literal["network", "identity_trust"] = "network",
+        allowed_ports: list[int] | None = None,
+    ) -> None:
         if src_id == dst_id or (src_id, dst_id) in seen_pairs:
             return
         seen_pairs.add((src_id, dst_id))
-        valid_edges.append(InfraEdge(source=src_id, target=dst_id, protocol=protocol, description=desc))
+        valid_edges.append(
+            InfraEdge(
+                source=src_id,
+                target=dst_id,
+                protocol=protocol,
+                edge_type=edge_type,
+                allowed_ports=list(allowed_ports or []),
+                description=desc,
+            )
+        )
         connected_ids.add(src_id)
         connected_ids.add(dst_id)
 
@@ -150,7 +185,7 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
     for src in edge_front:
         for dst in dmz_targets:
             if dst.id not in connected_ids or src.id not in connected_ids:
-                _add_edge(src.id, dst.id, "https", "Auto-inferred perimeter edge traffic")
+                _add_edge(src.id, dst.id, "https", "Auto-inferred perimeter edge traffic", allowed_ports=[443])
 
     app_workloads = (
         by_type.get(AssetType.KUBERNETES, [])
@@ -162,92 +197,120 @@ def _auto_heal_and_infer_edges(spec: ArchitectureSpec) -> None:
     for src in by_type.get(AssetType.LOAD_BALANCER, []) + by_type.get(AssetType.API_GATEWAY, []):
         if src.id not in connected_ids or not any(e.source == src.id for e in valid_edges):
             for dst in app_workloads[:2]:
-                _add_edge(src.id, dst.id, "https", "Auto-inferred ingress to application tier")
+                _add_edge(src.id, dst.id, "https", "Auto-inferred ingress to application tier", allowed_ports=[443])
 
     primary_app = app_workloads[0] if app_workloads else None
     if primary_app:
         for dst in by_type.get(AssetType.DATABASE, []):
             if dst.id not in connected_ids:
-                _add_edge(primary_app.id, dst.id, "tcp/5432", "Auto-inferred app to database")
+                _add_edge(primary_app.id, dst.id, "tcp/5432", "Auto-inferred app to database", allowed_ports=[5432])
         for dst in by_type.get(AssetType.CACHE, []):
             if dst.id not in connected_ids:
-                _add_edge(primary_app.id, dst.id, "tcp/6379", "Auto-inferred app to cache")
+                _add_edge(primary_app.id, dst.id, "tcp/6379", "Auto-inferred app to cache", allowed_ports=[6379])
         for dst in by_type.get(AssetType.OBJECT_STORAGE, []):
             if dst.id not in connected_ids:
-                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to object storage")
+                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to object storage", allowed_ports=[443])
         for dst in by_type.get(AssetType.SECRETS_MANAGER, []):
             if dst.id not in connected_ids:
-                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to secrets manager")
+                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to secrets manager", allowed_ports=[8200])
         for dst in by_type.get(AssetType.DATA_WAREHOUSE, []):
             if dst.id not in connected_ids:
-                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to data warehouse")
+                _add_edge(primary_app.id, dst.id, "https", "Auto-inferred app to data warehouse", allowed_ports=[443])
 
     bastions = by_type.get(AssetType.BASTION, [])
     for vpn in by_type.get(AssetType.VPN, []):
         if vpn.id not in connected_ids:
             targets = bastions or app_workloads[:1]
             for dst in targets:
-                _add_edge(vpn.id, dst.id, "tcp/443", "Auto-inferred VPN to management/internal")
+                if dst.type == AssetType.BASTION:
+                    _add_edge(vpn.id, dst.id, "ssh", "Auto-inferred VPN to bastion host", allowed_ports=[22])
+                else:
+                    _add_edge(vpn.id, dst.id, "https", "Auto-inferred VPN to internal app", allowed_ports=[443])
     for bastion in bastions:
         if bastion.id not in connected_ids and primary_app:
-            _add_edge(bastion.id, primary_app.id, "ssh", "Auto-inferred bastion admin access")
+            if primary_app.type == AssetType.KUBERNETES:
+                _add_edge(bastion.id, primary_app.id, "https", "Auto-inferred bastion kubectl API access", allowed_ports=[443])
+            else:
+                _add_edge(bastion.id, primary_app.id, "ssh", "Auto-inferred bastion admin access", allowed_ports=[22])
     for cicd in by_type.get(AssetType.CICD, []):
         if cicd.id not in connected_ids and primary_app:
-            _add_edge(cicd.id, primary_app.id, "https", "Auto-inferred CI/CD deployment")
+            _add_edge(cicd.id, primary_app.id, "https", "Auto-inferred CI/CD deployment", allowed_ports=[443])
     cicds = by_type.get(AssetType.CICD, [])
     for repo in by_type.get(AssetType.GIT_REPO, []):
         if repo.id not in connected_ids:
             repo_dst = cicds[0] if cicds else primary_app
             if repo_dst is not None:
-                _add_edge(repo.id, repo_dst.id, "https", "Auto-inferred Git repo to CI/CD")
+                _add_edge(repo.id, repo_dst.id, "https", "Auto-inferred Git repo to CI/CD", allowed_ports=[443])
     for reg in by_type.get(AssetType.CONTAINER_REGISTRY, []):
         if reg.id not in connected_ids:
             reg_src = cicds[0] if cicds else primary_app
             if reg_src is not None:
-                _add_edge(reg_src.id, reg.id, "https", "Auto-inferred container image registry")
+                _add_edge(reg_src.id, reg.id, "https", "Auto-inferred container image registry", allowed_ports=[443])
 
     workstations = by_type.get(AssetType.WORKSTATION, [])
     edrs = by_type.get(AssetType.EDR, [])
     for email_gw in by_type.get(AssetType.EMAIL_GATEWAY, []):
         if email_gw.id not in connected_ids and workstations:
-            _add_edge(email_gw.id, workstations[0].id, "smtp", "Auto-inferred email delivery to endpoints")
+            _add_edge(
+                workstations[0].id,
+                email_gw.id,
+                "https",
+                "Auto-inferred HTTPS/IMAPS mail client access",
+                allowed_ports=[443],
+            )
     for ws in workstations:
         for edr in edrs:
             if ws.id not in connected_ids or edr.id not in connected_ids:
-                _add_edge(ws.id, edr.id, "https", "Auto-inferred EDR telemetry agent")
+                _add_edge(ws.id, edr.id, "https", "Auto-inferred EDR telemetry agent", allowed_ports=[443])
         if ws.id not in connected_ids:
             for idp in _first_of((AssetType.IDP_SSO, AssetType.ACTIVE_DIRECTORY)):
-                _add_edge(ws.id, idp.id, "https", "Auto-inferred corporate SSO login")
+                if idp.type == AssetType.ACTIVE_DIRECTORY:
+                    _add_edge(
+                        ws.id,
+                        idp.id,
+                        "kerberos/ldap",
+                        "Auto-inferred corporate AD Kerberos/LDAP trust",
+                        edge_type="identity_trust",
+                        allowed_ports=[88, 389, 636],
+                    )
+                else:
+                    _add_edge(ws.id, idp.id, "https", "Auto-inferred corporate SSO login", allowed_ports=[443])
         if ws.id not in connected_ids:
             for vpn in by_type.get(AssetType.VPN, [])[:1]:
-                _add_edge(ws.id, vpn.id, "ipsec/443", "Auto-inferred corporate VPN access")
+                _add_edge(ws.id, vpn.id, "https", "Auto-inferred corporate VPN access", allowed_ports=[443])
         if ws.id not in connected_ids:
             for siem in by_type.get(AssetType.SIEM, [])[:1]:
-                _add_edge(ws.id, siem.id, "wazuh/1514", "Auto-inferred endpoint telemetry to SIEM")
+                _add_edge(ws.id, siem.id, "https", "Auto-inferred endpoint telemetry to SIEM", allowed_ports=[1514])
     for idp in by_type.get(AssetType.IDP_SSO, []) + by_type.get(AssetType.ACTIVE_DIRECTORY, []):
         if idp.id not in connected_ids:
             iam_targets = by_type.get(AssetType.IAM, []) or app_workloads[:1]
             for dst in iam_targets:
-                _add_edge(idp.id, dst.id, "saml/oidc", "Auto-inferred identity federation")
+                _add_edge(
+                    idp.id,
+                    dst.id,
+                    "saml/oidc",
+                    "Auto-inferred identity federation",
+                    edge_type="identity_trust",
+                    allowed_ports=[443],
+                )
 
     for dns in by_type.get(AssetType.DNS, []):
         if dns.id not in connected_ids:
             dns_clients = workstations[:1] or ([primary_app] if primary_app else [])
             for src in dns_clients:
-                _add_edge(src.id, dns.id, "udp/53", "Auto-inferred DNS resolution")
+                _add_edge(src.id, dns.id, "udp/53", "Auto-inferred DNS resolution", allowed_ports=[53])
     for dlp in by_type.get(AssetType.DLP, []):
         if dlp.id not in connected_ids:
             dlp_sources = workstations[:1] or by_type.get(AssetType.EMAIL_GATEWAY, [])[:1] or ([primary_app] if primary_app else [])
             for src in dlp_sources:
-                _add_edge(src.id, dlp.id, "https", "Auto-inferred DLP inspection")
+                _add_edge(src.id, dlp.id, "https", "Auto-inferred DLP inspection", allowed_ports=[443])
 
     for siem in by_type.get(AssetType.SIEM, []):
-        if siem.id not in connected_ids:
-            feeders = edrs[:1] or edge_front[:1] or by_type.get(AssetType.IAM, [])[:1] or (
-                [primary_app] if primary_app else []
-            )
+        has_incoming = any(e.target == siem.id for e in valid_edges)
+        if siem.id not in connected_ids or not has_incoming:
+            feeders = edrs[:1] or ([primary_app] if primary_app else []) or edge_front[:1] or by_type.get(AssetType.IAM, [])[:1]
             for src in feeders:
-                _add_edge(src.id, siem.id, "syslog/https", "Auto-inferred security telemetry ingestion")
+                _add_edge(src.id, siem.id, "https", "Auto-inferred SIEM log ingestion", allowed_ports=[1514])
 
     spec.edges = valid_edges
 

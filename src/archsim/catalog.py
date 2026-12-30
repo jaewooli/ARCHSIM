@@ -21,6 +21,163 @@ class AssetMetadata:
     log_sources: tuple[LogSourceType, ...]
 
 
+@dataclass(frozen=True)
+class AssetInternalProfile:
+    hosting_model: Literal["dedicated_server", "cluster", "managed_saas", "appliance", "endpoint_fleet"]
+    running_services: tuple[str, ...]
+    internal_architecture: str
+    security_role: str
+
+
+ASSET_INTERNAL_PROFILES: dict[AssetType, AssetInternalProfile] = {
+    AssetType.WAF: AssetInternalProfile(
+        "appliance", ("waf-engine", "tls-terminator", "rule-evaluator"),
+        "L7 TLS Termination → OWASP/Custom Rule Inspection → Upstream Forwarder",
+        "Inspects and filters inbound HTTP/HTTPS traffic before it reaches DMZ/App servers (blocks SQLi/XSS/SSRF).",
+    ),
+    AssetType.CDN: AssetInternalProfile(
+        "managed_saas", ("edge-cache", "anycast-router", "ddos-shield"),
+        "Global Edge PoPs → Static/API Cache Layer → Origin Shield",
+        "Absorbs volumetric DDoS and terminates public client TLS at the global internet edge.",
+    ),
+    AssetType.LOAD_BALANCER: AssetInternalProfile(
+        "appliance", ("l7-proxy", "health-checker", "tls-offloader"),
+        "Public Listener (443) → Target Group Health Checks → Backend Routing Pool",
+        "Distributes client requests across healthy backend instances while hiding private app IPs.",
+    ),
+    AssetType.API_GATEWAY: AssetInternalProfile(
+        "managed_saas", ("api-router", "jwt-authorizer", "rate-limiter"),
+        "Endpoint Router → AuthN/JWT Validation → Throttling → Service Integration",
+        "Centralizes API authentication, schema validation, and rate limiting at the service perimeter.",
+    ),
+    AssetType.WEB_APP: AssetInternalProfile(
+        "dedicated_server", ("nginx", "app-worker", "sshd", "wazuh-agent"),
+        "Reverse Proxy (80/443) → Web/App Worker Pool → Session/DB Connection Pool",
+        "Primary request-handling server executing user-facing business logic; high-value target for RCE/SSRF/SQLi.",
+    ),
+    AssetType.FIREWALL: AssetInternalProfile(
+        "appliance", ("packet-filter", "nat-engine", "ids-ips-sensor"),
+        "L3/L4 Stateful Packet Filter → Zone ACL Policy Table → NAT / Threat Inspection",
+        "Enforces inter-zone network segmentation and blocks unauthorized east-west/north-south ports.",
+    ),
+    AssetType.VPN: AssetInternalProfile(
+        "appliance", ("ipsec-ikev2", "ssl-vpn-daemon", "mfa-radius-client"),
+        "External Tunnel Listener → IdP/MFA Auth → Virtual IP Pool → Internal Route Injection",
+        "Encrypted remote-access gateway granting off-site employees and admins entry into corporate/management zones.",
+    ),
+    AssetType.DNS: AssetInternalProfile(
+        "dedicated_server", ("dns-resolver", "zone-authoritative", "query-logger"),
+        "Recursive/Authoritative Resolver → Split-Horizon Zone Records → Query Audit Stream",
+        "Resolves internal and external hostnames; critical telemetry source for C2 beaconing and DNS tunneling.",
+    ),
+    AssetType.KUBERNETES: AssetInternalProfile(
+        "cluster", ("kube-apiserver", "kubelet", "containerd", "coredns", "etcd"),
+        "Control Plane (API/etcd) → Worker Nodes → Namespaced Pods & NetworkPolicies",
+        "Runs containerized microservices; high-impact target for secret enumeration, RBAC abuse, and container escape.",
+    ),
+    AssetType.VM_SERVER: AssetInternalProfile(
+        "dedicated_server", ("systemd", "sshd", "app-daemon", "wazuh-agent"),
+        "OS Kernel → Systemd Services & Local Storage → Host Firewall / Agent",
+        "General-purpose Linux/Windows virtual or physical server hosting internal workloads or batch jobs.",
+    ),
+    AssetType.SERVERLESS: AssetInternalProfile(
+        "managed_saas", ("function-runtime", "event-trigger", "iam-exec-role"),
+        "Event Trigger (API/Queue/Storage) → Ephemeral MicroVM → Scoped IAM Role",
+        "Executes event-driven code without persistent OS hosts; security hinges on IAM role least privilege.",
+    ),
+    AssetType.BASTION: AssetInternalProfile(
+        "dedicated_server", ("sshd", "session-recorder", "mfa-pam", "wazuh-agent"),
+        "Hardened Jump Host → MFA SSH Gateway → Audited Outbound Admin Channels",
+        "Single controlled choke point for privileged SSH/RDP administration into private and data tiers.",
+    ),
+    AssetType.MICROSERVICE: AssetInternalProfile(
+        "cluster", ("grpc-http-svc", "envoy-sidecar", "metrics-exporter"),
+        "Internal Service Mesh Listener → Domain Logic Handler → Downstream Data/RPC Clients",
+        "Internal business-domain service communicating east-west behind API Gateway or Load Balancer.",
+    ),
+    AssetType.IDP_SSO: AssetInternalProfile(
+        "managed_saas", ("oidc-saml-idp", "mfa-engine", "directory-sync"),
+        "Identity Directory → OIDC/SAML Token Issuer → Conditional Access & MFA Policy",
+        "Central authentication authority for employees and admins; compromise enables organization-wide takeover.",
+    ),
+    AssetType.IAM: AssetInternalProfile(
+        "managed_saas", ("sts-token-service", "policy-evaluator", "cloud-audit-trail"),
+        "Principal/Role Registry → STS Temporary Credentials → Resource Policy Enforcement",
+        "Controls cloud API authorization and privilege boundaries; key target for privilege escalation.",
+    ),
+    AssetType.ACTIVE_DIRECTORY: AssetInternalProfile(
+        "dedicated_server", ("lsass-ad-ds", "kerberos-kdc", "ldap-server", "dns-ad"),
+        "NTDS.dit Identity Store → Kerberos KDC / LDAP / Group Policy Engine",
+        "On-premises Windows domain authority (Tier-0); compromise grants full control over corporate endpoints.",
+    ),
+    AssetType.SECRETS_MANAGER: AssetInternalProfile(
+        "managed_saas", ("vault-core", "kms-crypto-engine", "audit-backend"),
+        "Encrypted Secret Storage → Dynamic Lease/Token Engine → HSM/KMS Seal",
+        "Stores database passwords, API keys, and signing certificates; Tier-0 crown jewel.",
+    ),
+    AssetType.WORKSTATION: AssetInternalProfile(
+        "endpoint_fleet", ("os-shell", "browser", "office-suite", "edr-sensor", "wazuh-agent"),
+        "Employee/Admin OS Endpoints → Department /24 VLANs → Local Productivity Apps + EDR",
+        "Physical employee/developer/admin PCs; primary initial-access vector via phishing, malware, and insider threats.",
+    ),
+    AssetType.EDR: AssetInternalProfile(
+        "managed_saas", ("edr-cloud-console", "telemetry-ingestor", "response-orchestrator"),
+        "Endpoint Sensor Fleet Telemetry → Behavioral Detection Engine → Host Isolation API",
+        "Monitors endpoint process/file/network behavior and executes remote host containment.",
+    ),
+    AssetType.SIEM: AssetInternalProfile(
+        "dedicated_server", ("wazuh-manager", "wazuh-indexer", "wazuh-dashboard", "filebeat"),
+        "Agent/Syslog Ingestion (1514/1515/514) → Analysis & Correlation Engine → Search Indexer",
+        "Central security monitoring and detection platform (#000) isolated in the management network.",
+    ),
+    AssetType.DLP: AssetInternalProfile(
+        "managed_saas", ("content-classifier", "egress-inspector", "policy-blocker"),
+        "PII/Confidential Pattern Scanner → Endpoint/Web/Storage Egress Inspection",
+        "Detects and blocks unauthorized exfiltration of regulated or confidential business data.",
+    ),
+    AssetType.EMAIL_GATEWAY: AssetInternalProfile(
+        "managed_saas", ("smtp-relay", "phishing-sandbox", "dkim-dmarc-filter"),
+        "Inbound/Outbound SMTP MX → Attachment Sandbox & URL Rewriter → Mailbox Delivery",
+        "Filters phishing, spoofed domains, and malicious attachments before they reach employee endpoints.",
+    ),
+    AssetType.DATABASE: AssetInternalProfile(
+        "dedicated_server", ("db-engine", "connection-pool", "wal-backup-daemon"),
+        "SQL Query Engine → Transactional Storage & Indexes → Audit Log & Encrypted Backups",
+        "Stores core transactional and customer records (Tier-0 Crown Jewel); restricted to app-tier ports only.",
+    ),
+    AssetType.OBJECT_STORAGE: AssetInternalProfile(
+        "managed_saas", ("s3-api-endpoint", "bucket-policy-engine", "kms-encryption"),
+        "Bucket Namespace → IAM/Bucket ACL Policy → Server-Side Encrypted Object Store",
+        "Stores backups, documents, and data-lake artifacts; frequent target of SSRF/IAM bulk exfiltration.",
+    ),
+    AssetType.DATA_WAREHOUSE: AssetInternalProfile(
+        "managed_saas", ("olap-query-engine", "etl-loader", "columnar-storage"),
+        "Analytical Query Compute → Columnar Data Marts → BI/Reporting Access Layer",
+        "Aggregates enterprise-wide business and financial data; high-value target for insider bulk dumps.",
+    ),
+    AssetType.CACHE: AssetInternalProfile(
+        "dedicated_server", ("redis-server", "sentinel-ha"),
+        "In-Memory Key-Value Store → Session/Token Cache → Replication",
+        "Holds active user session tokens and hot application data inside the internal data tier.",
+    ),
+    AssetType.CICD: AssetInternalProfile(
+        "dedicated_server", ("ci-controller", "build-runner", "secret-injector", "artifact-pusher"),
+        "Pipeline Orchestrator → Ephemeral Build Runners → Registry/Cluster Deploy Credentials",
+        "Builds and deploys production code; compromise enables supply-chain poisoning and production takeover.",
+    ),
+    AssetType.GIT_REPO: AssetInternalProfile(
+        "dedicated_server", ("git-http-ssh", "repo-storage", "webhook-dispatcher"),
+        "Source Repositories → Branch Protection & Code Review → CI/CD Webhook Triggers",
+        "Hosts proprietary source code and IaC definitions; tampering injects backdoors into downstream builds.",
+    ),
+    AssetType.CONTAINER_REGISTRY: AssetInternalProfile(
+        "managed_saas", ("oci-registry-api", "image-blob-store", "vuln-scanner"),
+        "OCI Image Repositories → Layer Blob Storage → Admission/Vulnerability Scanning",
+        "Distributes signed container images to Kubernetes/ECS workloads; target of rogue image pushes.",
+    ),
+}
+
+
 ASSET_CATALOG: dict[AssetType, AssetMetadata] = {
     AssetType.WAF: AssetMetadata(
         NetworkZone.DMZ, "public", "aws_waf", (LogSourceType.WAF, LogSourceType.HTTP_ACCESS)

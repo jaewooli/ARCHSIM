@@ -27,7 +27,34 @@
       </div>
 
       <nav class="sidebar-nav" aria-label="Main navigation">
-        <div class="nav-group-label" data-i18n="nav.group.ops">OPERATIONS</div>
+        <div class="nav-group-label" data-i18n="nav.group.design">1. DESIGN &amp; AUDIT</div>
+        <button class="nav-item" data-view="scope" type="button">
+          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span data-i18n="nav.scope">Topology &amp; Scope</span>
+        </button>
+
+        <button class="nav-item" data-view="graph" type="button">
+          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
+            <line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/>
+          </svg>
+          <span data-i18n="nav.graph">Asset Graph</span>
+          <span id="nav-badge-assets" class="nav-badge">0</span>
+        </button>
+
+        <button class="nav-item" data-view="audit" type="button">
+          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="M9 12l2 2 4-4"/>
+          </svg>
+          <span data-i18n="nav.audit">Security Audit</span>
+          <span id="nav-badge-audit" class="nav-badge">-</span>
+        </button>
+
+        <div class="nav-group-label" data-i18n="nav.group.ops">2. SIMULATE &amp; ANALYZE</div>
         <button class="nav-item active" data-view="dashboard" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
             <rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/>
@@ -42,25 +69,6 @@
           </svg>
           <span data-i18n="nav.simulation">Scenario</span>
           <span id="nav-badge-campaigns" class="nav-badge">0</span>
-        </button>
-
-        <button class="nav-item" data-view="live" type="button">
-          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="2.5"/>
-            <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/>
-            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>
-          </svg>
-          <span data-i18n="nav.live">Live SIEM Lab</span>
-          <span id="nav-badge-live" class="nav-badge">OFF</span>
-        </button>
-
-        <button class="nav-item" data-view="graph" type="button">
-          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="5" cy="12" r="2.5"/><circle cx="19" cy="6" r="2.5"/><circle cx="19" cy="18" r="2.5"/>
-            <line x1="7.3" y1="11" x2="16.7" y2="7"/><line x1="7.3" y1="13" x2="16.7" y2="17"/>
-          </svg>
-          <span data-i18n="nav.graph">Asset Graph</span>
-          <span id="nav-badge-assets" class="nav-badge">0</span>
         </button>
 
         <button class="nav-item" data-view="events" type="button">
@@ -80,22 +88,15 @@
           <span id="nav-badge-mitre" class="nav-badge">0</span>
         </button>
 
-        <button class="nav-item" data-view="audit" type="button">
+        <div class="nav-group-label" data-i18n="nav.group.live">3. LIVE SIEM LAB</div>
+        <button class="nav-item" data-view="live" type="button">
           <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
-            <path d="M9 12l2 2 4-4"/>
+            <circle cx="12" cy="12" r="2.5"/>
+            <path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/>
           </svg>
-          <span data-i18n="nav.audit">Security Audit</span>
-          <span id="nav-badge-audit" class="nav-badge">-</span>
-        </button>
-
-        <div class="nav-group-label" data-i18n="nav.group.workspace">WORKSPACE</div>
-        <button class="nav-item" data-view="scope" type="button">
-          <svg class="nav-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <circle cx="12" cy="12" r="3"/>
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-          </svg>
-          <span data-i18n="nav.scope">Topology &amp; Scope</span>
+          <span data-i18n="nav.live">Live SIEM Lab</span>
+          <span id="nav-badge-live" class="nav-badge">OFF</span>
         </button>
       </nav>
 
@@ -103,7 +104,6 @@
         <div class="lang-switch" role="group" aria-label="Language switcher">
           <button type="button" class="lang-btn" data-lang="ko">한국어</button>
           <button type="button" class="lang-btn" data-lang="en">EN</button>
-          <button type="button" class="lang-btn" data-lang="ja">日本語</button>
         </div>
         <button id="btn-theme-toggle" class="btn-theme" type="button">
           <span class="theme-dot"></span>
@@ -118,34 +118,41 @@
       </div>
     </aside>
 
+    <div id="sidebar-backdrop" class="sidebar-backdrop hidden" aria-hidden="true"></div>
     <div class="main-viewport">
       <header class="cmdbar">
         <div class="cmdbar-left">
+          <button id="btn-sidebar-toggle" class="btn-sidebar-toggle" type="button" aria-label="Toggle navigation">&#9776;</button>
           <div id="view-breadcrumb" class="breadcrumb">Operations / <strong>Dashboard</strong></div>
-          <span id="active-context-pill" class="context-pill mono" style="cursor:pointer;" title="Click to open Topology &amp; Scope">Initializing…</span>
-          <select id="quick-scenario-select" class="input input-sm" style="max-width:210px;" aria-label="Quick switch active scenario" title="Active scenario — switch from any view"></select>
-          <span id="sim-verify-pill" class="verify-pill mono hidden"></span>
+          <span id="active-context-pill" class="context-pill mono hidden" style="cursor:pointer;" title="Click to open Topology &amp; Scope">Initializing…</span>
+          <span id="sim-verify-pill" class="verify-pill hidden"></span>
         </div>
 
-        <button id="btn-cmd-palette" class="cmd-trigger" type="button" data-i18n-title="cmd.trigger_title" title="Open Quick Command Palette">
-          <span class="muted" data-i18n="cmd.trigger">Search views, assets, presets…</span>
-          <kbd>⌘K</kbd>
-        </button>
-
         <div id="cmdbar-actions" class="cmdbar-actions">
-          <button id="btn-predict" class="btn btn-secondary" type="button" data-i18n="action.predict">Predict</button>
           <button id="btn-simulate" class="btn btn-primary" type="button">
             <span id="btn-simulate-spinner" class="btn-spinner hidden" aria-hidden="true"></span>
             <span id="btn-simulate-label" data-i18n="action.simulate">Run Scenario</span>
           </button>
           <button id="btn-download" class="btn btn-secondary" type="button" data-i18n="action.export">Export</button>
-          <button id="btn-replay-siem" class="btn btn-secondary" type="button" data-i18n="action.replay">SIEM Replay</button>
-          <button id="btn-help-tour" class="btn btn-help" type="button" data-i18n-title="help.btn_title" title="Start Interactive Guide">
-            <span class="help-icon" aria-hidden="true">?</span>
-            <span data-i18n="help.btn">Help</span>
-          </button>
         </div>
       </header>
+
+      <div id="active-selection-bar" class="active-selection-bar" role="region" aria-label="Active Topology and Scenario">
+        <button id="ctx-topo-btn" type="button" class="ctx-chip ctx-chip-topo" title="Click to change Topology &amp; Scale">
+          <span class="ctx-chip-tag" data-i18n="ctx.topology">Topology</span>
+          <strong id="ctx-topo-name" class="ctx-chip-val">Initializing…</strong>
+          <span id="ctx-topo-meta" class="ctx-chip-meta">—</span>
+        </button>
+        <span class="ctx-divider" aria-hidden="true"></span>
+        <button id="ctx-scenario-btn" type="button" class="ctx-chip ctx-chip-scenario" title="Click to inspect or change Scenario">
+          <span class="ctx-chip-tag" data-i18n="ctx.scenario">Scenario</span>
+          <strong id="ctx-scenario-name" class="ctx-chip-val">Auto</strong>
+          <span id="ctx-scenario-meta" class="ctx-chip-meta">—</span>
+        </button>
+        <div class="ctx-bar-right">
+          <select id="quick-scenario-select" class="input input-sm" style="max-width:210px;" aria-label="Quick switch active scenario" title="Active scenario — switch from any view"></select>
+        </div>
+      </div>
 
       <div id="error-banner" class="error-banner hidden" role="alert">
         <span id="error-message"></span>
@@ -174,6 +181,33 @@
 
       <main class="content-area">
         <section id="view-dashboard" class="view-pane active">
+          <section id="dash-workflow-strip" class="workflow-strip" aria-label="Quick workflow guide">
+            <div id="wf-step-topo" class="wf-card">
+              <div class="wf-card-top">
+                <span class="wf-step-num mono">STEP 1</span>
+                <span id="wf-topo-sub" class="wf-card-sub mono">—</span>
+              </div>
+              <div class="wf-card-title" data-i18n="wf.step1_title">Infrastructure &amp; Topology</div>
+              <button id="btn-wf-topo" class="btn btn-secondary btn-mini" type="button" data-i18n="wf.step1_btn">Configure Topology &rarr;</button>
+            </div>
+            <div id="wf-step-sim" class="wf-card">
+              <div class="wf-card-top">
+                <span class="wf-step-num mono">STEP 2</span>
+                <span id="wf-sim-sub" class="wf-card-sub mono">—</span>
+              </div>
+              <div class="wf-card-title" data-i18n="wf.step2_title">Attack Simulation &amp; Logs</div>
+              <button id="btn-wf-sim" class="btn btn-primary btn-mini" type="button" data-i18n="wf.step2_btn">Run Scenario &#9654;</button>
+            </div>
+            <div id="wf-step-live" class="wf-card">
+              <div class="wf-card-top">
+                <span class="wf-step-num mono">STEP 3</span>
+                <span id="wf-live-sub" class="wf-card-sub mono">STOPPED</span>
+              </div>
+              <div class="wf-card-title" data-i18n="wf.step3_title">Live SIEM Defense Practice</div>
+              <button id="btn-wf-live" class="btn btn-secondary btn-mini" type="button" data-i18n="wf.step3_btn">Open Live Lab &rarr;</button>
+            </div>
+          </section>
+
           <section class="kpi-strip">
             <div class="kpi-card">
               <span class="kpi-label" data-i18n="kpi.actors">Predicted Actors</span>
@@ -315,7 +349,41 @@
         </section>
 
         <section id="view-live" class="view-pane">
-          <div class="live-grid-2">
+          <div class="live-quickstart-bar" data-i18n="live.quickstart">Quick Start: 1) Choose Destination Sink &rarr; 2) Click Start Live Stream &rarr; 3) Inject Attack or Start Blind Drill &amp; Apply Mitigation.</div>
+          <div id="live-subtabs" class="subtab-bar" role="tablist" aria-label="Live Lab sections">
+            <button type="button" class="subtab-btn active" data-live-tab="ops" role="tab" aria-selected="true" data-i18n="live.tab_ops">Live Stream &amp; Attack Ops</button>
+            <button type="button" class="subtab-btn" data-live-tab="rules" role="tab" aria-selected="false" data-i18n="live.tab_rules">Detection Rules &amp; LLM Plan</button>
+          </div>
+          <section id="live-siem-plan-card" class="card" data-live-panel="ops">
+            <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <h2 data-i18n="live.siem_plan_title">SIEM Server Placement &amp; Network Collection Policy</h2>
+                <span id="live-siem-plan-badge" class="pill mono muted">—</span>
+              </div>
+              <div class="btn-group">
+                <button id="btn-live-siem-refresh" class="btn btn-secondary btn-mini" type="button" data-i18n="live.siem_refresh">Analyze Topology</button>
+                <button id="btn-live-provision-siem" class="btn btn-primary btn-mini hidden" type="button" data-i18n="live.siem_provision">+ Provision SIEM in Topology</button>
+              </div>
+            </div>
+            <p id="live-siem-plan-rationale" class="hint" style="margin-bottom:8px;">—</p>
+            <details class="ux-accordion">
+              <summary data-i18n="live.siem_policies_summary">Firewall &amp; Log Collection Policies by Zone</summary>
+              <div class="table-wrap" style="margin-top:8px;max-height:220px;">
+                <table class="data-table">
+                  <thead>
+                    <tr>
+                      <th data-i18n="live.siem_col_src">Source Zone / Assets</th>
+                      <th data-i18n="live.siem_col_dst">Destination</th>
+                      <th data-i18n="live.siem_col_port">Port / Protocol</th>
+                      <th data-i18n="live.siem_col_rule">Policy &amp; Encryption</th>
+                    </tr>
+                  </thead>
+                  <tbody id="live-siem-policy-body"></tbody>
+                </table>
+              </div>
+            </details>
+          </section>
+          <div class="live-grid-2" data-live-panel="ops">
             <section class="card">
               <div class="card-header">
                 <h2 data-i18n="live.ctrl_title">Live Multi-Host Telemetry Stream</h2>
@@ -365,57 +433,62 @@
                 </div>
               </div>
               <div id="live-wazuh-agent-fields" class="grid-2 hidden" style="margin-top:8px;">
-                <div>
+                <div style="grid-column: 1 / -1;">
                   <label class="field-label" for="live-wa-host">Wazuh Manager Host / IP</label>
                   <input id="live-wa-host" class="input mono" type="text" value="127.0.0.1">
-                </div>
-                <div>
-                  <label class="field-label" for="live-wa-port">Remoted Port (1514)</label>
-                  <input id="live-wa-port" class="input mono" type="number" min="1" max="65535" value="1514">
-                </div>
-                <div>
-                  <label class="field-label" for="live-wa-auth-port">Authd Port (1515)</label>
-                  <input id="live-wa-auth-port" class="input mono" type="number" min="1" max="65535" value="1515">
-                </div>
-                <div>
-                  <label class="field-label" for="live-wa-password">Enrollment Password (optional)</label>
-                  <input id="live-wa-password" class="input" type="password" autocomplete="off">
-                </div>
-                <div>
-                  <label class="field-label" for="live-wa-max-agents" data-i18n="live.wa_max_agents_label">Virtual Agents Limit (0 = Auto All, max 500)</label>
-                  <input id="live-wa-max-agents" class="input mono" type="number" min="0" max="500" value="150">
-                </div>
-                <div>
-                  <label class="field-label" for="live-wa-scope" data-i18n="live.wa_scope_label">Collection Scope</label>
-                  <select id="live-wa-scope" class="input">
-                    <option value="os_hosts" selected data-i18n="live.wa_scope_os">OS Hosts + Collector (Realistic)</option>
-                    <option value="all_assets" data-i18n="live.wa_scope_all">All Assets (incl. Network/Cloud)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="field-label" for="live-wa-groups">Agent Group</label>
-                  <input id="live-wa-groups" class="input mono" type="text" value="archsim">
                 </div>
                 <div style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
                   <button id="btn-live-wa-test" class="btn btn-secondary btn-mini" type="button">Test 1515/1514 Connection</button>
                   <span class="muted" style="font-size:11px;">Verifies authd (1515 TLS) &amp; remoted (1514 TCP) before starting.</span>
                 </div>
-                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
-                  <input id="live-wa-modules" type="checkbox" checked>
-                  <span data-i18n="live.wa_modules">Emit Agent Modules (Syscollector Inventory · FIM · SCA)</span>
-                </label>
-                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
-                  <input id="live-wa-native-formats" type="checkbox" checked>
-                  <span data-i18n="live.wa_native_formats">Emit Native OS Formats (Windows EventChannel · Linux auditd/sudo/PAM)</span>
-                </label>
-                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
-                  <input id="live-wa-ids-sensor" type="checkbox" checked>
-                  <span data-i18n="live.wa_ids_sensor">Emit Virtual Network IDS (Suricata EVE · Zeek JSON)</span>
-                </label>
-                <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
-                  <input id="live-wa-reset-start" type="checkbox">
-                  <span data-i18n="live.wa_reset_start">Reset existing agents (#001) &amp; clear old logs before starting</span>
-                </label>
+                <details class="ux-accordion" style="grid-column: 1 / -1;">
+                  <summary data-i18n="live.wa_adv_title">Agent Fleet &amp; Module Options (Ports · Scope · Modules)</summary>
+                  <div class="grid-2" style="margin-top:8px;">
+                    <div>
+                      <label class="field-label" for="live-wa-port">Remoted Port (1514)</label>
+                      <input id="live-wa-port" class="input mono" type="number" min="1" max="65535" value="1514">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-auth-port">Authd Port (1515)</label>
+                      <input id="live-wa-auth-port" class="input mono" type="number" min="1" max="65535" value="1515">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-password">Enrollment Password (optional)</label>
+                      <input id="live-wa-password" class="input" type="password" autocomplete="off">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-max-agents" data-i18n="live.wa_max_agents_label">Virtual Agents Limit (0 = Auto All, max 500)</label>
+                      <input id="live-wa-max-agents" class="input mono" type="number" min="0" max="500" value="150">
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-scope" data-i18n="live.wa_scope_label">Collection Scope</label>
+                      <select id="live-wa-scope" class="input">
+                        <option value="os_hosts" selected data-i18n="live.wa_scope_os">OS Hosts + Collector (Realistic)</option>
+                        <option value="all_assets" data-i18n="live.wa_scope_all">All Assets (incl. Network/Cloud)</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="field-label" for="live-wa-groups">Agent Group</label>
+                      <input id="live-wa-groups" class="input mono" type="text" value="archsim">
+                    </div>
+                    <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                      <input id="live-wa-modules" type="checkbox" checked>
+                      <span data-i18n="live.wa_modules">Emit Agent Modules (Syscollector Inventory · FIM · SCA)</span>
+                    </label>
+                    <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                      <input id="live-wa-native-formats" type="checkbox" checked>
+                      <span data-i18n="live.wa_native_formats">Emit Native OS Formats (Windows EventChannel · Linux auditd/sudo/PAM)</span>
+                    </label>
+                    <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                      <input id="live-wa-ids-sensor" type="checkbox" checked>
+                      <span data-i18n="live.wa_ids_sensor">Emit Virtual Network IDS (Suricata EVE · Zeek JSON)</span>
+                    </label>
+                    <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
+                      <input id="live-wa-reset-start" type="checkbox">
+                      <span data-i18n="live.wa_reset_start">Reset existing agents (#001) &amp; clear old logs before starting</span>
+                    </label>
+                  </div>
+                </details>
                 <details style="grid-column: 1 / -1; margin-top:4px; border:1px solid var(--border); border-radius:6px; padding:6px 10px;">
                   <summary style="cursor:pointer; font-size:12px; font-weight:600;" data-i18n="live.wa_cleanup_title">Wazuh Reset (#001) &amp; Log Storage Cleanup</summary>
                   <div class="grid-2" style="margin-top:8px;">
@@ -555,7 +628,7 @@
             </section>
           </div>
 
-          <section class="card" style="margin-top:14px;">
+          <section class="card" data-live-panel="ops" style="margin-top:14px;">
             <div class="card-header">
               <h2 data-i18n="live.ar_title">Closed-Loop Active Response / SOAR Actions</h2>
             </div>
@@ -585,7 +658,7 @@
             </details>
           </section>
 
-          <section class="card" style="margin-top:14px;">
+          <section class="card hidden" data-live-panel="rules" style="margin-top:14px;">
             <div class="card-header" style="flex-wrap:wrap;gap:8px;">
               <h2 data-i18n="live.rules_title">Topology &amp; Scenario Detection Rules Pack (Wazuh XML / Sigma YAML)</h2>
               <span id="live-rules-meta" class="pill mono">-</span>
@@ -607,31 +680,7 @@
             <pre id="live-rules-preview" class="code-box mono hidden" style="margin-top:10px;max-height:260px;overflow:auto;font-size:11px;white-space:pre;"></pre>
           </section>
 
-          <section class="card" style="margin-top:14px;">
-            <div class="card-header" style="flex-wrap:wrap;gap:8px;">
-              <h2 data-i18n="live.mission_title">Defense Mission Lab Packs &amp; After-Action Report (AAR)</h2>
-              <span id="live-mission-badge" class="pill mono muted">-</span>
-            </div>
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <select id="live-mission-select" class="input" style="max-width:380px;"></select>
-              <button id="btn-live-mission-start" class="btn btn-primary btn-mini" type="button" data-i18n="live.mission_start">Start Mission</button>
-              <button id="btn-live-mission-graph" class="btn btn-secondary btn-mini" type="button" data-i18n="live.mission_view_graph">View Topology &rarr;</button>
-              <button id="btn-live-aar-gen" class="btn btn-secondary btn-mini" type="button" data-i18n="live.aar_gen">Generate AAR</button>
-              <button id="btn-live-aar-dl" class="btn btn-secondary btn-mini" type="button" disabled data-i18n="live.aar_dl">Download AAR (.md)</button>
-            </div>
-            <div id="live-mission-tracker" class="hidden" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;"></div>
-            <div id="live-mission-briefing" class="code-box" style="margin-top:10px;font-size:12px;"></div>
-            <div id="live-aar-box" class="hidden" style="margin-top:10px;">
-              <div id="live-aar-summary" style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:8px;"></div>
-              <pre id="live-aar-md" class="code-box mono" style="max-height:260px;overflow:auto;font-size:11px;white-space:pre-wrap;"></pre>
-            </div>
-            <div id="live-aar-history-wrap" style="margin-top:10px;">
-              <div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;" data-i18n="live.aar_history_title">Recent AAR Runs</div>
-              <div id="live-aar-history" class="live-list-stack"></div>
-            </div>
-          </section>
-
-          <section class="card" style="margin-top:14px;">
+          <section class="card hidden" data-live-panel="rules" style="margin-top:14px;">
             <div class="card-header">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                 <h2 data-i18n="live.plan_title">LLM Log Traffic Candidates (TelemetryPlan)</h2>
@@ -649,7 +698,7 @@
             <div class="muted" style="font-size:11px;margin-top:6px;" data-i18n="live.plan_hint">Keep, edit, or download these domain-tailored URIs, SQL, processes, cloud ops, episodes, and attack payloads. Live Stream &amp; Batch Simulation automatically reuse the active plan.</div>
           </section>
 
-          <section class="card" style="margin-top:14px;">
+          <section class="card" data-live-panel="ops" style="margin-top:14px;">
             <div class="card-header">
               <h2 data-i18n="live.feed_title">Live Emulated Hosts &amp; Telemetry Feed</h2>
               <button id="btn-live-answer-key" class="btn btn-secondary btn-mini" type="button" data-i18n="live.answer_key">Reveal Answer Key (IoCs)</button>
@@ -980,9 +1029,13 @@
                     <option value="auto" data-i18n="topo.pat_auto">Pattern: Auto</option>
                     <option value="cloud_standard" data-i18n="topo.pat_cloud">Cloud (ALB=DMZ, Web=Private)</option>
                     <option value="onprem_3tier" data-i18n="topo.pat_onprem">On-Prem 3-Tier (Web=DMZ, WAS=Private)</option>
+                    <option value="aws_eks_saas" data-i18n="topo.bp_aws_eks">Blueprint: AWS EKS Cloud SaaS</option>
+                    <option value="onprem_ad_dmz" data-i18n="topo.bp_onprem_ad">Blueprint: On-Prem AD + DMZ</option>
+                    <option value="fintech_segmented" data-i18n="topo.bp_fintech">Blueprint: Fintech Segmented Ledger</option>
+                    <option value="cloud_data_platform" data-i18n="topo.bp_data">Blueprint: Cloud Data Platform</option>
                   </select>
                 </div>
-                <div class="grid-2" style="margin-bottom:8px;">
+                <div class="grid-3" style="margin-bottom:8px;">
                   <select id="topo-gen-cloud" class="input" aria-label="Cloud or hosting environment">
                     <option value="auto" data-i18n="topo.cloud_auto">Env: Auto</option>
                     <option value="aws">AWS Cloud</option>
@@ -996,6 +1049,11 @@
                     <option value="standard" selected data-i18n="topo.detail_standard">Detail: Standard (9–14 assets)</option>
                     <option value="detailed" data-i18n="topo.detail_detailed">Detail: Detailed (15–22 incl. Sec/Ops)</option>
                   </select>
+                  <select id="topo-gen-posture" class="input" aria-label="Security posture vulnerability seeding">
+                    <option value="realistic" selected data-i18n="topo.posture_realistic">Posture: Realistic (1 subtle gap)</option>
+                    <option value="hardened" data-i18n="topo.posture_hardened">Posture: Hardened (MFA/IMDSv2)</option>
+                    <option value="vulnerable_lab" data-i18n="topo.posture_vuln">Posture: Vulnerable Lab (Chainable CVEs)</option>
+                  </select>
                 </div>
                 <div class="grid-2" style="margin-bottom:8px;">
                   <input id="topo-gen-solutions" class="input" type="text" data-i18n-placeholder="topo.solutions_ph" placeholder="Solutions (e.g., Wazuh, CrowdStrike, Okta, Cloudflare WAF, PostgreSQL)">
@@ -1007,6 +1065,7 @@
                   <button id="btn-gen-topology" class="btn btn-primary btn-mini" type="button" data-i18n="scope.gen_run">Generate YAML</button>
                 </div>
                 <div id="topo-verify-badge" class="verify-strip hidden"></div>
+                <div id="topo-threat-model-box" class="verify-strip hidden" style="margin-top:6px;"></div>
                 <div id="topo-next-steps" class="next-steps-bar hidden">
                   <div class="next-steps-label" data-i18n="scope.next_steps_label">Step 1 complete! Choose your next step:</div>
                   <div class="next-steps-actions">
@@ -1045,7 +1104,7 @@
                 <span data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</span>
                 <span class="help-tip" tabindex="0" data-i18n-tip="tip.arch_input" data-tip="Paste your own infrastructure spec or describe it in Korean/English sentences.">?</span>
               </label>
-              <textarea id="arch-input" class="code-textarea" rows="18" spellcheck="false" data-i18n-placeholder="scope.editor_ph" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
+              <textarea id="arch-input" class="code-textarea" rows="12" spellcheck="false" data-i18n-placeholder="scope.editor_ph" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
               <div style="display:flex; gap:6px; margin-top:8px; align-items:center;">
                 <input id="topo-refine-input" class="input" type="text" style="flex:1;" data-i18n-placeholder="refine.topo_ph" placeholder="e.g. Add Redis cache and restrict DB port to 5432">
                 <button id="btn-refine-topo" class="btn btn-mini btn-ai" type="button" data-i18n="refine.btn">&#10024; Refine</button>
@@ -1060,14 +1119,6 @@
                   <span id="scope-bound-topo-badge" class="badge mono"></span>
                 </div>
                 <p class="hint" style="margin-top:-4px; margin-bottom:10px;" data-i18n="ws.params_bound_hint">Applied when running a scenario (log generation). Does not alter topology nodes; saved with the active topology.</p>
-                <div>
-                  <label class="field-label" for="total-actors">
-                    <span data-i18n="scope.total_actors">Total Actors Override</span>
-                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.total_actors" data-tip="Leave blank to use the Scale Preset, or type an exact total actor count.">?</span>
-                  </label>
-                  <input id="total-actors" class="input" type="number" min="1" max="5000" data-i18n-placeholder="scope.total_actors_ph" placeholder="Auto (Preset)">
-                </div>
-
                 <div class="range-row">
                   <label class="field-label" for="threat-ratio">
                     <span data-i18n="scope.threat_ratio">Threat Actor Ratio</span>
@@ -1082,22 +1133,7 @@
                     <button type="button" class="ratio-pill" data-ratio="15" data-i18n="ratio.redteam">15% Red Team</button>
                   </div>
                 </div>
-
-                <div class="grid-3">
-                  <div>
-                    <label class="field-label" for="duration-min">
-                      <span data-i18n="scope.window">Window (min)</span>
-                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.window" data-tip="Simulated time span in minutes across which events are distributed.">?</span>
-                    </label>
-                    <input id="duration-min" class="input" type="number" min="1" max="10080" value="60">
-                  </div>
-                  <div>
-                    <label class="field-label" for="events-per-actor">
-                      <span data-i18n="scope.events_per_actor">Events / Actor</span>
-                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.events_per_actor" data-tip="Average number of baseline log events generated per actor.">?</span>
-                    </label>
-                    <input id="events-per-actor" class="input" type="number" min="1" max="100" step="0.5" value="4">
-                  </div>
+                <div class="grid-2" style="margin-top:8px;">
                   <div>
                     <label class="field-label" for="volume-profile">
                       <span data-i18n="scope.volume_profile">Log Volume / Noise</span>
@@ -1109,16 +1145,6 @@
                       <option value="high_noise" data-i18n="scope.vol_high_noise">High-Noise SIEM (Heavy)</option>
                     </select>
                   </div>
-                  <div>
-                    <label class="field-label" for="seed-input">
-                      <span data-i18n="scope.seed">Seed</span>
-                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.seed" data-tip="Random seed for deterministic reproducibility — same seed produces identical logs.">?</span>
-                    </label>
-                    <input id="seed-input" class="input" type="number" value="42">
-                  </div>
-                </div>
-
-                <div class="grid-2">
                   <div>
                     <label class="field-label" for="export-format">
                       <span data-i18n="scope.export_format">Export Format</span>
@@ -1142,31 +1168,67 @@
                       <option value="cef">ArcSight CEF</option>
                     </select>
                   </div>
-                  <div>
-                    <label class="field-label" for="max-events">
-                      <span data-i18n="scope.ui_cap">UI Event Cap</span>
-                      <span class="help-tip" tabindex="0" data-i18n-tip="tip.ui_cap" data-tip="Maximum events displayed in the browser preview (Export always downloads all events).">?</span>
-                    </label>
-                    <input id="max-events" class="input" type="number" min="50" max="5000" step="50" value="500">
-                  </div>
                 </div>
 
                 <div class="toggle-row">
-                  <label class="checkbox-label">
-                    <input id="strip-labels" type="checkbox">
-                    <span data-i18n="scope.strip_labels">Strip Ground-Truth Labels</span>
-                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.strip_labels" data-tip="Removes attacker/malicious answer labels so exported logs look like real unlabeled production SIEM logs.">?</span>
-                  </label>
                   <label class="checkbox-label">
                     <input id="use-llm" type="checkbox">
                     <span data-i18n="scope.use_llm">Use LLM if Configured</span>
                     <span class="help-tip" tabindex="0" data-i18n-tip="tip.use_llm" data-tip="Uses configured LLM for richer natural-language parsing & domain terms; falls back to offline rules automatically.">?</span>
                   </label>
+                  <label class="checkbox-label">
+                    <input id="strip-labels" type="checkbox">
+                    <span data-i18n="scope.strip_labels">Strip Ground-Truth Labels</span>
+                    <span class="help-tip" tabindex="0" data-i18n-tip="tip.strip_labels" data-tip="Removes attacker/malicious answer labels so exported logs look like real unlabeled production SIEM logs.">?</span>
+                  </label>
                 </div>
-                <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
-                  <button id="btn-preview-export" class="btn btn-mini btn-secondary" type="button" data-i18n="preview.export_btn">&#128065; Preview Format (3 Samples)</button>
-                </div>
-                <pre id="export-preview-box" class="code-preview hidden" style="margin-top:8px; max-height:220px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
+
+                <details class="ux-accordion" style="margin-top:10px;">
+                  <summary data-i18n="scope.adv_params">Advanced Run Parameters &amp; Format Preview</summary>
+                  <div style="margin-top:10px;">
+                    <div>
+                      <label class="field-label" for="total-actors">
+                        <span data-i18n="scope.total_actors">Total Actors Override</span>
+                        <span class="help-tip" tabindex="0" data-i18n-tip="tip.total_actors" data-tip="Leave blank to use the Scale Preset, or type an exact total actor count.">?</span>
+                      </label>
+                      <input id="total-actors" class="input" type="number" min="1" max="5000" data-i18n-placeholder="scope.total_actors_ph" placeholder="Auto (Preset)">
+                    </div>
+                    <div class="grid-3" style="margin-top:8px;">
+                      <div>
+                        <label class="field-label" for="duration-min">
+                          <span data-i18n="scope.window">Window (min)</span>
+                          <span class="help-tip" tabindex="0" data-i18n-tip="tip.window" data-tip="Simulated time span in minutes across which events are distributed.">?</span>
+                        </label>
+                        <input id="duration-min" class="input" type="number" min="1" max="10080" value="60">
+                      </div>
+                      <div>
+                        <label class="field-label" for="events-per-actor">
+                          <span data-i18n="scope.events_per_actor">Events / Actor</span>
+                          <span class="help-tip" tabindex="0" data-i18n-tip="tip.events_per_actor" data-tip="Average number of baseline log events generated per actor.">?</span>
+                        </label>
+                        <input id="events-per-actor" class="input" type="number" min="1" max="100" step="0.5" value="4">
+                      </div>
+                      <div>
+                        <label class="field-label" for="seed-input">
+                          <span data-i18n="scope.seed">Seed</span>
+                          <span class="help-tip" tabindex="0" data-i18n-tip="tip.seed" data-tip="Random seed for deterministic reproducibility — same seed produces identical logs.">?</span>
+                        </label>
+                        <input id="seed-input" class="input" type="number" value="42">
+                      </div>
+                    </div>
+                    <div style="margin-top:8px;">
+                      <label class="field-label" for="max-events">
+                        <span data-i18n="scope.ui_cap">UI Event Cap</span>
+                        <span class="help-tip" tabindex="0" data-i18n-tip="tip.ui_cap" data-tip="Maximum events displayed in the browser preview (Export always downloads all events).">?</span>
+                      </label>
+                      <input id="max-events" class="input" type="number" min="50" max="5000" step="50" value="500">
+                    </div>
+                    <div style="margin-top:8px; display:flex; align-items:center; gap:8px;">
+                      <button id="btn-preview-export" class="btn btn-mini btn-secondary" type="button" data-i18n="preview.export_btn">&#128065; Preview Format (3 Samples)</button>
+                    </div>
+                    <pre id="export-preview-box" class="code-preview hidden" style="margin-top:8px; max-height:220px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
+                  </div>
+                </details>
               </section>
 
               <section id="scope-scenarios-card" class="card">
@@ -1185,7 +1247,48 @@
                     <button id="btn-close-sc-gen" class="btn-icon" type="button" aria-label="Close scenario generator">&times;</button>
                   </div>
                   <p class="hint" data-i18n="scope.sc_gen_hint">Describe an attack scenario against your current topology. Verified against entry-point, reachability, and OS invariants.</p>
+                  <details id="cti-accordion" class="ux-accordion" style="margin-bottom:8px;">
+                    <summary data-i18n="cti.accordion_title">CTI / CVE Advisory Analyzer (Paste Raw Report)</summary>
+                    <div style="margin-top:8px;">
+                      <textarea id="cti-input" class="code-textarea" rows="3" data-i18n-placeholder="cti.input_ph" placeholder="Paste KISA/CISA advisory, CVE bulletin, or threat intel text..."></textarea>
+                      <div class="topo-gen-footer" style="margin-top:6px;">
+                        <span id="cti-status" class="muted mono topo-gen-status"></span>
+                        <button id="btn-cti-analyze" class="btn btn-mini btn-secondary" type="button" data-i18n="cti.analyze_btn">Analyze &amp; Map to Topology</button>
+                      </div>
+                      <div id="cti-result-box" class="verify-strip hidden" style="margin-top:6px;"></div>
+                    </div>
+                  </details>
+                  <details id="attack-tree-accordion" class="ux-accordion" style="margin-bottom:8px;">
+                    <summary data-i18n="tm.tree_title">Attack Tree (AND/OR Goal Tree &amp; Cut-Sets)</summary>
+                    <div style="margin-top:8px;">
+                      <div class="topo-gen-footer" style="margin-bottom:6px;">
+                        <span id="sc-attack-tree-meta" class="muted mono topo-gen-status"></span>
+                        <button id="btn-refresh-attack-tree" class="btn btn-mini btn-secondary" type="button" data-i18n="tm.refresh_btn">Analyze Tree</button>
+                      </div>
+                      <div id="sc-attack-tree-box"></div>
+                    </div>
+                  </details>
                   <input id="sc-gen-name" class="input" type="text" style="margin-bottom:8px;" data-i18n-placeholder="ws.sc_name_ph" placeholder="Scenario name (optional, e.g. API SSRF to S3 Exfil)">
+                  <div class="grid-2" style="margin-bottom:8px;">
+                    <select id="sc-gen-threat-group" class="input" aria-label="Threat group APT profile">
+                      <option value="auto" data-i18n="sc.tg_auto">Threat Group: Auto</option>
+                      <option value="scattered_spider" data-i18n="sc.tg_scattered">Scattered Spider (SSO MFA → IAM → S3)</option>
+                      <option value="teamtnt" data-i18n="sc.tg_teamtnt">TeamTNT (K8s RCE → IRSA → CloudTrail)</option>
+                      <option value="lockbit" data-i18n="sc.tg_lockbit">LockBit (VPN → EDR → AD/DB Ransom)</option>
+                      <option value="lazarus" data-i18n="sc.tg_lazarus">Lazarus (Phish → CI/CD → K8s)</option>
+                    </select>
+                    <select id="sc-gen-mode" class="input" aria-label="Execution mode">
+                      <option value="kill_chain" selected data-i18n="sc.mode_chain">Mode: Full Kill-Chain (Fact-Chain)</option>
+                      <option value="atomic" data-i18n="sc.mode_atomic">Mode: Atomic Single-TTP (Wazuh Test)</option>
+                    </select>
+                  </div>
+                  <select id="sc-gen-attack-path" class="input" style="margin-bottom:8px;" aria-label="Target attack path">
+                    <option value="" data-i18n="sc.path_auto">Target Attack Path: Auto (from prompt / threat group)</option>
+                  </select>
+                  <select id="sc-gen-quality" class="input" style="margin-bottom:8px;" aria-label="Scenario generation speed and quality mode">
+                    <option value="balanced" selected data-i18n="sc.qual_balanced">Speed: Balanced (Parallel Best-of-2 + Judge)</option>
+                    <option value="deep" data-i18n="sc.qual_deep">Speed: Deep (Parallel Best-of-3 + Judge + Refine)</option>
+                  </select>
                   <div class="grid-2" style="margin-bottom:8px;">
                     <select id="sc-gen-attacker" class="input" aria-label="Attacker profile">
                       <option value="auto" data-i18n="sc.atk_auto">Attacker: Auto</option>
@@ -1220,6 +1323,9 @@
                   </div>
                   <div id="sc-verify-badge" class="verify-strip hidden"></div>
                   <div id="sc-llm-judge-box" class="verify-strip hidden" style="margin-top:6px;"></div>
+                  <div id="sc-coverage-box" class="verify-strip hidden" style="margin-top:6px;"></div>
+                  <div id="sc-frameworks-box" class="verify-strip hidden" style="margin-top:6px;"></div>
+                  <pre id="sc-wazuh-rules-preview" class="code-preview hidden" style="margin-top:6px; max-height:220px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
                 </div>
                 <div id="custom-sc-active-bar" class="custom-sc-bar hidden">
                   <span id="custom-sc-active-label" class="mono"></span>
@@ -1249,16 +1355,6 @@
           </div>
         </section>
       </main>
-    </div>
-  </div>
-
-  <div id="cmd-palette-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Command Palette">
-    <div class="cmd-modal">
-      <div class="cmd-modal-head">
-        <input id="cmd-palette-input" class="cmd-modal-input" type="text" data-i18n-placeholder="cmd.modal_ph" placeholder="Type a view, component ID, preset, or command…">
-        <kbd>ESC</kbd>
-      </div>
-      <div id="cmd-palette-list" class="cmd-modal-list"></div>
     </div>
   </div>
 
@@ -1334,197 +1430,12 @@
     </div>
   </div>
 
-  <div id="replay-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="SIEM Replay Sink">
-    <div class="llm-modal">
-      <div class="llm-modal-head">
-        <strong data-i18n="replay.modal_title">SIEM Real-Time / Burst Replay</strong>
-        <button id="btn-replay-close" class="btn-icon" type="button" aria-label="Close">&times;</button>
-      </div>
-      <div class="llm-modal-body">
-        <p class="hint" data-i18n="replay.modal_hint">Stream simulated telemetry directly to Syslog (UDP/TCP), Splunk HEC, or OpenSearch without exporting intermediate files.</p>
-        <div class="llm-mode-tabs" role="tablist">
-          <button type="button" class="llm-mode-tab active" data-replay-tab="syslog" data-i18n="replay.tab_syslog">Syslog (UDP/TCP)</button>
-          <button type="button" class="llm-mode-tab" data-replay-tab="splunk" data-i18n="replay.tab_splunk">Splunk HEC</button>
-          <button type="button" class="llm-mode-tab" data-replay-tab="opensearch" data-i18n="replay.tab_opensearch">OpenSearch</button>
-        </div>
-
-        <div id="replay-pane-syslog" class="llm-pane">
-          <div class="grid-2">
-            <div>
-              <label class="field-label" for="replay-syslog-proto" data-i18n="replay.protocol">Protocol</label>
-              <select id="replay-syslog-proto" class="input">
-                <option value="udp">UDP (Datagram)</option>
-                <option value="tcp">TCP (Newline-framed)</option>
-              </select>
-            </div>
-            <div>
-              <label class="field-label" for="replay-syslog-format" data-i18n="replay.line_format">Wire Format</label>
-              <select id="replay-syslog-format" class="input">
-                <option value="wazuh_raw">Wazuh Decoder Native (sshd/nginx/pan-os/win)</option>
-                <option value="syslog">RFC 5424 Syslog</option>
-                <option value="cef">ArcSight CEF</option>
-                <option value="nginx">Nginx Combined Log</option>
-                <option value="firewall">Palo Alto PAN-OS Firewall</option>
-            <option value="suricata">Suricata EVE JSON (IDS)</option>
-            <option value="zeek">Zeek Network JSON (IDS)</option>
-              </select>
-            </div>
-            <div>
-              <label class="field-label" for="replay-syslog-host" data-i18n="replay.host">Target Host / IP</label>
-              <input id="replay-syslog-host" class="input mono" type="text" value="127.0.0.1" placeholder="127.0.0.1">
-            </div>
-            <div>
-              <label class="field-label" for="replay-syslog-port" data-i18n="replay.port">Port</label>
-              <input id="replay-syslog-port" class="input mono" type="number" min="1" max="65535" value="5514">
-            </div>
-          </div>
-        </div>
-
-        <div id="replay-pane-splunk" class="llm-pane hidden">
-          <label class="field-label" for="replay-splunk-url" data-i18n="replay.hec_url">Splunk HEC Endpoint URL</label>
-          <input id="replay-splunk-url" class="input mono" type="text" autocomplete="off">
-          <label class="field-label" for="replay-splunk-token" data-i18n="replay.hec_token">HEC Token (in-memory only)</label>
-          <input id="replay-splunk-token" class="input" type="password" autocomplete="off" placeholder="Splunk HEC Token">
-          <div class="grid-2">
-            <div>
-              <label class="field-label" for="replay-splunk-index" data-i18n="replay.index">Target Index</label>
-              <input id="replay-splunk-index" class="input mono" type="text" value="main">
-            </div>
-            <div>
-              <label class="field-label" for="replay-splunk-sourcetype" data-i18n="replay.sourcetype">Sourcetype</label>
-              <input id="replay-splunk-sourcetype" class="input mono" type="text" value="archsim:telemetry">
-            </div>
-          </div>
-          <label class="field-label" for="replay-splunk-format" data-i18n="replay.export_format">Payload Schema</label>
-          <select id="replay-splunk-format" class="input">
-            <option value="ocsf">OCSF v1.1</option>
-            <option value="wazuh">Wazuh Manager JSON</option>
-            <option value="windows_event">Windows Event / Sysmon JSON</option>
-            <option value="nginx">Nginx Combined Log</option>
-            <option value="firewall">Palo Alto PAN-OS Firewall</option>
-            <option value="suricata">Suricata EVE JSON (IDS)</option>
-            <option value="zeek">Zeek Network JSON (IDS)</option>
-            <option value="json">Raw ArchSim JSON</option>
-            <option value="ndjson">NDJSON</option>
-            <option value="native">Vendor-Native (Auto)</option>
-            <option value="cloudtrail">AWS CloudTrail</option>
-            <option value="okta">Okta System Log</option>
-            <option value="crowdstrike">CrowdStrike Falcon FDR</option>
-            <option value="syslog">RFC 5424 Syslog</option>
-            <option value="cef">ArcSight CEF</option>
-          </select>
-          <label class="checkbox-label" style="margin-top:8px">
-            <input id="replay-splunk-tls" type="checkbox" checked>
-            <span data-i18n="replay.verify_tls">Verify TLS certificate</span>
-          </label>
-        </div>
-
-        <div id="replay-pane-opensearch" class="llm-pane hidden">
-          <label class="field-label" for="replay-os-url" data-i18n="replay.os_url">OpenSearch / Elasticsearch URL</label>
-          <input id="replay-os-url" class="input mono" type="text" autocomplete="off">
-          <div class="grid-2">
-            <div>
-              <label class="field-label" for="replay-os-index" data-i18n="replay.index">Target Index</label>
-              <input id="replay-os-index" class="input mono" type="text" value="archsim-telemetry">
-            </div>
-            <div>
-              <label class="field-label" for="replay-os-format" data-i18n="replay.export_format">Payload Schema</label>
-              <select id="replay-os-format" class="input">
-                <option value="ocsf">OCSF v1.1</option>
-                <option value="wazuh">Wazuh Manager JSON</option>
-                <option value="windows_event">Windows Event / Sysmon JSON</option>
-                <option value="nginx">Nginx Combined Log</option>
-                <option value="firewall">Palo Alto PAN-OS Firewall</option>
-            <option value="suricata">Suricata EVE JSON (IDS)</option>
-            <option value="zeek">Zeek Network JSON (IDS)</option>
-                <option value="json">Raw ArchSim JSON</option>
-                <option value="ndjson">NDJSON</option>
-                <option value="native">Vendor-Native (Auto)</option>
-                <option value="cloudtrail">AWS CloudTrail</option>
-                <option value="okta">Okta System Log</option>
-                <option value="crowdstrike">CrowdStrike Falcon FDR</option>
-                <option value="syslog">RFC 5424 Syslog</option>
-                <option value="cef">ArcSight CEF</option>
-              </select>
-            </div>
-          </div>
-          <label class="field-label" for="replay-os-apikey" data-i18n="replay.os_apikey">API Key (optional)</label>
-          <input id="replay-os-apikey" class="input" type="password" autocomplete="off" placeholder="Base64 ApiKey">
-          <div class="grid-2">
-            <div>
-              <label class="field-label" for="replay-os-user" data-i18n="replay.os_user">Username (Basic Auth, optional)</label>
-              <input id="replay-os-user" class="input" type="text" autocomplete="off">
-            </div>
-            <div>
-              <label class="field-label" for="replay-os-pass" data-i18n="replay.os_pass">Password (optional)</label>
-              <input id="replay-os-pass" class="input" type="password" autocomplete="off">
-            </div>
-          </div>
-          <label class="checkbox-label" style="margin-top:8px">
-            <input id="replay-os-tls" type="checkbox" checked>
-            <span data-i18n="replay.verify_tls">Verify TLS certificate</span>
-          </label>
-        </div>
-
-        <div class="grid-2" style="margin-top:10px; padding-top:10px; border-top:1px solid var(--border)">
-          <div>
-            <label class="field-label" for="replay-max-events" data-i18n="replay.max_events">Max Events to Ship</label>
-            <input id="replay-max-events" class="input mono" type="number" min="1" max="50000" value="500">
-          </div>
-          <div>
-            <label class="field-label" for="replay-batch-size" data-i18n="replay.batch_size">Batch Size</label>
-            <input id="replay-batch-size" class="input mono" type="number" min="1" max="1000" value="100">
-          </div>
-          <div>
-            <label class="field-label" for="replay-speed">Replay Speed (0 = burst)</label>
-            <input id="replay-speed" class="input mono" type="number" min="0" max="1000" step="0.5" value="0">
-          </div>
-        </div>
-        <label class="checkbox-label" style="margin-top:8px">
-          <input id="replay-strip-labels" type="checkbox">
-          <span data-i18n="replay.strip_labels">Strip Ground-Truth Labels</span>
-        </label>
-
-        <pre id="replay-preview-box" class="code-preview hidden" style="margin-top:8px; max-height:180px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
-        <div id="replay-result" class="llm-modal-msg hidden"></div>
-      </div>
-      <div class="llm-modal-foot">
-        <button id="btn-replay-preview" class="btn btn-secondary btn-mini" type="button" style="margin-right:auto;" data-i18n="preview.replay_btn">&#128065; Sample Preview</button>
-        <button id="btn-replay-cancel" class="btn btn-secondary btn-mini" type="button" data-i18n="llm.cancel">Cancel</button>
-        <button id="btn-replay-send" class="btn btn-primary btn-mini" type="button" data-i18n="replay.send">Send to SIEM</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="tour-overlay" class="tour-overlay hidden" role="dialog" aria-modal="true" aria-label="Interactive Guide">
-    <div id="tour-spotlight" class="tour-spotlight"></div>
-    <div id="tour-card" class="tour-card">
-      <div class="tour-card-head">
-        <span id="tour-step-badge" class="tour-step-badge mono">STEP 1 / 10</span>
-        <button id="btn-tour-close" class="btn-icon tour-close-btn" type="button" aria-label="Close guide">&times;</button>
-      </div>
-      <h3 id="tour-title" class="tour-title"></h3>
-      <p id="tour-body" class="tour-body"></p>
-      <ul id="tour-bullets" class="tour-bullets"></ul>
-      <div id="tour-dots" class="tour-dots"></div>
-      <div class="tour-actions">
-        <button id="btn-tour-skip" class="btn-link" type="button" data-i18n="tour.skip">Skip Guide</button>
-        <div class="tour-nav-btns">
-          <button id="btn-tour-prev" class="btn btn-secondary btn-mini" type="button" data-i18n="tour.prev">Prev</button>
-          <button id="btn-tour-next" class="btn btn-primary btn-mini" type="button" data-i18n="tour.next">Next &rarr;</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <script src="/static/js/i18n.js"></script>
-  <script src="/static/js/tour.js"></script>
   <script src="/static/js/events.js"></script>
   <script src="/static/js/mitre.js"></script>
   <script src="/static/js/topology.js"></script>
   <script src="/static/js/simulation.js"></script>
   <script src="/static/js/llm_modal.js"></script>
-  <script src="/static/js/replay_modal.js"></script>
   <script src="/static/js/live_lab.js"></script>
   <script src="/static/js/audit_view.js"></script>
   <script src="/static/js/workspace.js"></script>

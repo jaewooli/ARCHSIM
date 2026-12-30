@@ -500,3 +500,23 @@ def test_auto_adapted_scenario_simulates_and_passes_verifier_on_k8s():
     assert sim_data["verification"]["topology"]["passed"] is True
     assert sim_data["verification"]["attack_chains"]["passed"] is True, sim_data["verification"]["attack_chains"]["errors"]
 
+
+def test_topology_refine_zone_exposure_and_edge_connect():
+    client = TestClient(app_mod.app)
+    r = client.post(
+        "/api/v1/topology/refine",
+        json={
+            "content": BASE_TOPO,
+            "format": "topology",
+            "instruction": "prod-db exposure를 restricted로 변경하고, app-eks를 dmz로 옮기고, api-gw와 prod-db를 연결해줘",
+            "use_llm": False,
+            "lang": "ko",
+        },
+    )
+    assert r.status_code == 200, r.text
+    arch = r.json()["architecture"]
+    by_id = {c["id"]: c for c in arch["components"]}
+    assert by_id["prod-db"]["exposure"] == "restricted"
+    assert by_id["app-eks"]["zone"] == "dmz"
+    assert any(e["source"] == "api-gw" and e["target"] == "prod-db" for e in arch["edges"])
+

@@ -359,3 +359,69 @@ def test_audit_k8s_docker_risks_and_hardened_calibration() -> None:
         ent_rep = run_architecture_audit(ent, fail_on="medium", use_llm=False)
         assert ent_rep.risk_score <= 15
         assert ent_rep.passed is True
+        realism_ids = {f.rule_id for f in ent_rep.findings if f.rule_id.startswith("ARCHSIM-REALISM-")}
+        assert realism_ids == set()
+
+
+def test_audit_architectural_realism_checks() -> None:
+    """Verify ARCHSIM-REALISM-001..006 catch unrealistic protocols, SaaS zoning, and K8s overlap."""
+    spec = ArchitectureSpec(
+        name="Unrealistic Demo",
+        source_format="yaml",
+        components=[
+            InfraComponent(id="mail_gw", name="Proofpoint", type=AssetType.EMAIL_GATEWAY, zone=NetworkZone.INTERNET, vendor="proofpoint", exposure="public"),
+            InfraComponent(id="corp_pc", name="Employee PC", type=AssetType.WORKSTATION, zone=NetworkZone.CORPORATE, exposure="internal"),
+            InfraComponent(id="vpn", name="VPN", type=AssetType.VPN, zone=NetworkZone.DMZ, exposure="public"),
+            InfraComponent(id="bastion", name="Bastion", type=AssetType.BASTION, zone=NetworkZone.MANAGEMENT, exposure="restricted"),
+            InfraComponent(id="eks", name="EKS", type=AssetType.KUBERNETES, zone=NetworkZone.PRIVATE_APP, exposure="internal"),
+            InfraComponent(id="web", name="Web App", type=AssetType.WEB_APP, zone=NetworkZone.PRIVATE_APP, exposure="internal"),
+            InfraComponent(id="edr", name="CrowdStrike", type=AssetType.EDR, zone=NetworkZone.CORPORATE, vendor="crowdstrike_falcon", exposure="internal"),
+        ],
+        edges=[
+            InfraEdge(source="mail_gw", target="corp_pc", protocol="smtp", allowed_ports=[25]),
+            InfraEdge(source="vpn", target="bastion", protocol="tcp/443", allowed_ports=[443]),
+            InfraEdge(source="bastion", target="eks", protocol="ssh", allowed_ports=[22]),
+        ],
+    )
+    report = run_architecture_audit(spec, fail_on="high", use_llm=False)
+    rids = {f.rule_id for f in report.findings}
+    assert "ARCHSIM-REALISM-001" in rids
+    assert "ARCHSIM-REALISM-002" in rids
+    assert "ARCHSIM-REALISM-003" in rids
+    assert "ARCHSIM-REALISM-004" in rids
+    assert "ARCHSIM-REALISM-005" in rids
+    assert "ARCHSIM-REALISM-006" in rids
+
+
+def test_audit_separates_cves_from_config_advisories() -> None:
+    """Verify CVE-* emits ARCHSIM-CVE-001 (high/critical) while general flags emit ARCHSIM-MISC-ADV (medium)."""
+    spec = ArchitectureSpec(
+        name="VulnVsAdvisory",
+        source_format="yaml",
+        components=[
+            InfraComponent(
+                id="web_a",
+                name="Web A",
+                type=AssetType.WEB_APP,
+                zone=NetworkZone.PRIVATE_APP,
+                exposure="internal",
+                vulnerabilities=["CVE-2021-44228", "logging_sampling_only"],
+            ),
+            InfraComponent(
+                id="db_a",
+                name="DB A",
+                type=AssetType.DATABASE,
+                zone=NetworkZone.DATA,
+                exposure="restricted",
+                vulnerabilities=["unencrypted_backups"],
+            ),
+        ],
+    )
+    report = run_architecture_audit(spec, fail_on="high", use_llm=False)
+    by_rule = {(f.target, f.rule_id): f.severity for f in report.findings}
+    assert by_rule[("web_a", "ARCHSIM-CVE-001")] == "high"
+    assert by_rule[("web_a", "ARCHSIM-MISC-ADV")] == "medium"
+    assert ("db_a", "ARCHSIM-CVE-001") not in by_rule
+    assert by_rule[("db_a", "ARCHSIM-MISC-ADV")] == "medium"
+
+

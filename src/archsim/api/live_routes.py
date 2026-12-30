@@ -620,49 +620,61 @@ def api_live_answer_key() -> dict[str, Any]:
     return LIVE_MANAGER.answer_key()
 
 
-class LiveMissionStartRequest(LiveStartRequest):
-    mission_id: str = Field(..., min_length=1, max_length=128)
+class LiveSiemPlanRequest(BaseModel):
+    """Analyze SIEM server placement and network firewall collection policies for a topology."""
+
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    siem_vendor: str = Field(default="wazuh", max_length=64)
+    target_component_id: str | None = Field(default=None, max_length=128)
+    lang: str = Field(default="ko", max_length=8)
 
 
-@router.get("/api/v1/live/missions")
-def api_live_list_missions(lang: str = "en") -> dict[str, Any]:
-    from archsim.missions import list_missions
+@router.post("/api/v1/live/siem-plan")
+def api_live_siem_plan(req: LiveSiemPlanRequest) -> dict[str, Any]:
+    """Return SIEM server placement, rationale, and per-zone firewall/collection policies."""
+    from archsim.siem_topology import build_siem_deployment_plan
 
-    return {"missions": list_missions(lang=lang)}
-
-
-@router.post("/api/v1/live/missions/start")
-def api_live_start_mission(req: LiveMissionStartRequest) -> dict[str, Any]:
-    from archsim.missions import get_mission
-
-    try:
-        mission = get_mission(req.mission_id)
-    except ValueError as exc:
-        raise HTTPException(status_code=404, detail=str(exc)) from exc
-
-    start_payload: dict[str, Any] = req.model_dump(exclude={"mission_id"})
-    start_payload.update(
-        {
-            "architecture": None,
-            "content": mission.topology_yaml,
-            "format": "topology",
-            "strip_labels": True,
-            "scale": ScaleConfig(preset=mission.scale_preset),
-        }
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content and req.content.strip():
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        raise HTTPException(status_code=422, detail="Provide 'content' or 'architecture'.")
+    return build_siem_deployment_plan(
+        spec,
+        siem_vendor=req.siem_vendor,
+        target_component_id=req.target_component_id,
+        lang=req.lang,
     )
-    start_req = LiveStartRequest.model_validate(start_payload)
-    res = api_live_start(start_req)
-    briefing = LIVE_MANAGER.schedule_mission_stages(mission.mission_id, lang=req.lang)
-    fresh_status = LIVE_MANAGER.status()
+
+
+@router.post("/api/v1/live/siem-provision")
+def api_live_siem_provision(req: LiveSiemPlanRequest) -> dict[str, Any]:
+    """Auto-add a restricted management-zone SIEM server and collection edges to the topology."""
+    from archsim.api.refine_routes import _serialize_architecture_yaml
+    from archsim.siem_topology import build_siem_deployment_plan, ensure_siem_in_topology
+
+    if req.architecture is not None:
+        spec = enrich_architecture(req.architecture.model_copy(deep=True))
+    elif req.content and req.content.strip():
+        try:
+            spec = parse_architecture_text(req.content, fmt=req.format, use_llm=False)
+        except (ValueError, yaml.YAMLError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+    else:
+        raise HTTPException(status_code=422, detail="Provide 'content' or 'architecture'.")
+
+    updated_spec, added = ensure_siem_in_topology(spec, siem_vendor=req.siem_vendor)
+    plan = build_siem_deployment_plan(updated_spec, siem_vendor=req.siem_vendor, lang=req.lang)
     return {
-        **res,
-        **fresh_status,
-        "architecture": LIVE_MANAGER.active_architecture(),
-        "mission": {**briefing, "topology_yaml": mission.topology_yaml},
-        "status": fresh_status,
+        "ok": True,
+        "added": added,
+        "yaml": _serialize_architecture_yaml(updated_spec),
+        "architecture": updated_spec.model_dump(mode="json"),
+        "plan": plan,
     }
-
-
-@router.get("/api/v1/live/aar")
-def api_live_aar(lang: str = "en") -> dict[str, Any]:
-    return LIVE_MANAGER.after_action_report(lang=lang)

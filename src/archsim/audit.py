@@ -211,37 +211,57 @@ def _check_component_exposure_and_cves(
         )
 
     if comp.vulnerabilities:
-        risky_comp_ids.add(comp.id)
-        sev: AuditSeverity = (
-            "critical"
-            if (comp.exposure == "public" or comp.criticality == "tier0_crown_jewel")
-            else "high"
-        )
-        findings.append(
-            AuditFinding(
-                rule_id="ARCHSIM-CVE-001",
-                severity=sev,
-                title=f"Known vulnerabilities on '{comp.id}' ({len(comp.vulnerabilities)} CVE(s))",
-                target=comp.id,
-                category="vulnerability",
-                description=(
-                    f"Component '{comp.name}' ({comp.type.value}, exposure={comp.exposure}) "
-                    f"lists unresolved vulnerabilities: {', '.join(comp.vulnerabilities)}."
-                ),
-                remediation=(
-                    "Patch/upgrade affected software to fixed versions and apply compensating WAF "
-                    "or network segmentation rules until patched."
-                ),
-                mitre_techniques=["T1190", "T1203"],
-                evidence={"vulnerabilities": list(comp.vulnerabilities), "exposure": comp.exposure},
-                fix_snippet=(
-                    f"# Patch & virtual-patch plan for {comp.id}\n"
-                    f"# CVEs: {', '.join(comp.vulnerabilities)}\n"
-                    f"# 1) Upgrade container image / engine_version to patched release\n"
-                    f"# 2) Remove patched CVE IDs from inventory & enable WAF managed rules"
-                ),
+        cve_items = [v for v in comp.vulnerabilities if str(v).upper().startswith("CVE-")]
+        advisory_items = [v for v in comp.vulnerabilities if not str(v).upper().startswith("CVE-")]
+        if cve_items:
+            risky_comp_ids.add(comp.id)
+            sev: AuditSeverity = (
+                "critical"
+                if (comp.exposure == "public" or comp.criticality == "tier0_crown_jewel")
+                else "high"
             )
-        )
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-CVE-001",
+                    severity=sev,
+                    title=f"Known CVEs on '{comp.id}' ({len(cve_items)} CVE(s))",
+                    target=comp.id,
+                    category="vulnerability",
+                    description=(
+                        f"Component '{comp.name}' ({comp.type.value}, exposure={comp.exposure}) "
+                        f"lists unresolved CVE(s): {', '.join(cve_items)}."
+                    ),
+                    remediation=(
+                        "Patch/upgrade affected software to fixed versions and apply compensating WAF "
+                        "or network segmentation rules until patched."
+                    ),
+                    mitre_techniques=["T1190", "T1203"],
+                    evidence={"vulnerabilities": list(cve_items), "exposure": comp.exposure},
+                    fix_snippet=(
+                        f"# Patch & virtual-patch plan for {comp.id}\n"
+                        f"# CVEs: {', '.join(cve_items)}\n"
+                        f"# 1) Upgrade container image / engine_version to patched release\n"
+                        f"# 2) Remove patched CVE IDs from inventory & enable WAF managed rules"
+                    ),
+                )
+            )
+        if advisory_items:
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-MISC-ADV",
+                    severity="medium",
+                    title=f"Security configuration advisories on '{comp.id}' ({len(advisory_items)})",
+                    target=comp.id,
+                    category="misconfiguration",
+                    description=(
+                        f"Component '{comp.name}' ({comp.type.value}, exposure={comp.exposure}) "
+                        f"has configuration advisory flag(s): {', '.join(advisory_items)}."
+                    ),
+                    remediation="Review and harden the flagged settings (MFA, encryption, least-privilege IAM, logging).",
+                    mitre_techniques=["T1078", "T1552"],
+                    evidence={"advisories": list(advisory_items), "exposure": comp.exposure},
+                )
+            )
 
 
 def _check_component_misconfigs(
@@ -553,6 +573,163 @@ def _check_network_edges(
             )
 
 
+_EXTERNAL_SAAS_VENDORS: frozenset[str] = frozenset(
+    {
+        "okta",
+        "crowdstrike_falcon",
+        "github_actions",
+        "github",
+        "proofpoint",
+        "azure_ad",
+        "entra_id",
+        "google_workspace",
+        "microsoft_365",
+    }
+)
+
+
+def _check_architectural_realism(
+    spec: ArchitectureSpec,
+    comp_by_id: dict[str, InfraComponent],
+    findings: list[AuditFinding],
+) -> None:
+    """Detect unrealistic protocol/direction, SaaS zoning, or redundant tier modeling."""
+    for edge in spec.edges:
+        src = comp_by_id.get(edge.source)
+        dst = comp_by_id.get(edge.target)
+        if src is None or dst is None:
+            continue
+        proto = (edge.protocol or "").lower()
+        ports = set(edge.allowed_ports or [])
+        edge_label = f"{edge.source}->{edge.target}"
+
+        if src.type == AssetType.EMAIL_GATEWAY and dst.type == AssetType.WORKSTATION and ("smtp" in proto or 25 in ports):
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-REALISM-001",
+                    severity="medium",
+                    title=f"Unrealistic direct SMTP delivery to workstations ('{edge_label}')",
+                    target=edge_label,
+                    category="misconfiguration",
+                    description=(
+                        f"Email gateway '{src.id}' connects directly to workstation '{dst.id}' over SMTP. "
+                        "In real networks, email gateways deliver to a mail server/cloud mailbox, and "
+                        "workstations fetch mail over HTTPS/IMAPS."
+                    ),
+                    remediation=(
+                        "Reverse/update the client access edge to 'workstation -> email_gateway (https/443)' "
+                        "or introduce a mail server tier between the email gateway and workstations."
+                    ),
+                    evidence={"protocol": edge.protocol, "allowed_ports": edge.allowed_ports},
+                )
+            )
+
+        if src.type == AssetType.BASTION and dst.type == AssetType.KUBERNETES and ("ssh" in proto or 22 in ports):
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-REALISM-002",
+                    severity="low",
+                    title=f"Direct SSH from Bastion to Kubernetes cluster ('{edge_label}')",
+                    target=edge_label,
+                    category="misconfiguration",
+                    description=(
+                        f"Bastion '{src.id}' connects to Kubernetes '{dst.id}' over SSH. Modern K8s clusters "
+                        "are administered via kubectl HTTPS (port 443) or cloud IAM/SSM rather than SSH."
+                    ),
+                    remediation="Change protocol to 'https' (allowed_ports: [443]) for kubectl API access.",
+                    evidence={"protocol": edge.protocol, "allowed_ports": edge.allowed_ports},
+                )
+            )
+
+        if src.type == AssetType.VPN and dst.type == AssetType.BASTION and ("443" in proto or (443 in ports and 22 not in ports)):
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-REALISM-003",
+                    severity="low",
+                    title=f"VPN to Bastion edge uses HTTPS/443 instead of SSH/22 ('{edge_label}')",
+                    target=edge_label,
+                    category="misconfiguration",
+                    description=(
+                        f"Edge '{edge_label}' uses port 443. Port 443 is typically the client-to-VPN tunnel, "
+                        "whereas traffic from the VPN gateway to an SSH Bastion uses SSH (tcp/22)."
+                    ),
+                    remediation="Update the VPN -> Bastion edge to protocol 'ssh' with allowed_ports: [22].",
+                    evidence={"protocol": edge.protocol, "allowed_ports": edge.allowed_ports},
+                )
+            )
+
+    # Check SaaS vendors placed in internal corporate/management subnets
+    for comp in spec.components:
+        if comp.type == AssetType.WORKSTATION:
+            continue
+        vendor = (comp.vendor or "").lower()
+        if vendor in _EXTERNAL_SAAS_VENDORS and comp.zone in (
+            NetworkZone.CORPORATE,
+            NetworkZone.MANAGEMENT,
+            NetworkZone.PRIVATE_APP,
+        ):
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-REALISM-004",
+                    severity="low",
+                    title=f"Cloud SaaS service '{comp.id}' placed in internal zone '{comp.zone.value}'",
+                    target=comp.id,
+                    category="misconfiguration",
+                    description=(
+                        f"'{comp.name}' (vendor={comp.vendor}) is a cloud-hosted SaaS platform, "
+                        f"but is zoned under internal '{comp.zone.value}'."
+                    ),
+                    remediation="Move cloud SaaS services to zone 'cloud_control_plane' or 'internet' unless running a self-hosted on-prem runner/appliance.",
+                    evidence={"vendor": comp.vendor, "zone": comp.zone.value},
+                )
+            )
+
+    # Check K8s + redundant web_app/microservice overlap
+    has_k8s = any(c.type == AssetType.KUBERNETES for c in spec.components)
+    overlap_apps = [c.id for c in spec.components if c.type in (AssetType.WEB_APP, AssetType.MICROSERVICE)]
+    if has_k8s and overlap_apps:
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-REALISM-005",
+                severity="info",
+                title="Kubernetes cluster co-exists with separate web_app/microservice server nodes",
+                target=",".join(overlap_apps),
+                category="misconfiguration",
+                description=(
+                    f"Both Kubernetes and separate app nodes ({', '.join(overlap_apps)}) are modeled. "
+                    "If those apps run as pods inside Kubernetes, modeling them as separate server nodes is redundant."
+                ),
+                remediation="Keep separate web_app/microservice nodes only if they represent distinct legacy VMs outside Kubernetes.",
+                evidence={"overlap_apps": overlap_apps},
+            )
+        )
+
+    # Check isolated workstation when SSO or VPN exists
+    ws_ids = {c.id for c in spec.components if c.type == AssetType.WORKSTATION}
+    auth_gw_ids = {c.id for c in spec.components if c.type in (AssetType.IDP_SSO, AssetType.VPN)}
+    if ws_ids and auth_gw_ids:
+        connected_ws = any(
+            (e.source in ws_ids and e.target in auth_gw_ids) or (e.target in ws_ids and e.source in auth_gw_ids)
+            for e in spec.edges
+        )
+        if not connected_ws:
+            findings.append(
+                AuditFinding(
+                    rule_id="ARCHSIM-REALISM-006",
+                    severity="info",
+                    title="Employee workstations are not connected to SSO/IdP or VPN",
+                    target=",".join(sorted(ws_ids)),
+                    category="misconfiguration",
+                    description=(
+                        "Workstation assets exist alongside IdP/SSO or VPN, but no edge models how employees "
+                        "authenticate or connect remotely."
+                    ),
+                    remediation="Add 'workstation -> idp_sso (https/443)' and/or 'workstation -> vpn (https/443)' edges.",
+                    evidence={"workstations": sorted(ws_ids), "gateways": sorted(auth_gw_ids)},
+                )
+            )
+
+
 def _check_attack_paths(
     spec: ArchitectureSpec,
     findings: list[AuditFinding],
@@ -777,6 +954,7 @@ def run_architecture_audit(
         _check_component_misconfigs(comp, findings, risky_comp_ids)
 
     _check_network_edges(spec, comp_by_id, findings)
+    _check_architectural_realism(spec, comp_by_id, findings)
     attack_paths = _check_attack_paths(spec, findings, risky_comp_ids)
 
     findings.sort(key=lambda f: (-_SEVERITY_RANK[f.severity], f.rule_id, f.target))

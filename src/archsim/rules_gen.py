@@ -493,3 +493,130 @@ def generate_detection_rules(
         wazuh_xml=wazuh_xml,
         sigma_yaml=sigma_yaml,
     )
+
+
+_WAZUH_DECODER_MAP: dict[LogSourceType, str] = {
+    LogSourceType.WAF: "web-accesslog",
+    LogSourceType.HTTP_ACCESS: "web-accesslog",
+    LogSourceType.SSH_AUTH: "sshd",
+    LogSourceType.FIREWALL: "pan-os/syslog",
+}
+
+
+def evaluate_scenario_detection_coverage(
+    scenario: CustomAttackScenario,
+    spec: ArchitectureSpec,
+) -> dict[str, Any]:
+    """Evaluate per-step Wazuh decoder coverage and 60-second SOC triage readiness."""
+    comp_by_id = {c.id: c for c in spec.components}
+    detected_sources = set(spec.detected_log_sources)
+    for c in spec.components:
+        detected_sources.update(c.log_sources)
+
+    steps_out: list[dict[str, Any]] = []
+    blind_spots: list[str] = []
+    covered_cnt = 0
+    partial_cnt = 0
+    blind_cnt = 0
+    triage_sum = 0
+
+    for idx, st in enumerate(scenario.steps, start=1):
+        comp = comp_by_id.get(st.target_component or "")
+        has_source = st.log_source in detected_sources and (
+            comp is None or st.log_source in comp.log_sources
+        )
+        decoder = _WAZUH_DECODER_MAP.get(st.log_source, "json (archsim custom)")
+        d = st.details or {}
+
+        who_ok = any(
+            k in d for k in ("user", "username", "actor", "role_arn", "access_key_id", "service_account", "principal")
+        ) or st.log_source in (
+            LogSourceType.IDP_AUTH,
+            LogSourceType.IAM_AUDIT,
+            LogSourceType.SSH_AUTH,
+            LogSourceType.VPN_AUTH,
+        )
+        where_ok = any(k in d for k in ("src_ip", "client_ip", "source_ip")) or bool(st.source_component)
+        what_ok = any(
+            k in d for k in ("command_line", "uri_path", "query", "object_key", "process_name", "cve", "pod_name", "workflow")
+        ) or bool(st.movement_vector)
+        corr_ok = (
+            any(k in d for k in ("session_id", "parent_pid", "role_arn", "access_key_id", "stolen_token"))
+            or bool(st.requires_facts)
+            or bool(st.produces_facts)
+        )
+        triage_score = int(who_ok) + int(where_ok) + int(what_ok) + int(corr_ok)
+        triage_sum += triage_score
+
+        blob = f"{st.mitre_tactic} {st.mitre_technique} {st.event_type} {st.action}".lower()
+        needs_burst = any(tok in blob for tok in ("brute", "spray", "scan", "t1110", "t1046"))
+        burst_gap = needs_burst and st.burst_count < 3
+
+        missing_pillars = [
+            name
+            for name, ok in (
+                ("who", who_ok),
+                ("where_from", where_ok),
+                ("what", what_ok),
+                ("correlation", corr_ok),
+            )
+            if not ok
+        ]
+        recs: list[str] = []
+        if not has_source:
+            recs.append(f"Log source '{st.log_source.value}' missing on target '{st.target_component or 'auto'}'.")
+        if missing_pillars:
+            recs.append(f"Missing triage field(s): {', '.join(missing_pillars)}.")
+        if burst_gap:
+            recs.append(f"Increase burst_count>=3 (now {st.burst_count}) for Wazuh frequency rule.")
+
+        if not has_source or triage_score <= 1:
+            status = "blind_spot"
+            blind_cnt += 1
+            blind_spots.append(
+                f"Step {idx} ({st.target_component or st.log_source.value} / {st.mitre_technique}): "
+                + (" ".join(recs) or "Low detection telemetry.")
+            )
+        elif has_source and triage_score >= 3 and not burst_gap:
+            status = "covered"
+            covered_cnt += 1
+        else:
+            status = "partial"
+            partial_cnt += 1
+
+        steps_out.append(
+            {
+                "step": idx,
+                "target_component": st.target_component or "",
+                "log_source": st.log_source.value,
+                "decoder": decoder,
+                "mitre_technique": st.mitre_technique,
+                "event_type": st.event_type,
+                "status": status,
+                "has_log_source": has_source,
+                "triage_score": triage_score,
+                "triage_pillars": {
+                    "who": who_ok,
+                    "where_from": where_ok,
+                    "what": what_ok,
+                    "correlation": corr_ok,
+                },
+                "burst_gap": burst_gap,
+                "recommendation": " ".join(recs),
+            }
+        )
+
+    total = len(scenario.steps)
+    coverage_pct = round(100 * (covered_cnt + 0.5 * partial_cnt) / max(1, total))
+    triage_readiness_pct = round(100 * triage_sum / max(1, total * 4))
+    return {
+        "scenario_id": scenario.id,
+        "total_steps": total,
+        "covered_steps": covered_cnt,
+        "partial_steps": partial_cnt,
+        "blind_spot_steps": blind_cnt,
+        "coverage_pct": coverage_pct,
+        "triage_readiness_pct": triage_readiness_pct,
+        "blind_spots": blind_spots,
+        "steps": steps_out,
+    }

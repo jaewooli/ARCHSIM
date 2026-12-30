@@ -1,30 +1,32 @@
 .topology-grid {
   display: grid;
-  grid-template-columns: 1fr 310px;
-  gap: 14px;
+  grid-template-columns: 1fr 368px;
+  gap: 18px;
 }
 
 .zone-pills {
   display: flex;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
-  margin-top: 6px;
+  margin-top: 8px;
 }
 
 .zone-pill {
-  padding: 2px 8px;
-  border-radius: 999px;
+  padding: 4px 10px;
+  border-radius: 7px;
   border: 1px solid var(--border);
   background: var(--bg-card);
-  color: var(--text-muted);
-  font-size: 10.5px;
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
 }
 
 .zone-pill.active {
-  border-color: var(--primary);
-  background: var(--primary);
-  color: var(--primary-fg);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
 }
 
 .btn-group {
@@ -193,14 +195,18 @@
 }
 
 .topo-lane-bg.lane-external {
-  stroke: var(--amber-border);
+  stroke: #94a3b8;
 }
 
 .topo-lane-bg.lane-dmz {
-  stroke: var(--accent-border);
+  stroke: var(--amber-border);
 }
 
 .topo-lane-bg.lane-internal_app {
+  stroke: var(--accent-border);
+}
+
+.topo-lane-bg.lane-corporate {
   stroke: var(--emerald-border);
 }
 
@@ -218,12 +224,51 @@
 
 .topo-edge {
   fill: none;
+  transition: opacity 0.18s ease, stroke-width 0.18s ease;
+}
+
+.topo-node {
+  transition: opacity 0.18s ease;
+}
+
+.topo-node.is-dimmed,
+.topo-edge.is-dimmed,
+g.is-dimmed {
+  opacity: 0.2;
+}
+
+.topo-edge.is-flow-connected {
+  stroke: var(--accent) !important;
+  stroke-width: 2.4 !important;
+  opacity: 1 !important;
+}
+
+.topo-node.is-flow-connected .topo-node-bg {
+  stroke: var(--accent);
+  stroke-width: 1.6;
+}
   stroke: var(--edge-stroke);
   stroke-width: 1.75;
 }
 
 .topo-edge.edge-public {
   stroke: var(--amber);
+}
+
+.topo-edge.edge-trust {
+  stroke: var(--violet);
+  stroke-dasharray: 5 4;
+  stroke-width: 1.75;
+}
+
+.topo-edge-pill.pill-trust {
+  fill: var(--violet-bg);
+  stroke: var(--violet-border);
+}
+
+.topo-edge-label.label-trust {
+  fill: var(--violet);
+  font-weight: 700;
 }
 
 .topo-edge.edge-app {
@@ -355,20 +400,27 @@
 .inspector-body {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  font-size: 12px;
+  gap: 10px;
+  font-size: 13px;
+  line-height: 1.5;
+  word-break: keep-all;
 }
 
 .kv-row {
   display: flex;
   justify-content: space-between;
-  gap: 8px;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 4px;
+  align-items: baseline;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-soft);
+  padding: 4px 0 7px;
 }
 
 .kv-key {
   color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .btn-replay {

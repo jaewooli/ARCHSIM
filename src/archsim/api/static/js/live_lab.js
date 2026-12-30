@@ -10,10 +10,6 @@
     let lastRulesPack = null;
     let activeRulesTab = 'wazuh';
     let fetchedLivePlan = false;
-    let missionsList = [];
-    let lastAarReport = null;
-    let aarHistoryItems = [];
-    let bestByMission = {};
     let lastMissionTrackerSig = '';
     let lastAarHistorySig = '';
 
@@ -422,7 +418,6 @@
       }
 
       renderLiveHostChips(st);
-      renderMissionTracker(st);
       if (typeof onLiveStatusUpdate === 'function') {
         onLiveStatusUpdate(st);
       }
@@ -1243,327 +1238,11 @@
         renderPlanEditor(null, null);
         showLiveMsg(true, t('live.plan_cleared'));
       });
-      $('live-mission-select').addEventListener('change', renderSelectedMissionBriefing);
-      $('btn-live-mission-start').addEventListener('click', startSelectedMission);
-      $('btn-live-mission-graph').addEventListener('click', () => {
-        if (typeof switchView === 'function') switchView('graph');
-      });
-      $('btn-live-aar-gen').addEventListener('click', generateAarReport);
-      $('btn-live-aar-dl').addEventListener('click', () => {
-        if (lastAarReport && lastAarReport.markdown) {
-          const mid = lastAarReport.mission_id || 'session';
-          downloadTextFile(`archsim-aar-${mid}.md`, lastAarReport.markdown, 'text/markdown');
-        }
-      });
-    }
-
-    function renderMissionTracker(st) {
-      const wrap = $('live-mission-tracker');
-      if (!wrap) return;
-      const mission = st && st.running ? st.mission : null;
-      const drill = st && st.drill;
-      const cj = (st && Array.isArray(st.crown_jewels)) ? st.crown_jewels : [];
-      const sig = JSON.stringify([state.lang, mission ? mission.mission_id : null, drill, cj]);
-      if (sig === lastMissionTrackerSig) return;
-      lastMissionTrackerSig = sig;
-      if (!mission) {
-        wrap.classList.add('hidden');
-        wrap.innerHTML = '';
-        return;
+      if ($('btn-live-siem-refresh')) {
+        $('btn-live-siem-refresh').addEventListener('click', () => loadSiemDeploymentPlan());
       }
-      wrap.classList.remove('hidden');
-      const pills = [
-        `<span class="pill mono" style="border-color:rgba(37,99,235,0.5);font-weight:700;">${escapeHtml(t('live.mission_tracker_active'))}: ${escapeHtml(mission.title)}</span>`,
-      ];
-      if (drill && Array.isArray(drill.steps)) {
-        drill.steps.forEach((step) => {
-          const stKey = step.status === 'injected'
-            ? 'live.stage_injected'
-            : (step.status === 'cancelled' ? 'live.stage_cancelled' : 'live.stage_scheduled');
-          const clr = step.status === 'injected' ? '#16a34a' : (step.status === 'cancelled' ? '#dc2626' : '#d97706');
-          pills.push(
-            `<span class="pill mono" style="font-size:11px;border-color:${clr};color:${clr};">` +
-            `${escapeHtml(t('live.stage_label'))} ${escapeHtml(step.step_index)}: ${escapeHtml(t(stKey))}</span>`
-          );
-        });
-        if (drill.next_trigger_in_seconds !== null && drill.next_trigger_in_seconds !== undefined && drill.remaining_count > 0) {
-          pills.push(`<span class="pill mono muted" style="font-size:11px;">next ${escapeHtml(drill.next_trigger_in_seconds)}s</span>`);
-        }
-      }
-      if (cj.length > 0) {
-        pills.push(`<span class="pill mono" style="font-size:11px;border-color:rgba(220,38,38,0.45);color:#dc2626;">Crown Jewels: ${escapeHtml(cj.join(', '))}</span>`);
-      }
-      wrap.innerHTML = pills.join('');
-    }
-
-    function renderAarHistory() {
-      const wrap = $('live-aar-history');
-      if (!wrap) return;
-      const sig = JSON.stringify([state.lang, aarHistoryItems]);
-      if (sig === lastAarHistorySig) return;
-      lastAarHistorySig = sig;
-      if (!aarHistoryItems.length) {
-        wrap.innerHTML = `<div class="muted" style="font-size:12px;">${escapeHtml(t('live.aar_history_empty'))}</div>`;
-        return;
-      }
-      wrap.innerHTML = aarHistoryItems
-        .slice(0, 12)
-        .map((it) => {
-          const mttrTxt = it.mttr_seconds !== null && it.mttr_seconds !== undefined ? `${it.mttr_seconds}s` : 'N/A';
-          const tsTxt = String(it.saved_at || it.generated_at || '').slice(0, 16).replace('T', ' ');
-          const gColor = (it.grade === 'S' || it.grade === 'A') ? '#16a34a' : (it.grade === 'B' || it.grade === 'C' ? '#d97706' : '#dc2626');
-          return (
-            `<div class="live-item-row">` +
-            `<div class="live-item-meta" style="font-size:12px;">` +
-            `<span class="mono" style="font-weight:700;color:${gColor};">[${escapeHtml(it.grade)} · ${escapeHtml(it.score)}]</span> ` +
-            `<strong>${escapeHtml(it.mission_title)}</strong> ` +
-            `<span class="muted mono" style="font-size:11px;">MTTR ${escapeHtml(mttrTxt)} · ${escapeHtml(it.contained_injections)}/${escapeHtml(it.total_injections)} · ${escapeHtml(tsTxt)}</span>` +
-            `</div>` +
-            `<div style="display:flex;gap:4px;">` +
-            `<button type="button" class="btn btn-secondary btn-mini" data-aar-view-id="${escapeHtml(it.id)}">${escapeHtml(t('live.aar_view'))}</button>` +
-            `<button type="button" class="btn btn-secondary btn-mini" data-aar-del-id="${escapeHtml(it.id)}">${escapeHtml(t('live.aar_delete'))}</button>` +
-            `</div></div>`
-          );
-        })
-        .join('');
-      wrap.querySelectorAll('button[data-aar-view-id]').forEach((btn) => {
-        btn.addEventListener('click', () => {
-          const found = aarHistoryItems.find((x) => x.id === btn.getAttribute('data-aar-view-id'));
-          if (!found) return;
-          lastAarReport = found;
-          const box = $('live-aar-box');
-          const sum = $('live-aar-summary');
-          const md = $('live-aar-md');
-          const dlBtn = $('btn-live-aar-dl');
-          if (box) box.classList.remove('hidden');
-          if (dlBtn) dlBtn.disabled = !found.markdown;
-          if (sum) {
-            const mttrTxt = found.mttr_seconds !== null && found.mttr_seconds !== undefined ? `${found.mttr_seconds}s` : 'N/A';
-            sum.innerHTML = [
-              `Grade ${found.grade}`,
-              `Score ${found.score}/100`,
-              `Contained ${found.contained_injections}/${found.total_injections}`,
-              `MTTR ${mttrTxt}`,
-              `FP ${found.false_positives || 0}`,
-            ].map((x) => `<span class="pill mono" style="font-size:11px;">${escapeHtml(x)}</span>`).join('');
-          }
-          if (md) md.textContent = found.markdown || '';
-        });
-      });
-      wrap.querySelectorAll('button[data-aar-del-id]').forEach((btn) => {
-        btn.addEventListener('click', () => deleteAarHistoryItem(btn.getAttribute('data-aar-del-id')));
-      });
-    }
-
-    async function loadAarHistory() {
-      try {
-        const res = await apiJson('/api/v1/workspace/aar-history');
-        aarHistoryItems = Array.isArray(res.items) ? res.items : [];
-        bestByMission = (res && res.best_by_mission) || {};
-        renderAarHistory();
-        renderSelectedMissionBriefing();
-      } catch (_) {
-      }
-    }
-
-    async function deleteAarHistoryItem(itemId) {
-      if (!itemId) return;
-      try {
-        const res = await apiJson(`/api/v1/workspace/aar-history/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
-        bestByMission = (res && res.best_by_mission) || {};
-        aarHistoryItems = aarHistoryItems.filter((x) => x.id !== itemId);
-        renderAarHistory();
-        renderSelectedMissionBriefing();
-      } catch (err) {
-        showLiveMsg(false, err.message || String(err));
-      }
-    }
-
-    function renderSelectedMissionBriefing() {
-      const sel = $('live-mission-select');
-      const box = $('live-mission-briefing');
-      const badge = $('live-mission-badge');
-      if (!sel || !box) return;
-      const m = missionsList.find((item) => item.mission_id === sel.value) || missionsList[0];
-      if (!m) {
-        box.textContent = '-';
-        if (badge) badge.textContent = '-';
-        return;
-      }
-      if (badge) {
-        const best = bestByMission[m.mission_id];
-        const bestTxt = best ? ` · ${t('live.mission_best_badge')} ${best.grade} (${best.score})` : '';
-        badge.textContent = `${m.difficulty.toUpperCase()} · ${m.stage_count} stages · target ${Math.round(m.target_mttr_seconds)}s${bestTxt}`;
-      }
-      const syms = (m.ticket_symptoms || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
-      const objs = (m.objectives || []).map((s) => `<li>${escapeHtml(s)}</li>`).join('');
-      box.innerHTML =
-        `<div style="font-weight:700;margin-bottom:4px;">${escapeHtml(m.title)} (${escapeHtml(m.industry)})</div>` +
-        `<div style="margin-bottom:6px;">${escapeHtml(m.briefing)}</div>` +
-        `<div class="muted" style="font-size:11px;font-weight:600;">Symptoms</div><ul style="margin:2px 0 6px 18px;">${syms}</ul>` +
-        `<div class="muted" style="font-size:11px;font-weight:600;">Objectives</div><ul style="margin:2px 0 0 18px;">${objs}</ul>`;
-    }
-
-    async function loadMissions() {
-      const sel = $('live-mission-select');
-      if (!sel) return;
-      try {
-        const res = await apiJson(`/api/v1/live/missions?lang=${encodeURIComponent(state.lang || 'en')}`);
-        const prev = sel.value;
-        missionsList = Array.isArray(res.missions) ? res.missions : [];
-        sel.innerHTML = missionsList
-          .map((m) => `<option value="${escapeHtml(m.mission_id)}">${escapeHtml(m.title)} [${escapeHtml(m.difficulty)}]</option>`)
-          .join('');
-        if (prev && missionsList.some((m) => m.mission_id === prev)) {
-          sel.value = prev;
-        }
-        renderSelectedMissionBriefing();
-      } catch (err) {
-        showLiveMsg(false, err.message || String(err));
-      }
-    }
-
-    async function startSelectedMission() {
-      const sel = $('live-mission-select');
-      const missionId = sel ? sel.value : '';
-      if (!missionId) return;
-      const startBtn = $('btn-live-mission-start');
-      if (startBtn) startBtn.disabled = true;
-      const sinkType = $('live-sink-type').value || 'preview-only';
-      const maxAgRaw = parseInt($('live-wa-max-agents').value, 10);
-      const epmRaw = parseFloat(($('live-epm-per-agent') && $('live-epm-per-agent').value) || '0');
-      const body = {
-        mission_id: missionId,
-        sink_type: sinkType,
-        lang: state.lang || 'en',
-        use_llm: Boolean($('use-llm') ? $('use-llm').checked : true),
-        speed: parseFloat($('live-speed').value || '1') || 1.0,
-        events_per_agent_per_min: !Number.isNaN(epmRaw) && epmRaw > 0 ? epmRaw : null,
-        max_duration_minutes: (() => {
-          const val = parseFloat($('live-max-duration').value || '60');
-          return Number.isNaN(val) ? 60 : Math.max(0, Math.min(1440, val));
-        })(),
-        export_format: $('live-export-format').value || 'wazuh',
-        line_format: $('live-wire-format').value || 'wazuh_raw',
-      };
-      if (sinkType === 'wazuh-agent') {
-        body.host = $('live-wa-host').value.trim();
-        if (!body.host) {
-          showLiveMsg(false, 'Wazuh Manager Host / IP is required.');
-          if (startBtn) startBtn.disabled = false;
-          return;
-        }
-        body.port = parseInt($('live-wa-port').value || '1514', 10) || 1514;
-        body.auth_port = parseInt($('live-wa-auth-port').value || '1515', 10) || 1515;
-        body.max_agents = Number.isNaN(maxAgRaw) ? 150 : Math.max(0, Math.min(500, maxAgRaw));
-        body.agent_scope = $('live-wa-scope').value || 'os_hosts';
-        body.agent_groups = $('live-wa-groups').value.trim() || 'archsim';
-        body.enable_agent_modules = $('live-wa-modules').checked;
-        body.enable_native_formats = $('live-wa-native-formats').checked;
-        body.enable_ids_sensor = $('live-wa-ids-sensor').checked;
-        body.verify_tls = false;
-        const pw = $('live-wa-password').value;
-        if (pw) body.enrollment_password = pw;
-        if ($('live-wa-reset-start').checked && $('live-wa-api-pass').value) {
-          body.reset_before_start = true;
-          body.api_port = parseInt($('live-wa-api-port').value || '55000', 10) || 55000;
-          body.api_username = $('live-wa-api-user').value.trim() || 'wazuh-wui';
-          body.api_password = $('live-wa-api-pass').value;
-        }
-        if ($('live-wa-idx-pass') && $('live-wa-idx-pass').value) {
-          body.indexer_port = parseInt($('live-wa-idx-port').value || '9200', 10) || 9200;
-          body.indexer_username = ($('live-wa-idx-user').value || 'admin').trim() || 'admin';
-          body.indexer_password = $('live-wa-idx-pass').value;
-        }
-      } else if (sinkType === 'syslog-udp' || sinkType === 'syslog-tcp') {
-        body.host = $('live-host').value.trim();
-        body.port = parseInt($('live-port').value || '514', 10) || 514;
-      } else if (sinkType === 'splunk-hec' || sinkType === 'opensearch') {
-        body.url = $('live-url').value.trim();
-        body.index = $('live-index').value.trim() || 'archsim-live';
-        const tok = $('live-token').value.trim();
-        if (tok) {
-          if (sinkType === 'splunk-hec') body.token = tok;
-          else body.api_key = tok;
-        }
-      }
-      try {
-        saveLivePrefs();
-        const res = await apiJson('/api/v1/live/missions/start', {
-          method: 'POST',
-          body: JSON.stringify(body),
-        });
-        fetchedLivePlan = false;
-        lastAarReport = null;
-        if ($('live-aar-box')) $('live-aar-box').classList.add('hidden');
-        if ($('live-answer-key-box')) $('live-answer-key-box').classList.add('hidden');
-        if (res.mission && res.mission.topology_yaml && $('arch-input')) {
-          $('arch-input').value = res.mission.topology_yaml;
-          if ($('input-format')) $('input-format').value = 'topology';
-        }
-        if (res.architecture && typeof onArchitectureLoaded === 'function') {
-          onArchitectureLoaded(res.architecture);
-        } else if (res.mission && res.mission.topology_yaml) {
-          state.architecture = null;
-        }
-        renderLiveStatus(res.status || res);
-        startPolling();
-        showLiveMsg(true, `Mission started: ${(res.mission && res.mission.title) || missionId}`);
-      } catch (err) {
-        showLiveMsg(false, err.message || String(err));
-      } finally {
-        if (startBtn) startBtn.disabled = false;
-      }
-    }
-
-    async function generateAarReport() {
-      const box = $('live-aar-box');
-      const sum = $('live-aar-summary');
-      const md = $('live-aar-md');
-      const dlBtn = $('btn-live-aar-dl');
-      const genBtn = $('btn-live-aar-gen');
-      if (genBtn) genBtn.disabled = true;
-      try {
-        const res = await apiJson(`/api/v1/live/aar?lang=${encodeURIComponent(state.lang || 'en')}`);
-        lastAarReport = res;
-        if (box) box.classList.remove('hidden');
-        if (dlBtn) dlBtn.disabled = !res.markdown;
-        if (sum) {
-          const mttrTxt = res.mttr_seconds !== null && res.mttr_seconds !== undefined ? `${res.mttr_seconds}s` : 'N/A';
-          const items = [
-            `Grade ${res.grade}`,
-            `Score ${res.score}/100`,
-            `Contained ${res.contained_injections}/${res.total_injections}`,
-            `MTTR ${mttrTxt}`,
-            `Crown Jewels ${res.crown_jewels_protected.length}/${res.crown_jewels_total}`,
-            `FP ${res.false_positive_actions.length}`,
-          ];
-          sum.innerHTML = items.map((x) => `<span class="pill mono" style="font-size:11px;">${escapeHtml(x)}</span>`).join('');
-        }
-        if (md) md.textContent = res.markdown || '';
-        if ((res.total_injections || 0) > 0) {
-          apiJson('/api/v1/workspace/aar-history', {
-            method: 'POST',
-            body: JSON.stringify({
-              mission_id: res.mission_id || null,
-              mission_title: res.mission_title || res.architecture_name || 'Session AAR',
-              architecture_name: res.architecture_name || '',
-              grade: res.grade || 'F',
-              score: Number(res.score || 0),
-              mttr_seconds: res.mttr_seconds ?? null,
-              contained_injections: res.contained_injections || 0,
-              total_injections: res.total_injections || 0,
-              early_interception_pct: Number(res.early_interception_pct || 0),
-              false_positives: (res.false_positive_actions || []).length,
-              generated_at: res.generated_at || null,
-              markdown: res.markdown || '',
-            }),
-          }).then(() => loadAarHistory()).catch(() => {});
-        }
-      } catch (err) {
-        showLiveMsg(false, err.message || String(err));
-      } finally {
-        if (genBtn) genBtn.disabled = false;
+      if ($('btn-live-provision-siem')) {
+        $('btn-live-provision-siem').addEventListener('click', () => provisionSiemInTopology());
       }
     }
 
@@ -1642,11 +1321,80 @@
       }
     }
 
+
+    async function loadSiemDeploymentPlan() {
+      const badge = $('live-siem-plan-badge');
+      const rat = $('live-siem-plan-rationale');
+      const provBtn = $('btn-live-provision-siem');
+      const tbody = $('live-siem-policy-body');
+      const content = ($('arch-input') && $('arch-input').value.trim()) || '';
+      if (!content && !state.architecture) return;
+      try {
+        const res = await apiJson('/api/v1/live/siem-plan', {
+          method: 'POST',
+          body: JSON.stringify({
+            content: content || null,
+            format: ($('input-format') && $('input-format').value) || 'auto',
+            architecture: content ? null : state.architecture,
+            siem_vendor: 'wazuh',
+            lang: state.lang || 'ko',
+          }),
+        });
+        if (badge && res.siem_server) {
+          badge.textContent = res.has_siem_in_topology
+            ? `#000 ${res.siem_server.id} (${res.siem_server.zone} · ${res.siem_server.ip_address})`
+            : `No SIEM — Recommend ${res.siem_server.zone} (${res.siem_server.ip_address})`;
+        }
+        if (rat) rat.textContent = res.rationale || '';
+        if (provBtn) provBtn.classList.toggle('hidden', Boolean(res.has_siem_in_topology));
+        if (tbody) {
+          const rows = (res.network_policies || []).map((p) => {
+            const ports = (p.ports && p.ports.length) ? `${p.protocol} ${p.ports.join(',')}` : p.protocol;
+            const srcAssets = Array.isArray(p.source_assets) ? p.source_assets.slice(0, 4).join(', ') : '';
+            const extra = Array.isArray(p.source_assets) && p.source_assets.length > 4 ? ` +${p.source_assets.length - 4}` : '';
+            return `<tr><td class="mono">${escapeHtml(p.source_zone)} <span class="muted">(${escapeHtml(srcAssets + extra)})</span></td><td class="mono">${escapeHtml(p.destination)}</td><td class="mono">${escapeHtml(ports)}</td><td>${escapeHtml(p.rule_note || '')}<div class="muted mono" style="font-size:10.5px;">${escapeHtml(p.encryption || '')}</div></td></tr>`;
+          });
+          tbody.innerHTML = rows.join('');
+        }
+      } catch (err) {
+        if (rat) rat.textContent = err.message || String(err);
+      }
+    }
+
+    async function provisionSiemInTopology() {
+      const content = ($('arch-input') && $('arch-input').value.trim()) || '';
+      if (!content && !state.architecture) return;
+      const btn = $('btn-live-provision-siem');
+      if (btn) btn.disabled = true;
+      try {
+        const res = await apiJson('/api/v1/live/siem-provision', {
+          method: 'POST',
+          body: JSON.stringify({
+            content: content || null,
+            format: ($('input-format') && $('input-format').value) || 'auto',
+            architecture: content ? null : state.architecture,
+            siem_vendor: 'wazuh',
+            lang: state.lang || 'ko',
+          }),
+        });
+        if ($('input-format')) $('input-format').value = 'topology';
+        if ($('arch-input') && res.yaml) $('arch-input').value = res.yaml;
+        if (res.architecture && typeof ctx.onArchitectureLoaded === 'function') {
+          ctx.onArchitectureLoaded(res.architecture);
+        }
+        await loadSiemDeploymentPlan();
+        showLiveMsg(true, t('live.siem_provisioned'));
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     function onViewActivated() {
       syncSinkFields();
       syncScenarioOptions();
-      loadMissions();
-      loadAarHistory();
+      loadSiemDeploymentPlan();
       pollLiveStatus().then(() => {
         if (lastStatus && lastStatus.running) startPolling();
       });
@@ -1657,11 +1405,7 @@
     }
 
     function refreshLanguage() {
-      loadMissions();
-      loadAarHistory();
-      if (lastAarReport && $('live-aar-box') && !$('live-aar-box').classList.contains('hidden') && !lastAarReport.saved_at) {
-        generateAarReport();
-      }
+      loadSiemDeploymentPlan();
       if (lastStatus) {
         renderLiveStatus(lastStatus);
       }

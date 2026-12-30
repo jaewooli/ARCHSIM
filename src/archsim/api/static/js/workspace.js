@@ -489,7 +489,7 @@
       if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
         const msg = state.lang === 'ko'
           ? `저장된 토폴로지 "${label}"을(를) 삭제할까요?`
-          : (state.lang === 'ja' ? `保存済みトポロジー「${label}」を削除しますか？` : `Delete saved topology "${label}"?`);
+          : `Delete saved topology "${label}"?`;
         if (!window.confirm(msg)) return;
       }
       try {
@@ -508,7 +508,7 @@
       if (typeof window !== 'undefined' && typeof window.confirm === 'function') {
         const msg = state.lang === 'ko'
           ? `저장된 시나리오 "${label}"을(를) 삭제할까요?`
-          : (state.lang === 'ja' ? `保存済みシナリオ「${label}」を削除しますか？` : `Delete saved scenario "${label}"?`);
+          : `Delete saved scenario "${label}"?`;
         if (!window.confirm(msg)) return;
       }
       try {

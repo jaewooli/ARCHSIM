@@ -320,3 +320,308 @@ steps:
     assert len(mal) == 5
     assert all(e.details["os_type"] == "windows" for e in mal)
     assert not any(e.labels.get("is_blind_probe") for e in sim.events if e.labels.get("is_malicious"))
+
+
+def test_compile_scenarios_rule_mode_phishing_ransomware_and_controls() -> None:
+    client = TestClient(app)
+    spec_yaml = (EXAMPLES / "enterprise_saas.yaml").read_text(encoding="utf-8")
+
+    # 1. Phishing -> EDR PowerShell -> Ransomware in Rule mode (no LLM)
+    r_phish = client.post(
+        "/api/v1/scenarios/compile",
+        json={
+            "prompt": "피싱 메일로 임직원 단말 감염 후 랜섬웨어 파일 암호화 공격",
+            "content": spec_yaml,
+            "format": "topology",
+            "attacker_profile": "compromised_endpoint",
+            "attack_goal": "ransomware",
+            "detail_level": "deep",
+            "stealth_level": "stealth",
+            "num_candidates": 3,
+            "use_llm": False,
+        },
+    )
+    assert r_phish.status_code == 200, r_phish.text
+    body = r_phish.json()
+    sc = body["scenarios"][0]
+    assert sc["actor_category"] == "compromised_endpoint"
+    techniques = [st["mitre_technique"] for st in sc["steps"]]
+    assert any(t.startswith("T1566") for t in techniques)
+    assert "T1486" in techniques
+    assert all(st["delay_seconds"] >= 90 for st in sc["steps"][1:])
+    assert any(st.get("target_component") for st in sc["steps"])
+
+    # 2. Concise + noisy CI/CD supply chain
+    r_cicd = client.post(
+        "/api/v1/scenarios/compile",
+        json={
+            "prompt": "CI/CD 파이프라인 변조를 통한 공급망 공격 및 K8s 침투",
+            "content": spec_yaml,
+            "format": "topology",
+            "attacker_profile": "compromised_service",
+            "attack_goal": "supply_chain",
+            "detail_level": "concise",
+            "stealth_level": "noisy",
+            "num_candidates": 1,
+            "use_llm": False,
+        },
+    )
+    assert r_cicd.status_code == 200, r_cicd.text
+    sc2 = r_cicd.json()["scenarios"][0]
+    assert sc2["actor_category"] == "compromised_service"
+    assert len(sc2["steps"]) <= 4
+    assert any(st["log_source"] == "cicd_audit" for st in sc2["steps"])
+    assert all(st["delay_seconds"] <= 15 for st in sc2["steps"][1:])
+
+
+def test_phase2_fact_chaining_burst_threat_groups_and_atomic():
+    """Verify APT threat groups, Fact-Chaining correlation, burst_count, attack_path_hops, and atomic mode."""
+    from fastapi.testclient import TestClient
+
+    from archsim.api import app as app_mod
+    from archsim.models import ScaleConfig, ScalePreset
+    from archsim.parsers import parse_architecture_path
+    from archsim.simulator import simulate_telemetry
+    from archsim.simulator.dsl import THREAT_GROUP_PROFILES, build_fallback_custom_scenario
+
+    spec = parse_architecture_path("examples/enterprise_saas.yaml", use_llm=False)
+
+    # 1. All 4 APT threat groups produce valid scenarios with Fact-Chaining artifacts
+    for tg in ("scattered_spider", "teamtnt", "lockbit", "lazarus"):
+        assert tg in THREAT_GROUP_PROFILES
+        sc = build_fallback_custom_scenario("", spec, threat_group=tg, execution_mode="kill_chain")
+        assert len(sc.steps) == 4
+        assert any(s.produces_facts for s in sc.steps)
+        assert any(s.requires_facts for s in sc.steps)
+
+        atomic_sc = build_fallback_custom_scenario("", spec, threat_group=tg, execution_mode="atomic")
+        assert len(atomic_sc.steps) == 1
+        assert atomic_sc.steps[0].delay_seconds == 0
+
+    # 2. Simulate scattered_spider: burst_count emits 6 failures + correlated session_id & access_key_id
+    sp_sc = build_fallback_custom_scenario("", spec, threat_group="scattered_spider")
+    sim = simulate_telemetry(
+        spec,
+        ScaleConfig(preset=ScalePreset.TINY, threat_ratio=0.1),
+        custom_scenarios={sp_sc.id: sp_sc},
+    )
+    custom_events = [e for e in sim.events if e.labels.get("is_custom_scenario")]
+    assert len(custom_events) >= 9  # 6 burst + 3 subsequent steps
+    mfa_burst = [e for e in custom_events if e.event_type == "mfa_push_fatigue"]
+    assert len(mfa_burst) == 6
+    assert {e.details.get("attempt_number") for e in mfa_burst} == {1, 2, 3, 4, 5, 6}
+    sessions = {e.details.get("correlation_session") for e in custom_events}
+    assert len(sessions) == 1 and None not in sessions
+    keys = {e.details.get("access_key_id") for e in custom_events if e.details.get("access_key_id")}
+    assert len(keys) == 1 and next(iter(keys)).startswith("ASIA")
+
+    # 3. API compile with threat_group or attack_path_hops works even without prompt
+    client = TestClient(app_mod)
+    r_apt = client.post(
+        "/api/v1/scenarios/compile",
+        json={
+            "architecture": spec.model_dump(mode="json"),
+            "threat_group": "teamtnt",
+            "execution_mode": "kill_chain",
+            "num_candidates": 1,
+            "use_llm": False,
+        },
+    )
+    assert r_apt.status_code == 200, r_apt.text
+    assert r_apt.json()["scenarios"][0]["id"] == "apt_teamtnt_kill_chain"
+
+    r_path = client.post(
+        "/api/v1/scenarios/compile",
+        json={
+            "architecture": spec.model_dump(mode="json"),
+            "attack_path_hops": ["edge_waf", "public_alb", "prod_eks", "aws_iam"],
+            "execution_mode": "kill_chain",
+            "num_candidates": 1,
+            "use_llm": False,
+        },
+    )
+    assert r_path.status_code == 200, r_path.text
+    path_sc = r_path.json()["scenarios"][0]
+    assert len(path_sc["steps"]) == 4
+    assert path_sc["steps"][-1]["event_type"] == "crown_jewel_access" or path_sc["steps"][-1]["target_component"] == "aws_iam"
+
+    # 4. Multi-line prompt with injected LLM directives must never trigger CRLF validation error
+    multiline_prompt = (
+        "Emulate threat group scattered_spider\n"
+        "[Threat Group Profile: scattered_spider] Emulate TTPs.\n"
+        "[Output Language] Write scenario 'name' and 'description' in Korean."
+    )
+    sc_ml = build_fallback_custom_scenario(multiline_prompt, spec, threat_group="scattered_spider")
+    assert "\n" not in sc_ml.description and "\r" not in sc_ml.description
+    assert "[Threat Group Profile" not in sc_ml.description
+    assert "[Output Language]" not in sc_ml.description
+
+    sc_path_ml = build_fallback_custom_scenario(multiline_prompt, spec, attack_path_hops=["edge_waf", "public_alb", "prod_eks"])
+    assert "\n" not in sc_path_ml.description and "\r" not in sc_path_ml.description
+    assert "[Output Language]" not in sc_path_ml.description
+
+
+def test_sanitize_llm_scenario_fixes_mismatched_title():
+    """Verify title referencing absent Log4Shell/RDS gets rewritten to actual step hops."""
+    from archsim.models import LogSourceType
+    from archsim.parsers import parse_architecture_path
+    from archsim.simulator.dsl import _sanitize_llm_scenario_payload, build_fallback_custom_scenario
+
+    spec = parse_architecture_path("examples/enterprise_saas.yaml", use_llm=False)
+    fb = build_fallback_custom_scenario("Lazarus CI/CD", spec, threat_group="lazarus")
+    raw = {
+        "id": "lazarus_log4shell_rds",
+        "name": "Lazarus Log4Shell→K8s IMDS→RDS 데이터 탈취",
+        "actor_category": "compromised_service",
+        "steps": [
+            {
+                "target_component": "corp_email",
+                "log_source": "email_security",
+                "mitre_tactic": "Initial Access",
+                "mitre_technique": "T1566",
+                "event_type": "spearphish",
+                "action": "deliver",
+                "outcome": "alert",
+                "severity": "high",
+                "delay_seconds": 0,
+            },
+            {
+                "target_component": "gh_actions",
+                "log_source": "cicd_audit",
+                "mitre_tactic": "Persistence",
+                "mitre_technique": "T1195.002",
+                "event_type": "workflow_tamper",
+                "action": "modify_pipeline",
+                "outcome": "alert",
+                "severity": "critical",
+                "delay_seconds": 30,
+            },
+            {
+                "target_component": "prod_eks",
+                "log_source": "k8s_audit",
+                "mitre_tactic": "Execution",
+                "mitre_technique": "T1610",
+                "event_type": "deploy_pod",
+                "action": "create:deployment",
+                "outcome": "alert",
+                "severity": "critical",
+                "delay_seconds": 30,
+            },
+        ],
+    }
+    cleaned = _sanitize_llm_scenario_payload(
+        raw,
+        fb,
+        allowed_log_sources=set(LogSourceType),
+        valid_component_ids={c.id for c in spec.components},
+        component_log_sources={c.id: list(c.log_sources) for c in spec.components},
+    )
+    assert "Log4Shell" not in cleaned.name
+    assert "RDS" not in cleaned.name
+    assert "corp_email" in cleaned.name and "gh_actions" in cleaned.name and "prod_eks" in cleaned.name
+
+
+def test_llm_judge_70_30_five_axis_auto_refine_and_movement_campaigns():
+    """Verify 70/30 5-axis LLM Judge, closed-loop auto-refine when <75, and movement metadata in campaigns."""
+    from archsim.api.simulation_helpers import build_simulation_campaigns
+    from archsim.models import ScaleConfig, ScalePreset
+    from archsim.parsers import parse_architecture_path
+    from archsim.simulator import simulate_telemetry
+    from archsim.simulator.dsl import build_fallback_custom_scenario, generate_scenarios_best_of_n
+
+    spec = parse_architecture_path("examples/enterprise_saas.yaml", use_llm=False)
+
+    # 1. Verify movement_type and movement_vector propagate from DSL -> SecurityEvent -> Campaigns
+    sc = build_fallback_custom_scenario("", spec, threat_group="scattered_spider")
+    assert all(s.movement_type and s.movement_vector and s.source_component for s in sc.steps)
+    sim = simulate_telemetry(
+        spec,
+        ScaleConfig(preset=ScalePreset.TINY, threat_ratio=0.1),
+        custom_scenarios={sc.id: sc},
+    )
+    camps = build_simulation_campaigns(spec, sim.events)
+    sp_camp = next(c for c in camps if c["scenario_id"] == sc.id)
+    assert sp_camp["steps"][0]["movement_type"] == "initial_access"
+    assert all(st["movement_vector"] for st in sp_camp["steps"])
+
+    # 2. Verify 70% LLM Judge / 30% Rubric + closed-loop auto-refine when initial judge score < 75
+    weak_sc = {
+        "id": "weak_chain",
+        "name": "Weak Entry",
+        "actor_category": "external_attacker",
+        "steps": [
+            {"source_component": "external", "target_component": "edge_waf", "movement_type": "initial_access", "movement_vector": "HTTPS/443", "log_source": "http_access", "mitre_tactic": "Initial Access", "mitre_technique": "T1190", "event_type": "waf_probe", "action": "probe", "outcome": "alert", "severity": "high", "delay_seconds": 0, "details": {"src_ip": "{client_ip}"}},
+        ],
+    }
+    strong_sc = {
+        "id": "strong_chain",
+        "name": "Strong Multi-Hop Exfil",
+        "actor_category": "external_attacker",
+        "steps": [
+            {"source_component": "external", "target_component": "edge_waf", "movement_type": "initial_access", "movement_vector": "HTTPS/443 bypass", "log_source": "waf", "mitre_tactic": "Initial Access", "mitre_technique": "T1190", "event_type": "waf_bypass", "action": "exploit", "outcome": "alert", "severity": "high", "delay_seconds": 0, "burst_count": 5, "produces_facts": ["entry"], "details": {"src_ip": "{client_ip}", "session_id": "{session_id}", "uri_path": "/api"}},
+            {"source_component": "edge_waf", "target_component": "public_alb", "movement_type": "horizontal_lateral", "movement_vector": "HTTPS/443 route", "log_source": "http_access", "mitre_tactic": "Lateral Movement", "mitre_technique": "T1021", "event_type": "alb_fwd", "action": "forward", "outcome": "alert", "severity": "high", "delay_seconds": 20, "requires_facts": ["entry"], "produces_facts": ["pod"], "details": {"src_ip": "{client_ip}", "session_id": "{session_id}", "uri_path": "/api/auth"}},
+            {"source_component": "public_alb", "target_component": "prod_eks", "movement_type": "vertical_escalation", "movement_vector": "IRSA token theft", "log_source": "k8s_audit", "mitre_tactic": "Credential Access", "mitre_technique": "T1552.005", "event_type": "irsa_read", "action": "get:secret", "outcome": "alert", "severity": "critical", "delay_seconds": 25, "requires_facts": ["pod"], "produces_facts": ["creds"], "details": {"session_id": "{session_id}", "role_arn": "{assumed_role_arn}", "namespace": "prod"}},
+            {"source_component": "prod_eks", "target_component": "prod_s3", "movement_type": "objective_impact", "movement_vector": "Temp key S3 GetObject", "log_source": "storage_access", "mitre_tactic": "Exfiltration", "mitre_technique": "T1530", "event_type": "s3_exfil", "action": "GetObject", "outcome": "alert", "severity": "critical", "delay_seconds": 30, "requires_facts": ["creds"], "details": {"session_id": "{session_id}", "access_key_id": "{temp_access_key}", "bucket": "exports"}},
+        ],
+    }
+
+    class _JudgeAndRefineLLM:
+        def __init__(self):
+            self.calls = 0
+
+        def complete_json(self, system_prompt: str, user_prompt: str):
+            self.calls += 1
+            if self.calls == 1:
+                return weak_sc
+            if self.calls == 2:
+                # 5-axis Judge rates weak_chain low -> triggers auto-refine
+                return {
+                    "judgments": [
+                        {
+                            "candidate_id": "weak_chain",
+                            "hop_progression_1_to_5": 2,
+                            "movement_clarity_1_to_5": 2,
+                            "causality_and_facts_1_to_5": 2,
+                            "soc_triage_value_1_to_5": 2,
+                            "topology_fit_1_to_5": 3,
+                            "rationale": "Stops at ALB without reaching internal workloads or crown jewels.",
+                            "critiques": ["Missing vertical escalation", "No Crown Jewel impact"],
+                            "improvement_hint": "Pivot from public_alb to prod_eks to prod_s3 using IRSA credentials.",
+                        }
+                    ]
+                }
+            if self.calls == 3:
+                return strong_sc
+            return {
+                "judgments": [
+                    {
+                        "candidate_id": "strong_chain",
+                        "hop_progression_1_to_5": 5,
+                        "movement_clarity_1_to_5": 5,
+                        "causality_and_facts_1_to_5": 5,
+                        "soc_triage_value_1_to_5": 5,
+                        "topology_fit_1_to_5": 5,
+                        "rationale": "Full vertical and horizontal chain with IRSA fact-chaining.",
+                        "critiques": [],
+                        "improvement_hint": "",
+                    }
+                ]
+            }
+
+    mock_llm = _JudgeAndRefineLLM()
+    best_sc, best_rep, ranked = generate_scenarios_best_of_n(
+        "External attacker steals S3 data via EKS",
+        spec,
+        num_candidates=1,
+        llm_client=mock_llm,
+        use_llm=True,
+        allow_fallback=False,
+    )
+    assert mock_llm.calls == 4  # generate -> judge (low) -> auto-refine -> re-judge (high)
+    assert best_sc.id == "strong_chain"
+    assert best_rep.passed is True
+    assert ranked[0]["score"]["llm_judge_score"] == 100.0
+    assert ranked[0]["score"]["total"] == round(ranked[0]["score"]["rubric_score"] * 0.3 + 100.0 * 0.7, 1)
+
+
+
