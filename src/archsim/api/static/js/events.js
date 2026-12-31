@@ -553,6 +553,37 @@
     if (sources.includes(current)) sel.value = current;
   }
 
+  function selectEventByIndex(idx) {
+    const ev = state.events[idx];
+    if (!ev) return;
+    state.selectedEventIdx = idx;
+    const pre = $('event-detail-pre');
+    if (pre) pre.textContent = ev.rawDisplay || '';
+    const sum = $('event-detail-summary');
+    if (sum) {
+      const chips = [
+        ev.tsStr ? `<span class="pill mono">${escapeHtml(ev.tsStr.replace('T', ' ').slice(0, 19))} UTC</span>` : '',
+        `<span class="pill mono">${escapeHtml(ev.source)}</span>`,
+        `<span class="pill pill-sev-${escapeHtml(ev.severity)}">${escapeHtml(ev.severity)}</span>`,
+        ev.actor && ev.actor !== '-' ? `<span class="pill mono">${escapeHtml(ev.actor)}</span>` : '',
+        ev.target && ev.target !== '-' ? `<span class="pill mono">&rarr; ${escapeHtml(ev.target)}</span>` : '',
+        ev.mitre ? `<span class="pill pill-mal mono">${escapeHtml(ev.mitre)}</span>` : '',
+      ].filter(Boolean);
+      sum.innerHTML = chips.join('');
+      sum.classList.toggle('hidden', chips.length === 0);
+    }
+    const tbody = $('events-tbody');
+    if (tbody) {
+      tbody.querySelectorAll('tr').forEach((r) => {
+        const isSel = parseInt(r.getAttribute('data-ev-idx'), 10) === idx;
+        r.classList.toggle('selected', isSel);
+        if (isSel && typeof r.scrollIntoView === 'function') {
+          r.scrollIntoView({ block: 'nearest' });
+        }
+      });
+    }
+  }
+
   function renderEventTable() {
     const nature = $('filter-nature').value;
     const src = $('filter-source').value;
@@ -615,11 +646,7 @@
 
     tbody.querySelectorAll('tr[data-ev-idx]').forEach((row) => {
       row.addEventListener('click', () => {
-        state.selectedEventIdx = parseInt(row.getAttribute('data-ev-idx'), 10);
-        const ev = state.events[state.selectedEventIdx];
-        $('event-detail-pre').textContent = ev ? ev.rawDisplay : '';
-        tbody.querySelectorAll('tr').forEach((r) => r.classList.remove('selected'));
-        row.classList.add('selected');
+        selectEventByIndex(parseInt(row.getAttribute('data-ev-idx'), 10));
       });
     });
   }
@@ -631,6 +658,7 @@
       renderTimeline,
       populateSourceFilter,
       renderEventTable,
+      selectEventByIndex,
     };
   };
 })(window);

@@ -873,6 +873,7 @@
                 <option value="info" data-i18n="sev.info">Info</option>
               </select>
               <input id="filter-search" class="input input-sm flex-grow" type="search" data-i18n-placeholder="events.search_ph" placeholder="Filter by IP, actor, action, command line, MITRE…">
+              <button id="btn-reset-event-filters" class="btn btn-secondary btn-mini" type="button" data-i18n="events.reset_filters">Reset</button>
               <span id="event-count-badge" class="badge mono">0 rows</span>
             </div>
             <div id="events-status-note" class="status-note hidden"></div>
@@ -900,6 +901,7 @@
                   <h3 data-i18n="events.record_title">Event Record</h3>
                   <button id="btn-copy-event" class="btn btn-mini" type="button" data-i18n="events.copy">Copy</button>
                 </div>
+                <div id="event-detail-summary" class="hidden" style="display:flex;flex-wrap:wrap;gap:5px;margin-bottom:8px;"></div>
                 <pre id="event-detail-pre" class="code-pre">Select an event row to inspect the serialized payload.</pre>
               </div>
             </div>
@@ -1135,10 +1137,16 @@
               </div>
 
               <div id="topo-llm-review" class="verify-strip hidden" style="margin-bottom:10px;"></div>
-              <label class="field-label" for="arch-input">
-                <span data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</span>
-                <span class="help-tip" tabindex="0" data-i18n-tip="tip.arch_input" data-tip="Paste your own infrastructure spec or describe it in Korean/English sentences.">?</span>
-              </label>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <label class="field-label" for="arch-input" style="margin-bottom:4px;">
+                  <span data-i18n="scope.editor_label">Topology / IaC / Prompt Editor</span>
+                  <span class="help-tip" tabindex="0" data-i18n-tip="tip.arch_input" data-tip="Paste your own infrastructure spec or describe it in Korean/English sentences.">?</span>
+                </label>
+                <div style="margin-bottom:4px;">
+                  <input id="arch-file-input" type="file" accept=".yaml,.yml,.tf,.hcl,.json,.txt" class="hidden">
+                  <button id="btn-upload-arch" class="btn btn-mini btn-secondary" type="button" data-i18n="scope.upload_file">Upload File (.tf/.yaml)</button>
+                </div>
+              </div>
               <textarea id="arch-input" class="code-textarea" rows="12" spellcheck="false" data-i18n-placeholder="scope.editor_ph" placeholder="Paste YAML, Terraform HCL, Kubernetes manifest, Docker Compose, or natural language…"></textarea>
               <div style="display:flex; gap:6px; margin-top:8px; align-items:center;">
                 <input id="topo-refine-input" class="input" type="text" style="flex:1;" data-i18n-placeholder="refine.topo_ph" placeholder="e.g. Add Redis cache and restrict DB port to 5432">
@@ -1493,7 +1501,10 @@
     </div>
   </div>
 
+  <div id="toast-stack" class="toast-stack" aria-live="polite" aria-atomic="false"></div>
   <script src="/static/js/i18n.js"></script>
+  <script src="/static/js/utils.js"></script>
+  <script src="/static/js/dashboard.js"></script>
   <script src="/static/js/events.js"></script>
   <script src="/static/js/mitre.js"></script>
   <script src="/static/js/topology.js"></script>

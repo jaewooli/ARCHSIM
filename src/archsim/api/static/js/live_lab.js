@@ -1139,6 +1139,10 @@
     }
 
     function downloadTextFile(filename, text, mime) {
+      if (global.ArchSimUtils) {
+        global.ArchSimUtils.downloadTextFile(filename, text, mime);
+        return;
+      }
       const blob = new Blob([text], { type: mime });
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
@@ -1148,6 +1152,15 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+    }
+
+    async function copyText(text) {
+      if (global.ArchSimUtils) return global.ArchSimUtils.copyToClipboard(text);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+      return false;
     }
 
     function renderAarReport(report) {
@@ -1336,18 +1349,8 @@
       $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);
       if ($('btn-live-wa-copy-cmd')) {
         $('btn-live-wa-copy-cmd').addEventListener('click', async () => {
-          const cmd = 'bash labs/wazuh/start-wazuh-lab.sh';
           try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-              await navigator.clipboard.writeText(cmd);
-            } else {
-              const ta = document.createElement('textarea');
-              ta.value = cmd;
-              document.body.appendChild(ta);
-              ta.select();
-              document.execCommand('copy');
-              document.body.removeChild(ta);
-            }
+            await copyText('bash labs/wazuh/start-wazuh-lab.sh');
             showLiveMsg(true, t('live.wa_cmd_copied'));
           } catch (err) {
             showLiveMsg(false, err.message || String(err));
@@ -1373,16 +1376,7 @@
         const text = activeRulesTab === 'sigma' ? (lastRulesPack.sigma_yaml || '') : (lastRulesPack.wazuh_xml || '');
         if (!text) return;
         try {
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            await navigator.clipboard.writeText(text);
-          } else {
-            const ta = document.createElement('textarea');
-            ta.value = text;
-            document.body.appendChild(ta);
-            ta.select();
-            document.execCommand('copy');
-            document.body.removeChild(ta);
-          }
+          await copyText(text);
           showLiveMsg(true, t('live.rules_copied'));
         } catch (err) {
           showLiveMsg(false, err.message || String(err));

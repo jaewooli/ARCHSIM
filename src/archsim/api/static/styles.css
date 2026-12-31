@@ -995,3 +995,42 @@ summary:focus-visible {
   }
 }
 
+.toast-stack {
+  position: fixed;
+  right: 18px;
+  bottom: 18px;
+  z-index: 9999;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  pointer-events: none;
+  max-width: 360px;
+}
+
+.toast-item {
+  pointer-events: auto;
+  padding: 9px 13px;
+  border-radius: 8px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: 1px solid var(--border);
+  background: var(--surface, #fff);
+  color: var(--text, #0f172a);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.16);
+  transition: opacity 0.2s ease, transform 0.2s ease;
+}
+
+.toast-item.toast-ok {
+  border-left: 4px solid #16a34a;
+}
+
+.toast-item.toast-err {
+  border-left: 4px solid #dc2626;
+}
+
+.drop-active {
+  outline: 2px dashed var(--accent, #2563eb) !important;
+  outline-offset: 2px;
+  background: rgba(37, 99, 235, 0.05) !important;
+}
+

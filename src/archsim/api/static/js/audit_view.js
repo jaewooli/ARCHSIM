@@ -209,16 +209,10 @@
     async function copyMarkdown() {
       if (!lastReport || !lastReport.markdown) return;
       try {
-        if (navigator.clipboard && navigator.clipboard.writeText) {
-          await navigator.clipboard.writeText(lastReport.markdown);
-        } else {
-          const ta = document.createElement('textarea');
-          ta.value = lastReport.markdown;
-          document.body.appendChild(ta);
-          ta.select();
-          document.execCommand('copy');
-          document.body.removeChild(ta);
-        }
+        const ok = global.ArchSimUtils
+          ? await global.ArchSimUtils.copyToClipboard(lastReport.markdown)
+          : false;
+        if (!ok) throw new Error('Clipboard unavailable');
         showStatus(true, t('audit.copied_md'));
       } catch (err) {
         showStatus(false, err.message || String(err));
@@ -230,15 +224,11 @@
       const rawName = String(lastReport.architecture_name || 'architecture')
         .toLowerCase()
         .replace(/[^a-z0-9_-]+/g, '-');
-      const blob = new Blob([JSON.stringify(lastReport.sarif, null, 2)], { type: 'application/json' });
-      const url = URL.createObjectURL(blob);
-      const a = document.createElement('a');
-      a.href = url;
-      a.download = `${rawName || 'architecture'}.archsim.sarif`;
-      document.body.appendChild(a);
-      a.click();
-      document.body.removeChild(a);
-      URL.revokeObjectURL(url);
+      const fname = `${rawName || 'architecture'}.archsim.sarif`;
+      const jsonText = JSON.stringify(lastReport.sarif, null, 2);
+      if (global.ArchSimUtils) {
+        global.ArchSimUtils.downloadTextFile(fname, jsonText, 'application/json');
+      }
       showStatus(true, t('audit.downloaded_sarif'));
     }
 
