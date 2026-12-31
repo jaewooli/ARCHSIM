@@ -624,4 +624,226 @@ def test_llm_judge_70_30_five_axis_auto_refine_and_movement_campaigns():
     assert ranked[0]["score"]["total"] == round(ranked[0]["score"]["rubric_score"] * 0.3 + 100.0 * 0.7, 1)
 
 
+def test_bundle_ab_teamtnt_supply_chain_runtime_and_negation() -> None:
+    import random
+    from datetime import datetime, timezone
+
+    from archsim.exporters.siem_native import to_windows_event_record
+    from archsim.guardrails import sanitize_event_details
+    from archsim.models import (
+        ActorCategory,
+        ActorNature,
+        AssetType,
+        BehaviorProfile,
+        LogSourceType,
+        MockActor,
+        NetworkZone,
+        SecurityEvent,
+        Severity,
+    )
+    from archsim.parsers.base import enrich_architecture
+    from archsim.parsers.natural_language import (
+        TOPOLOGY_BLUEPRINTS,
+        _parse_natural_language_rules,
+        parse_topology_dict,
+    )
+    from archsim.simulator.dsl import (
+        CustomAttackScenario,
+        CustomScenarioStep,
+        _sanitize_llm_scenario_payload,
+        build_fallback_custom_scenario,
+        build_threat_group_scenario,
+    )
+    from archsim.simulator.threats import generate_threat_chain
+    from archsim.threat_model import analyze_topology_threat_model
+    from archsim.verifier import extract_excluded_asset_types, verify_custom_scenario, verify_topology
+
+    def _bp_spec(key: str):
+        bp = TOPOLOGY_BLUEPRINTS[key]
+        d = {
+            "name": key,
+            "components": [
+                {"id": c[0], "name": c[1], "type": c[2].value, "zone": c[3].value, "vendor": c[4], "exposure": c[5], "criticality": c[6]}
+                for c in bp["components"]
+            ],
+            "edges": [
+                {"source": e[0], "target": e[1], "protocol": e[2], "edge_type": e[3], "allowed_ports": e[4]}
+                for e in bp["edges"]
+            ],
+        }
+        return enrich_architecture(parse_topology_dict(d))
+
+    # 1. teamtnt passes S-INV-6 on aws_eks_saas
+    eks_spec = _bp_spec("aws_eks_saas")
+    tnt_sc = build_threat_group_scenario("teamtnt", eks_spec)
+    tnt_rep = verify_custom_scenario(tnt_sc, eks_spec)
+    assert tnt_rep.passed is True, tnt_rep.errors
+
+    # 2. CI/CD supply-chain fallback emits >= 3 steps
+    fb = build_fallback_custom_scenario(
+        "내부 개발자가 GitHub Actions 파이프라인에 악성 코드를 심어 ECR 이미지를 변조하고 EKS에 배포",
+        eks_spec,
+    )
+    assert len(fb.steps) >= 3
+
+    # 3. Sanitizer word-boundary check: "records" must not trigger "rds" mismatch
+    san = _sanitize_llm_scenario_payload(
+        {
+            "id": "records_probe",
+            "name": "Exfiltrating sensitive records via WAF",
+            "actor_category": "external_attacker",
+            "steps": [
+                {
+                    "target_component": "edge_waf",
+                    "log_source": "waf",
+                    "mitre_tactic": "Initial Access",
+                    "mitre_technique": "T1190",
+                    "event_type": "waf_probe",
+                    "action": "GET",
+                    "outcome": "alert",
+                    "severity": "high",
+                    "delay_seconds": 0,
+                    "details": {"uri_path": "/api/records"},
+                }
+            ],
+        },
+        fb,
+        allowed_log_sources=set(eks_spec.detected_log_sources),
+        valid_component_ids={c.id for c in eks_spec.components},
+        component_log_sources={c.id: list(c.log_sources) for c in eks_spec.components},
+    )
+    assert san.name == "Exfiltrating sensitive records via WAF"
+
+    # 4. Runtime fact enforcement + unique hashed session_id + non-anonymous {user}
+    fact_sc = CustomAttackScenario(
+        id="fact_gate",
+        name="Fact Gate",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        steps=[
+            CustomScenarioStep(
+                target_component="edge_waf",
+                log_source=LogSourceType.WAF,
+                mitre_tactic="Initial Access",
+                mitre_technique="T1190",
+                event_type="blocked_probe",
+                action="GET",
+                outcome="blocked",
+                severity=Severity.HIGH,
+                delay_seconds=0,
+                produces_facts=["waf_bypassed"],
+                details={"session_id": "{session_id}", "user": "{user}"},
+            ),
+            CustomScenarioStep(
+                target_component="prod_eks",
+                log_source=LogSourceType.K8S_AUDIT,
+                mitre_tactic="Execution",
+                mitre_technique="T1609",
+                event_type="should_skip",
+                action="exec",
+                outcome="alert",
+                severity=Severity.CRITICAL,
+                delay_seconds=10,
+                requires_facts=["waf_bypassed"],
+            ),
+        ],
+    )
+    actor1 = MockActor(
+        actor_id="live_t1",
+        category=ActorCategory.EXTERNAL_ATTACKER,
+        nature=ActorNature.THREAT,
+        display_name="A1",
+        username="anonymous",
+        role="threat",
+        source_ip="203.0.113.10",
+        geo_country="US",
+        behavior=BehaviorProfile(),
+        is_threat=True,
+        assigned_scenario="fact_gate",
+    )
+    actor2 = actor1.model_copy(update={"actor_id": "live_t2"})
+    evs1 = generate_threat_chain(random.Random(1), eks_spec, actor1, datetime.now(timezone.utc), custom_scenarios={"fact_gate": fact_sc})
+    evs2 = generate_threat_chain(random.Random(2), eks_spec, actor2, datetime.now(timezone.utc), custom_scenarios={"fact_gate": fact_sc})
+    assert len(evs1) == 1 and evs1[0].event_type == "blocked_probe"
+    assert evs1[0].details["session_id"] != evs2[0].details["session_id"]
+    assert evs1[0].details["user"] != "anonymous"
+
+    # 5. Guardrails strips 7 new leak keys & siem_native reads parent_pid
+    cleaned = sanitize_event_details(
+        {
+            "movement_type": "lateral",
+            "movement_vector": "ssh",
+            "src_component": "a",
+            "path_hop": 2,
+            "correlation_session": "s1",
+            "evasion_technique": "b64",
+            "exploited_vulnerability": "imds_v1",
+            "uri_path": "/ok",
+        },
+        strip_labels=True,
+    )
+    assert cleaned == {"uri_path": "/ok"}
+    edr_ev = SecurityEvent(
+        event_id="evt-test-1",
+        timestamp=datetime.now(timezone.utc),
+        log_source=LogSourceType.EDR_PROCESS,
+        vendor="crowdstrike",
+        dst_component="corporate_workstations",
+        actor_id="a1",
+        actor_category=ActorCategory.COMPROMISED_ENDPOINT,
+        actor_nature=ActorNature.THREAT,
+        username="u1",
+        src_ip="10.0.0.5",
+        event_type="proc",
+        action="exec",
+        outcome="success",
+        severity=Severity.LOW,
+        details={"parent_pid": 4321, "process_name": "cmd.exe"},
+    )
+    win_rec = to_windows_event_record(edr_ev)
+    assert win_rec["win"]["eventdata"]["ParentProcessId"] == "4321"
+
+    # 6. P1-5: Korean multi-negation, onprem_ad_dmz & ai_rag_platform unmed=0, minimal 2-tier DMZ placement
+    excluded = extract_excluded_asset_types("WAF와 VPN 없이 AWS EKS와 PostgreSQL RDS, S3로만 구성된 클라우드")
+    assert AssetType.WAF in excluded and AssetType.VPN in excluded
+    assert analyze_topology_threat_model(_bp_spec("onprem_ad_dmz"))["unmediated_crossings_count"] == 0
+    assert analyze_topology_threat_model(_bp_spec("ai_rag_platform"))["unmediated_crossings_count"] == 0
+    mini2 = _parse_natural_language_rules("간단한 Node.js 웹서버 하나와 MySQL DB")
+    web_c = next(c for c in mini2.components if c.type == AssetType.WEB_APP)
+    assert web_c.zone == NetworkZone.DMZ
+    assert not any(w.code == "T-INV-7" for w in verify_topology(mini2).warnings)
+
+
+def test_all_blueprints_threat_groups_and_best_of_n_yaml_roundtrip() -> None:
+    from archsim.parsers.natural_language import (
+        TOPOLOGY_BLUEPRINTS,
+        _parse_natural_language_rules,
+        apply_topology_generation_options,
+    )
+    from archsim.simulator.dsl import (
+        build_threat_group_scenario,
+        generate_scenarios_best_of_n,
+        load_custom_scenarios_yaml,
+    )
+    from archsim.verifier import verify_custom_scenario
+
+    base = _parse_natural_language_rules("aws eks")
+    for bp_key in TOPOLOGY_BLUEPRINTS:
+        spec = apply_topology_generation_options(base, blueprint=bp_key, security_posture="vulnerable_lab")
+        for tg in ("scattered_spider", "teamtnt", "lockbit", "lazarus"):
+            sc = build_threat_group_scenario(tg, spec)
+            rep = verify_custom_scenario(sc, spec)
+            assert rep.passed is True, (bp_key, tg, rep.errors)
+
+    # Long prompt + Best-of-N fallback angle suffixes stay <=48 id / <=120 name and round-trip cleanly
+    long_prompt = "External attack to crown jewel database and object storage via WAF and Kubernetes cluster"
+    eks_spec = apply_topology_generation_options(base, blueprint="healthcare_emr_hybrid", security_posture="hardened")
+    _, _, ranked = generate_scenarios_best_of_n(long_prompt, eks_spec, num_candidates=3, use_llm=False)
+    assert len(ranked) >= 2
+    for cand in ranked:
+        loaded = load_custom_scenarios_yaml(cand["yaml"])
+        for sc in loaded.values():
+            assert len(sc.id) <= 48
+            assert len(sc.name) <= 120
+
+
 

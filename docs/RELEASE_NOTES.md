@@ -1,3 +1,27 @@
+# archsim v1.3.0 Release Notes
+
+**Release Date:** `2026-12-31`  
+**Package Version:** `1.3.0`
+
+## Highlights (`v1.3.0`)
+
+- **Topology Blueprints & Natural Language Parser Hardening (`natural_language.py`, `verifier.py`, `refine_routes.py`)**:
+  - Added 3 production-ready blueprints (`healthcare_emr_hybrid`, `ecommerce_high_traffic`, `ai_rag_platform`) and mediated `onprem_ad_dmz` with `internal_api_gw` so all 7 blueprints pass `verify_topology()` with zero unmediated Trust Boundary crossings (`unmediated_crossings_count == 0`).
+  - Fixed Korean multi-negation extraction (`"WAF와 VPN 없이"` / `"WAF, VPN 없이"`), auto-placed sole `WEB_APP` workloads in `dmz` (`public`) for minimal 2-tier prompts, added AI/RAG & OT/SCADA keywords, and unified posture metadata keys (`mfa_enforced`, `imds_v2_required`) across generator, DSL context, and `S-INV-POSTURE`.
+  - Hardened LLM repair/refine harnesses with prior topology JSON injection, `exclusion_prompt` isolation, strict improvement gating, `allowed_ports` type guards, `strict_llm=True` HTTP 502 enforcement, and `tags`/`ip_address`/`fqdn` preservation.
+- **Scenario Generation, Runtime Fidelity & Interactive Kill-Chain Storyboard (`dsl.py`, `scoring.py`, `cti_analyzer.py`, `threats/__init__.py`)**:
+  - Added interactive Kill-Chain Storyboard & Editor (`#sc-killchain-editor`) with selectable Best-of-N candidate tabs, step reorder/delete (`normalize_steps=true`), live YAML editing/re-verification, and always-on deterministic verification/scoring on YAML-only compiles.
+  - Fixed `build_threat_group_scenario()` priority ordering so `scattered_spider`, `teamtnt`, `lockbit`, and `lazarus` pass `verify_custom_scenario()` across all 7 blueprints; expanded CI/CD+ECR+EKS supply-chain fallback to 3+ steps; bounded generated scenario IDs (`<= 48`) and names (`<= 120`) for clean YAML round-tripping.
+  - Enforced runtime `requires_facts`/`produces_facts` gating (supporting `burst_count >= 3` spray/fatigue failure facts), hashed unique `session_id`/`stolen_token`, unified internal `src_ip`, expanded `guardrails._STRIP_DETAIL_KEYS` (7 leak keys), added `parent_pid` fallback in `siem_native`, and honored per-step `os_filter` in live engine actors.
+  - Hardened `cti_analyzer` and `_sanitize_llm_scenario_payload` with word-boundary matching, sanitized prose replacements, `llm_warnings`, and aligned `scoring.py` Judge context limits (`[:30]`/`[:50]`) with pairwise refine re-judging.
+- **Wazuh Rules, Honest Coverage & Threat Modeling Upgrades (`rules_gen.py`, `threat_model.py`, `graph_path.py`)**:
+  - Upgraded `rules_gen.py` to strip `{placeholder}` tokens, support `low` severity regexes, emit `<if_matched_sid>`/`<frequency>`/`<timeframe>` companion correlation rules for `burst_count >= 3`, and report `has_siem`, nonexistent `target_component`, and accurate decoders (`windows_eventchannel`/`syscheck`).
+  - Excluded `SIEM` from Zero-Trust `has_pdp` credit, detected unmediated downward `DATA -> INTERNET` egress, deducted posture gap penalties, added reverse blast edges (AD/IdP/EDR → workstations, Git → CI/CD), expanded D3FEND mappings (`+16` technique families), added `TAxxxx` tactic IDs and `identity` SDO to STIX 2.1 Attack Flow v2 bundles, and enabled unlogged-node/shared-choke traversal in `find_attack_paths()`.
+- **Dashboard Wiring & State Synchronization (`app.js`, `workspace.js`, `index.html`, `i18n.js`)**:
+  - Wired missing listeners (`#btn-simulate`, `.llm-mode-tab[data-llm-mode]`, `#llm-api-provider`, `#btn-api-models-fetch`, LLM modal backdrop close), fixed `state.catalog.attack_scenarios` lookup, kept `#view-scope` active after generation (`stayOnCurrentView`), and synchronized saved/restored topology & scenario state across graph, threat model, storyboard, and Judge panels.
+
+---
+
 # archsim v1.2.0 Release Notes
 
 **Release Date:** `2026-12-29`  

@@ -502,7 +502,7 @@ def _infer_missing_movement_fields(
                 }
             )
         )
-        if dst:
+        if dst and st.outcome not in ("blocked", "failure"):
             prev_target = dst
     return out
 
@@ -536,12 +536,14 @@ def build_threat_group_scenario(
     profile = THREAT_GROUP_PROFILES[tg]
 
     def _find(pref: list[AssetType], src: LogSourceType) -> tuple[str | None, LogSourceType]:
-        for c in spec.components:
-            if c.type in pref and src in c.log_sources:
-                return c.id, src
-        for c in spec.components:
-            if c.type in pref and c.log_sources:
-                return c.id, c.log_sources[0]
+        for ptype in pref:
+            for c in spec.components:
+                if c.type == ptype and src in c.log_sources:
+                    return c.id, src
+        for ptype in pref:
+            for c in spec.components:
+                if c.type == ptype and c.log_sources:
+                    return c.id, c.log_sources[0]
         for c in spec.components:
             if src in c.log_sources:
                 return c.id, src
@@ -671,9 +673,9 @@ def build_threat_group_scenario(
         ]
     else:  # lazarus
         c1, s1 = _find([AssetType.EMAIL_GATEWAY, AssetType.WORKSTATION], LogSourceType.EMAIL_SECURITY)
-        c2, s2 = _find([AssetType.CICD, AssetType.GIT_REPO], LogSourceType.CICD_AUDIT)
-        c3, s3 = _find([AssetType.CONTAINER_REGISTRY, AssetType.CICD], LogSourceType.CICD_AUDIT)
-        c4, s4 = _find([AssetType.KUBERNETES, AssetType.MICROSERVICE], LogSourceType.K8S_AUDIT)
+        c2, s2 = _find([AssetType.CICD, AssetType.GIT_REPO, AssetType.WORKSTATION, AssetType.BASTION], LogSourceType.CICD_AUDIT)
+        c3, s3 = _find([AssetType.CONTAINER_REGISTRY, AssetType.CICD, AssetType.ACTIVE_DIRECTORY, AssetType.VM_SERVER, AssetType.WEB_APP], LogSourceType.CICD_AUDIT)
+        c4, s4 = _find([AssetType.KUBERNETES, AssetType.MICROSERVICE, AssetType.DATABASE, AssetType.OBJECT_STORAGE, AssetType.VM_SERVER], LogSourceType.K8S_AUDIT)
         steps = [
             CustomScenarioStep(
                 target_component=c1, log_source=s1,
@@ -726,6 +728,247 @@ def build_threat_group_scenario(
     )
 
 
+# Asset-specific hop profiles so build_attack_path_scenario emits authentic TTPs per component type
+_ASSET_HOP_PROFILES: dict[AssetType, dict[str, Any]] = {
+    AssetType.CDN: {
+        "tactic": "Initial Access",
+        "technique": "T1190",
+        "event_type": "edge_cache_probe",
+        "action": "http_request_anomaly",
+        "burst": 3,
+        "produces": "edge_bypass",
+        "details": {"http_method": "GET", "uri_path": "/api/v1/health"},
+    },
+    AssetType.WAF: {
+        "tactic": "Initial Access",
+        "technique": "T1190",
+        "event_type": "waf_bypass_exploit",
+        "action": "http_post_bypass",
+        "burst": 3,
+        "produces": "waf_bypass",
+        "details": {"http_method": "POST", "uri_path": "/api/v1/login"},
+    },
+    AssetType.FIREWALL: {
+        "tactic": "Reconnaissance",
+        "technique": "T1046",
+        "event_type": "perimeter_port_probe",
+        "action": "syn_scan_traverse",
+        "burst": 4,
+        "produces": "perimeter_entry",
+        "details": {"bytes_in": 1024},
+    },
+    AssetType.LOAD_BALANCER: {
+        "tactic": "Initial Access",
+        "technique": "T1190",
+        "event_type": "alb_forwarded_exploit",
+        "action": "http_post",
+        "burst": 2,
+        "produces": "app_entry",
+        "details": {"http_method": "POST", "uri_path": "/api/v1/proxy"},
+    },
+    AssetType.API_GATEWAY: {
+        "tactic": "Initial Access",
+        "technique": "T1190",
+        "event_type": "api_ssrf_exploit",
+        "action": "http_post_ssrf",
+        "burst": 2,
+        "produces": "api_foothold",
+        "details": {"http_method": "POST", "uri_path": "/api/v1/fetch"},
+    },
+    AssetType.WEB_APP: {
+        "tactic": "Initial Access",
+        "technique": "T1190",
+        "event_type": "web_app_exploit",
+        "action": "http_rce_request",
+        "burst": 1,
+        "produces": "web_foothold",
+        "details": {"http_method": "POST", "uri_path": "/api/v1/render"},
+    },
+    AssetType.VPN: {
+        "tactic": "Initial Access",
+        "technique": "T1078",
+        "event_type": "vpn_credential_login",
+        "action": "vpn_auth_success",
+        "burst": 4,
+        "produces": "vpn_session",
+        "details": {"user": "{user}", "auth_method": "password"},
+    },
+    AssetType.EMAIL_GATEWAY: {
+        "tactic": "Initial Access",
+        "technique": "T1566.001",
+        "event_type": "spearphish_delivery",
+        "action": "deliver_attachment",
+        "burst": 1,
+        "produces": "phish_delivered",
+        "details": {"user": "{user}", "subject": "Urgent Invoice Review"},
+    },
+    AssetType.WORKSTATION: {
+        "tactic": "Execution",
+        "technique": "T1059.001",
+        "event_type": "endpoint_script_exec",
+        "action": "powershell_exec",
+        "burst": 1,
+        "os_filter": "windows",
+        "produces": "endpoint_foothold",
+        "details": {"parent_process": "outlook.exe", "command_line": "powershell -enc SQBFAFgA -w hidden"},
+    },
+    AssetType.EDR: {
+        "tactic": "Defense Evasion",
+        "technique": "T1562.001",
+        "event_type": "edr_alert_telemetry",
+        "action": "suspicious_process_activity",
+        "burst": 1,
+        "produces": "endpoint_foothold",
+        "details": {"user": "{user}"},
+    },
+    AssetType.KUBERNETES: {
+        "tactic": "Execution",
+        "technique": "T1609",
+        "event_type": "k8s_pod_exec",
+        "action": "create:pods/exec",
+        "burst": 1,
+        "produces": "pod_foothold",
+        "details": {"namespace": "{namespace}", "command_line": "cat /var/run/secrets/kubernetes.io/serviceaccount/token"},
+    },
+    AssetType.MICROSERVICE: {
+        "tactic": "Execution",
+        "technique": "T1059.004",
+        "event_type": "service_shell_exec",
+        "action": "exec_command",
+        "burst": 1,
+        "os_filter": "linux",
+        "produces": "service_foothold",
+        "details": {"command_line": "/bin/sh -c id"},
+    },
+    AssetType.SERVERLESS: {
+        "tactic": "Execution",
+        "technique": "T1648",
+        "event_type": "lambda_invoke_abuse",
+        "action": "InvokeFunction",
+        "burst": 1,
+        "produces": "lambda_creds",
+        "details": {"service": "{service}"},
+    },
+    AssetType.BASTION: {
+        "tactic": "Lateral Movement",
+        "technique": "T1021.004",
+        "event_type": "bastion_ssh_pivot",
+        "action": "ssh_login",
+        "burst": 2,
+        "produces": "lateral_session",
+        "details": {"user": "{user}", "auth_method": "publickey"},
+    },
+    AssetType.VM_SERVER: {
+        "tactic": "Lateral Movement",
+        "technique": "T1021.004",
+        "event_type": "internal_server_pivot",
+        "action": "ssh_login",
+        "burst": 1,
+        "produces": "server_foothold",
+        "details": {"user": "{user}"},
+    },
+    AssetType.IDP_SSO: {
+        "tactic": "Credential Access",
+        "technique": "T1078.004",
+        "event_type": "sso_token_theft",
+        "action": "sso_login",
+        "burst": 3,
+        "produces": "stolen_jwt",
+        "details": {"user": "{user}", "stolen_token": "{stolen_token}"},
+    },
+    AssetType.ACTIVE_DIRECTORY: {
+        "tactic": "Credential Access",
+        "technique": "T1558.003",
+        "event_type": "kerberoast_tgs_request",
+        "action": "kerberos_tgs_req",
+        "burst": 3,
+        "produces": "ad_tgs_ticket",
+        "details": {"user": "{user}", "service": "{service}"},
+    },
+    AssetType.IAM: {
+        "tactic": "Privilege Escalation",
+        "technique": "T1098.001",
+        "event_type": "iam_assume_role_abuse",
+        "action": "sts:AssumeRole",
+        "burst": 1,
+        "produces": "temp_aws_creds",
+        "details": {"access_key_id": "{temp_access_key}", "role_arn": "{assumed_role_arn}"},
+    },
+    AssetType.SECRETS_MANAGER: {
+        "tactic": "Credential Access",
+        "technique": "T1555",
+        "event_type": "secret_value_harvest",
+        "action": "GetSecretValue",
+        "burst": 2,
+        "produces": "vault_secret",
+        "details": {"service": "{service}", "access_key_id": "{temp_access_key}"},
+    },
+    AssetType.GIT_REPO: {
+        "tactic": "Collection",
+        "technique": "T1213.003",
+        "event_type": "repo_secret_clone",
+        "action": "git_clone",
+        "burst": 1,
+        "produces": "repo_token",
+        "details": {"user": "{user}", "service": "{service}"},
+    },
+    AssetType.CICD: {
+        "tactic": "Persistence",
+        "technique": "T1195.002",
+        "event_type": "cicd_pipeline_tamper",
+        "action": "modify_workflow",
+        "burst": 1,
+        "produces": "poisoned_pipeline",
+        "details": {"user": "{user}", "workflow": ".github/workflows/deploy.yml"},
+    },
+    AssetType.CONTAINER_REGISTRY: {
+        "tactic": "Execution",
+        "technique": "T1525",
+        "event_type": "registry_image_push",
+        "action": "ecr:PutImage",
+        "burst": 1,
+        "produces": "poisoned_image",
+        "details": {"access_key_id": "{temp_access_key}", "image_tag": "prod-latest"},
+    },
+    AssetType.DATABASE: {
+        "tactic": "Collection",
+        "technique": "T1005",
+        "event_type": "database_bulk_select",
+        "action": "select",
+        "burst": 1,
+        "produces": "db_dump",
+        "details": {"db_name": "{db_name}", "query": "SELECT * FROM sensitive_records LIMIT 50000;"},
+    },
+    AssetType.DATA_WAREHOUSE: {
+        "tactic": "Collection",
+        "technique": "T1005",
+        "event_type": "dwh_bulk_export",
+        "action": "copy_unload",
+        "burst": 1,
+        "produces": "dwh_dump",
+        "details": {"db_name": "{db_name}", "query": "COPY INTO @stage FROM analytics.customers;"},
+    },
+    AssetType.OBJECT_STORAGE: {
+        "tactic": "Exfiltration",
+        "technique": "T1530",
+        "event_type": "object_storage_exfil",
+        "action": "GetObject",
+        "burst": 3,
+        "produces": "exfil_archive",
+        "details": {"bucket": "{bucket}", "object_key": "exports/customer_dump.tar.gz"},
+    },
+    AssetType.CACHE: {
+        "tactic": "Collection",
+        "technique": "T1005",
+        "event_type": "cache_session_dump",
+        "action": "redis_scan_dump",
+        "burst": 1,
+        "produces": "cached_sessions",
+        "details": {"query": "SCAN 0 MATCH session:* COUNT 1000"},
+    },
+}
+
+
 def build_attack_path_scenario(
     hops: list[str],
     spec: ArchitectureSpec,
@@ -733,7 +976,7 @@ def build_attack_path_scenario(
     execution_mode: str = "kill_chain",
     prompt: str = "",
 ) -> CustomAttackScenario:
-    """Build a scenario strictly following the selected topology attack path hops."""
+    """Build a scenario strictly following the selected topology attack path hops with asset-specific TTPs."""
     by_id = {c.id: c for c in spec.components}
     valid_hops = [h for h in hops if h in by_id]
     if not valid_hops:
@@ -741,6 +984,7 @@ def build_attack_path_scenario(
 
     edge_map = {(e.source, e.target): e for e in spec.edges}
     steps: list[CustomScenarioStep] = []
+    prev_fact: str | None = None
     for idx, cid in enumerate(valid_hops):
         comp = by_id[cid]
         src = _pick_step_log_source(comp)
@@ -750,27 +994,36 @@ def build_attack_path_scenario(
         proto = prev_edge.protocol if prev_edge else "https"
         port = prev_edge.allowed_ports[0] if (prev_edge and prev_edge.allowed_ports) else 443
         vuln_tag = comp.vulnerabilities[0] if comp.vulnerabilities else None
+        prof = _ASSET_HOP_PROFILES.get(comp.type, {})
+
+        tactic = str(prof.get("tactic") or ("Initial Access" if is_first else ("Exfiltration" if is_last else "Lateral Movement")))
+        tech = str(prof.get("technique") or ("T1190" if is_first else ("T1530" if is_last else "T1021")))
+        ev_type = str(prof.get("event_type") or ("path_entry_probe" if is_first else ("crown_jewel_access" if is_last else "path_lateral_hop")))
+        act = str(prof.get("action") or ("exploit_entry" if is_first else ("exfil_or_query" if is_last else "pivot_connect")))
+        burst = int(prof.get("burst") or 1)
+        os_filt: Literal["any", "windows", "macos", "linux"] = prof.get("os_filter", "any") if src.value.startswith("edr_") else "any"
+        produces_name = str(prof.get("produces") or f"hop_{idx}_access")
+        requires = [] if is_first else ([prev_fact] if prev_fact else [f"hop_{idx - 1}_access"])
+
+        if prev_edge and prev_edge.edge_type == "identity_trust" and not is_last:
+            if comp.type == AssetType.ACTIVE_DIRECTORY:
+                tactic, tech, ev_type, act = "Credential Access", "T1558.003", "kerberoast_tgs_request", "kerberos_tgs_req"
+                produces_name = "ad_tgs_ticket"
+            else:
+                tactic, tech, ev_type, act = "Privilege Escalation", "T1098.001", "trust_pivot_assume_role", "sts:AssumeRole"
+                produces_name = "temp_aws_creds"
 
         if is_first:
-            tactic, tech, ev_type, act, burst = "Initial Access", "T1190", "path_entry_probe", "exploit_entry", 5 if comp.type in (AssetType.IDP_SSO, AssetType.VPN, AssetType.WAF) else 1
             sev = Severity.MEDIUM if burst > 1 else Severity.HIGH
-            produces = [f"hop_{idx}_access", "session_id"]
-            requires: list[str] = []
+            produces = [produces_name]
         elif is_last:
-            tactic, tech, ev_type, act, burst = "Collection", "T1530", "crown_jewel_access", "exfil_or_query", 1
+            if tactic not in ("Collection", "Exfiltration", "Impact"):
+                tactic = "Exfiltration" if comp.type == AssetType.OBJECT_STORAGE else "Collection"
             sev = Severity.CRITICAL
             produces = ["target_impact"]
-            requires = [f"hop_{idx - 1}_access"]
-        elif prev_edge and prev_edge.edge_type == "identity_trust":
-            tactic, tech, ev_type, act, burst = "Privilege Escalation", "T1078.004", "trust_pivot_assume_role", "sts:AssumeRole", 1
-            sev = Severity.CRITICAL
-            produces = [f"hop_{idx}_access", "temp_aws_creds"]
-            requires = [f"hop_{idx - 1}_access"]
         else:
-            tactic, tech, ev_type, act, burst = "Lateral Movement", "T1021", "path_lateral_hop", "pivot_connect", 1
-            sev = Severity.HIGH
-            produces = [f"hop_{idx}_access"]
-            requires = [f"hop_{idx - 1}_access"]
+            sev = Severity.CRITICAL if (prev_edge and prev_edge.edge_type == "identity_trust") else Severity.HIGH
+            produces = [produces_name]
 
         details: dict[str, Any] = {
             "session_id": "{session_id}",
@@ -779,18 +1032,23 @@ def build_attack_path_scenario(
             "dst_port": port,
             "path_hop": f"{idx + 1}/{len(valid_hops)}",
         }
+        prof_details = prof.get("details")
+        if isinstance(prof_details, dict):
+            for dk, dv in prof_details.items():
+                if dk not in details:
+                    details[dk] = dv
         if prev_edge and prev_edge.edge_type == "identity_trust":
-            details["access_key_id"] = "{temp_access_key}"
-            details["role_arn"] = "{assumed_role_arn}"
+            details.setdefault("access_key_id", "{temp_access_key}")
+            details.setdefault("role_arn", "{assumed_role_arn}")
         if vuln_tag:
             details["cve"] = vuln_tag
 
         if prev_edge and prev_edge.edge_type == "identity_trust":
-            vector_desc = f"Identity Trust ({proto}/{port}) → sts:AssumeRole"
+            vector_desc = f"Identity Trust ({proto}/{port}) → {act}"
         elif vuln_tag:
             vector_desc = f"{vuln_tag} via {proto}/{port}"
         elif is_first:
-            vector_desc = f"Entry exploit ({proto}/{port})"
+            vector_desc = f"Entry exploit ({proto}/{port}) → {ev_type}"
         else:
             vector_desc = f"{proto}/{port} pivot ({act})"
         mtype_val: Literal[
@@ -802,7 +1060,7 @@ def build_attack_path_scenario(
         ] = (
             "initial_access"
             if is_first
-            else ("objective_impact" if is_last else ("vertical_escalation" if prev_edge and prev_edge.edge_type == "identity_trust" else "horizontal_lateral"))
+            else ("objective_impact" if is_last else ("vertical_escalation" if (prev_edge and prev_edge.edge_type == "identity_trust") or tactic in ("Privilege Escalation", "Credential Access") else "horizontal_lateral"))
         )
         steps.append(
             CustomScenarioStep(
@@ -820,11 +1078,13 @@ def build_attack_path_scenario(
                 delay_seconds=0 if is_first else 30,
                 burst_count=burst,
                 burst_interval_seconds=2,
+                os_filter=os_filt,
                 requires_facts=requires,
                 produces_facts=produces,
                 details=details,
             )
         )
+        prev_fact = produces[0]
 
     if execution_mode == "atomic":
         chosen = steps[-1].model_copy(update={"delay_seconds": 0, "requires_facts": []})
@@ -836,6 +1096,7 @@ def build_attack_path_scenario(
         if first_comp.exposure == "public" or first_comp.zone in (NetworkZone.DMZ, NetworkZone.INTERNET)
         else ActorCategory.COMPROMISED_SERVICE
     )
+    enriched_steps = _infer_missing_movement_fields(steps, spec, actor_category=actor_cat)
     slug = re.sub(r"[^a-z0-9]+", "_", f"path_{valid_hops[0]}_{valid_hops[-1]}").strip("_")[:40]
     mode_tag = "atomic" if execution_mode == "atomic" else "chain"
     cleaned_desc = _clean_prompt_one_line(prompt)
@@ -844,7 +1105,7 @@ def build_attack_path_scenario(
         name=f"Attack Path ({' → '.join(valid_hops)})" + (" [Atomic]" if execution_mode == "atomic" else ""),
         description=(cleaned_desc or f"Targeted {execution_mode} scenario along discovered path {' -> '.join(valid_hops)}."),
         actor_category=actor_cat,
-        steps=steps,
+        steps=enriched_steps,
     )
 
 
@@ -1049,9 +1310,68 @@ def build_fallback_custom_scenario(
                 delay_seconds=30,
                 target_component=_find_comp([AssetType.CICD, AssetType.GIT_REPO], LogSourceType.CICD_AUDIT),
                 preferred_asset_types=[AssetType.CICD, AssetType.GIT_REPO],
-                details={"pipeline": "{service}-deploy", "branch": "main"},
+                produces_facts=["pipeline_tampered"],
+                details={"pipeline": "{service}-deploy", "branch": "main", "workflow": ".github/workflows/deploy.yml"},
             )
         )
+        reg_comp = _find_comp([AssetType.CONTAINER_REGISTRY], LogSourceType.CICD_AUDIT)
+        iam_comp = _find_comp([AssetType.IAM, AssetType.SECRETS_MANAGER], LogSourceType.CLOUD_AUDIT)
+        if reg_comp:
+            steps.append(
+                CustomScenarioStep(
+                    log_source=LogSourceType.CICD_AUDIT,
+                    mitre_tactic="Persistence",
+                    mitre_technique="T1525",
+                    event_type="container_image_poison",
+                    action="ecr:PutImage",
+                    outcome="alert",
+                    severity=Severity.HIGH,
+                    delay_seconds=35,
+                    target_component=reg_comp,
+                    preferred_asset_types=[AssetType.CONTAINER_REGISTRY],
+                    requires_facts=["pipeline_tampered"],
+                    produces_facts=["poisoned_image"],
+                    details={"repository": "{service}-api", "image_tag": "latest", "command_line": "docker push {service}-api:latest"},
+                )
+            )
+        elif iam_comp:
+            steps.append(
+                CustomScenarioStep(
+                    log_source=LogSourceType.CLOUD_AUDIT,
+                    mitre_tactic="Privilege Escalation",
+                    mitre_technique="T1078.004",
+                    event_type="cicd_oidc_role_assume",
+                    action="sts:AssumeRoleWithWebIdentity",
+                    outcome="alert",
+                    severity=Severity.HIGH,
+                    delay_seconds=35,
+                    target_component=iam_comp,
+                    preferred_asset_types=[AssetType.IAM, AssetType.SECRETS_MANAGER],
+                    requires_facts=["pipeline_tampered"],
+                    produces_facts=["poisoned_image"],
+                    details={"role_arn": "{assumed_role_arn}", "access_key_id": "{temp_access_key}"},
+                )
+            )
+        elif any(k in low for k in ("ecr", "harbor", "registry", "이미지", "배포", "deploy")):
+            k8s_fallback_comp = _find_comp([AssetType.KUBERNETES], LogSourceType.CLOUD_AUDIT)
+            if k8s_fallback_comp:
+                steps.append(
+                    CustomScenarioStep(
+                        log_source=LogSourceType.CLOUD_AUDIT,
+                        mitre_tactic="Persistence",
+                        mitre_technique="T1525",
+                        event_type="container_image_poison",
+                        action="ecr:PutImage",
+                        outcome="alert",
+                        severity=Severity.HIGH,
+                        delay_seconds=35,
+                        target_component=k8s_fallback_comp,
+                        preferred_asset_types=[AssetType.KUBERNETES],
+                        requires_facts=["pipeline_tampered"],
+                        produces_facts=["poisoned_image"],
+                        details={"repository": "{service}-api", "image_tag": "latest"},
+                    )
+                )
 
     # 4. Identity / SSO / Active Directory Credential Abuse
     if (any(k in low for k in ("ad", "active directory", "kerberos", "sso", "okta", "idp", "도메인", "계정", "인증", "자격")) or want_goal == "credential_theft") and LogSourceType.IDP_AUTH in detected:
@@ -1089,7 +1409,7 @@ def build_fallback_custom_scenario(
             )
         )
 
-    if any(k in low for k in ("k8s", "kubernetes", "pod", "컨테이너", "쿠버네티스", "escape", "탈출")) and LogSourceType.K8S_AUDIT in detected:
+    if any(k in low for k in ("k8s", "kubernetes", "eks", "gke", "aks", "pod", "컨테이너", "쿠버네티스", "escape", "탈출")) and LogSourceType.K8S_AUDIT in detected:
         is_escape = any(k in low for k in ("escape", "privileged", "탈출", "특권"))
         steps.append(
             CustomScenarioStep(
@@ -1433,10 +1753,11 @@ Return a SINGLE JSON object matching this schema:
       "severity": "low | medium | high | critical",
       "delay_seconds": 30,
       "burst_count": 1,
+      "burst_interval_seconds": 2,
       "requires_facts": ["prior_fact_if_any"],
       "produces_facts": ["new_fact_if_any"],
       "os_filter": "any | windows | macos | linux",
-      "details": {"key": "value"}
+      "details": {"key": "value (scalar string/number/bool or flat list of strings)"}
     }
   ]
 }
@@ -1466,7 +1787,7 @@ Strict closed-world & causality rules:
 - For brute-force, password spraying, or port scanning steps, set `burst_count: 5` to `8` (and `burst_interval_seconds: 2`) so SIEM/Wazuh `<frequency>`/`<timeframe>` correlation rules fire reliably.
 - Include 60-second Triage Context fields in `details` (`parent_process`, `command_line`, `session_id`, `role_arn`, `src_ip`).
 - Scenario `name` and `id` MUST accurately reflect ONLY the actual `target_component`, `log_source`, and vulnerabilities present in `steps` — NEVER mention RDS, S3, Log4Shell, or AD in `name` unless a step actually targets them.
-- Never put .exe or C:\\ in steps with os_filter macos/linux, and never emit invalid DNS domains.
+- Never put .exe or C:\\ in steps with os_filter macos/linux, and never emit invalid DNS domains. For `edr_*` log sources on Windows/Linux/macOS endpoints, set `os_filter` explicitly to match the target OS so runtime endpoint selection stays consistent.
 Return ONLY raw JSON without markdown fences."""
 
 
@@ -1487,8 +1808,12 @@ def _sanitize_llm_scenario_payload(
     allowed_log_sources: set[LogSourceType] | None = None,
     valid_component_ids: set[str] | None = None,
     component_log_sources: dict[str, list[LogSourceType]] | None = None,
+    *,
+    strict_no_fallback: bool = False,
 ) -> CustomAttackScenario:
     if not isinstance(raw, dict):
+        if strict_no_fallback:
+            raise LLMError("LLM scenario response was not a JSON object.")
         return fallback
 
     raw_id = str(raw.get("id") or fallback.id).strip().lower()
@@ -1547,6 +1872,8 @@ def _sanitize_llm_scenario_payload(
             valid_steps.append(step)
 
     if not valid_steps:
+        if strict_no_fallback:
+            raise LLMError("LLM scenario response contained no valid steps after sanitization.")
         valid_steps = list(fallback.steps)
 
     # Align scenario title if LLM mentioned assets/CVEs absent from actual compiled steps
@@ -1569,13 +1896,20 @@ def _sanitize_llm_scenario_payload(
         ("ransomware", ("ransom", "vssadmin", "t1486", "t1490", "encrypt")),
         ("ci/cd", ("cicd", "ci/cd", "github", "gitlab", "jenkins", "ecr", "workflow")),
     )
+
+    def _has_token(text: str, tok: str) -> bool:
+        if re.fullmatch(r"[a-z0-9_]+", tok):
+            return re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", text) is not None
+        return tok in text
+
     has_title_mismatch = any(
-        kw in name_low and not any(tok in step_blob for tok in backing)
+        _has_token(name_low, kw) and not any(_has_token(step_blob, tok) for tok in backing)
         for kw, backing in mismatch_checks
     )
     if has_title_mismatch:
         unique_hops = list(dict.fromkeys((s.target_component or s.log_source.value) for s in valid_steps))
-        name = f"{cat.value.replace('_', ' ').title()}: {' → '.join(unique_hops[:5])}"
+        cat_label = "Threat" if cat == ActorCategory.EXTERNAL_ATTACKER else cat.value.replace("_", " ").title()
+        name = f"{cat_label}: {' → '.join(unique_hops[:5])}"
 
     return CustomAttackScenario(
         id=sc_id,
@@ -1588,11 +1922,18 @@ def _sanitize_llm_scenario_payload(
 
 
 def _summarize_security_posture_controls(spec: ArchitectureSpec) -> list[dict[str, Any]]:
+    canonical_map = {
+        "imdsv2_required": "imds_v2_required",
+        "imds_v2_enforced": "imds_v2_required",
+        "mfa_enabled": "mfa_enforced",
+    }
     keys = (
         "security_posture",
         "imds_v2_required",
         "imds_v2_enforced",
+        "imdsv2_required",
         "mfa_enforced",
+        "mfa_enabled",
         "waf_mode",
         "network_policy_enforced",
         "least_privilege_iam",
@@ -1600,7 +1941,11 @@ def _summarize_security_posture_controls(spec: ArchitectureSpec) -> list[dict[st
     out: list[dict[str, Any]] = []
     for c in spec.components:
         meta = c.metadata or {}
-        active = {k: meta[k] for k in keys if k in meta}
+        active: dict[str, Any] = {}
+        for k in keys:
+            if k in meta:
+                canon = canonical_map.get(k, k)
+                active.setdefault(canon, meta[k])
         if active:
             out.append({"id": c.id, "type": c.type.value, "controls": active})
     return out
@@ -1628,6 +1973,18 @@ def _build_llm_scenario_context(cleaned_prompt: str, spec: ArchitectureSpec) -> 
         for c in spec.components
         if c.vulnerabilities or c.criticality == "tier0_crown_jewel"
     ]
+    prompt_low = cleaned_prompt.lower()
+    ordered_comps = sorted(
+        spec.components,
+        key=lambda c: (
+            0 if (c.id.lower() in prompt_low or c.type.value.lower() in prompt_low) else 1,
+            0 if (c.vulnerabilities or c.criticality == "tier0_crown_jewel") else 1,
+            0 if c.exposure == "public" else 1,
+        ),
+    )
+    selected_comps = ordered_comps[:30]
+    selected_ids = {c.id for c in selected_comps}
+    selected_edges = [e for e in spec.edges if e.source in selected_ids and e.target in selected_ids][:50]
     return {
         "prompt": cleaned_prompt,
         "architecture": spec.name,
@@ -1668,11 +2025,12 @@ def _build_llm_scenario_context(cleaned_prompt: str, spec: ArchitectureSpec) -> 
                 "zone": c.zone.value,
                 "exposure": c.exposure,
                 "criticality": c.criticality,
+                "ip_address": c.ip_address,
                 "vulnerabilities": list(c.vulnerabilities),
                 "metadata": dict(c.metadata),
                 "log_sources": [ls.value for ls in c.log_sources],
             }
-            for c in spec.components[:30]
+            for c in selected_comps
         ],
         "edges": [
             {
@@ -1682,7 +2040,7 @@ def _build_llm_scenario_context(cleaned_prompt: str, spec: ArchitectureSpec) -> 
                 "edge_type": e.edge_type,
                 "allowed_ports": list(e.allowed_ports),
             }
-            for e in spec.edges[:50]
+            for e in selected_edges
         ],
     }
 
@@ -1764,6 +2122,7 @@ def generate_scenario_with_harness(
         allowed_log_sources=allowed_sources,
         valid_component_ids=valid_ids,
         component_log_sources=comp_sources,
+        strict_no_fallback=not allow_fallback,
     )
     if raw_steps_out is not None:
         raw_steps_out.clear()
@@ -1789,6 +2148,7 @@ def generate_scenario_with_harness(
                 allowed_log_sources=allowed_sources,
                 valid_component_ids=valid_ids,
                 component_log_sources=comp_sources,
+                strict_no_fallback=not allow_fallback,
             )
             repaired_raw = list(repaired_sc.steps)
             repaired_sc = repaired_sc.model_copy(
@@ -1812,6 +2172,8 @@ def generate_scenario_with_harness(
             raise LLMError(
                 f"LLM scenario failed invariant verification after repair: {report.errors[0].code} ({report.errors[0].message})"
             )
+        if raw_steps_out is not None:
+            raw_steps_out.clear()
         fb_report = verify_custom_scenario(fallback, spec)
         fb_report.repair_attempts = repair_attempts
         fb_report.repairs = [
@@ -1829,6 +2191,21 @@ _MULTI_CANDIDATE_ANGLES: tuple[tuple[str, str], ...] = (
     ("supply_chain", "CI/CD or container/secret compromise leading to workload impact"),
     ("insider", "privileged abuse and stealthy bulk data staging/exfiltration"),
 )
+
+
+def _bounded_scenario_id(base_id: str, suffix: str) -> str:
+    clean_suffix = re.sub(r"[^a-z0-9_-]+", "_", suffix.strip().lower()).strip("_-") or "v"
+    max_base = max(2, 48 - len(clean_suffix) - 1)
+    trimmed = base_id[:max_base].rstrip("_-")
+    if len(trimmed) < 2:
+        trimmed = "sc"
+    return f"{trimmed}_{clean_suffix}"
+
+
+def _bounded_scenario_name(base_name: str, suffix: str) -> str:
+    max_base = max(1, 120 - len(suffix))
+    trimmed = base_name[:max_base].rstrip()
+    return f"{trimmed}{suffix}"
 
 
 def generate_scenarios_best_of_n(
@@ -1889,7 +2266,7 @@ def generate_scenarios_best_of_n(
         base_id = sc.id
         idx = 2
         while sc.id in seen_ids:
-            sc = sc.model_copy(update={"id": f"{base_id}_{idx}"})
+            sc = sc.model_copy(update={"id": _bounded_scenario_id(base_id, str(idx))})
             idx += 1
         seen_ids.add(sc.id)
         pool.append((sc, rep))
@@ -1993,6 +2370,7 @@ def generate_scenarios_best_of_n(
                     allowed_log_sources=allowed_sources,
                     valid_component_ids=valid_ids,
                     component_log_sources={c.id: list(c.log_sources) for c in spec.components},
+                    strict_no_fallback=not allow_fallback,
                 )
                 cand_raw = list(cand_sc.steps)
                 cand_sc = cand_sc.model_copy(
@@ -2015,8 +2393,8 @@ def generate_scenarios_best_of_n(
                 )
                 variant_sc = variant_sc.model_copy(
                     update={
-                        "id": f"{variant_sc.id}_{angle_tag}",
-                        "name": f"{variant_sc.name} ({angle_tag})",
+                        "id": _bounded_scenario_id(variant_sc.id, angle_tag),
+                        "name": _bounded_scenario_name(variant_sc.name, f" ({angle_tag})"),
                     }
                 )
                 _add_candidate(variant_sc, verify_custom_scenario(variant_sc, spec))
@@ -2033,10 +2411,11 @@ def generate_scenarios_best_of_n(
         )
         for sc, rep in pool
     }
-    judge_inputs = [
-        {
+    def _build_judge_entry(sc: CustomAttackScenario, rep: Any) -> dict[str, Any]:
+        return {
             "candidate_id": sc.id,
             "name": sc.name,
+            "actor_category": sc.actor_category.value,
             "verifier_warnings": [f"[{w.code}] {w.target}: {w.message}" for w in rep.warnings],
             "steps": [
                 {
@@ -2047,6 +2426,10 @@ def generate_scenarios_best_of_n(
                     "mitre": f"{s.mitre_tactic}/{s.mitre_technique}",
                     "log_source": s.log_source.value,
                     "action": s.action,
+                    "outcome": s.outcome,
+                    "severity": s.severity.value if hasattr(s.severity, "value") else str(s.severity),
+                    "os_filter": s.os_filter,
+                    "delay_seconds": s.delay_seconds,
                     "burst_count": s.burst_count,
                     "requires_facts": list(s.requires_facts),
                     "produces_facts": list(s.produces_facts),
@@ -2055,10 +2438,18 @@ def generate_scenarios_best_of_n(
                 for s in sc.steps
             ],
         }
-        for sc, rep in pool
-    ]
+
+    judge_inputs = [_build_judge_entry(sc, rep) for sc, rep in pool]
     if run_judge:
-        apply_llm_judge_to_scores(judge_inputs, scores_by_id, spec, llm_client=llm_client, use_llm=use_llm, lang=lang)
+        apply_llm_judge_to_scores(
+            judge_inputs,
+            scores_by_id,
+            spec,
+            llm_client=client,
+            use_llm=use_llm,
+            lang=lang,
+            prompt=cleaned_prompt,
+        )
 
     # Closed-loop Judge-guided 1-shot Auto-Refine when enabled and score < threshold or >=2 warnings
     pool.sort(key=lambda item: (scores_by_id[item[0].id].gate_passed, scores_by_id[item[0].id].total), reverse=True)
@@ -2087,7 +2478,7 @@ def generate_scenarios_best_of_n(
         and execution_mode != "atomic"
     ):
         refine_payload = {
-            "prompt": llm_prompt,
+            "prompt": cleaned_prompt,
             "architecture": spec.name,
             "previous_scenario": top_sc.model_dump(mode="json"),
             "rubric_score": top_score.rubric_score,
@@ -2098,11 +2489,27 @@ def generate_scenarios_best_of_n(
             "verifier_warnings": [f"[{w.code}] {w.target}: {w.message}" for w in _top_rep.warnings],
             "security_posture_controls": _summarize_security_posture_controls(spec),
             "edges": [
-                {"source": e.source, "target": e.target, "protocol": e.protocol, "edge_type": e.edge_type}
+                {
+                    "source": e.source,
+                    "target": e.target,
+                    "protocol": e.protocol,
+                    "edge_type": e.edge_type,
+                    "allowed_ports": list(e.allowed_ports),
+                }
                 for e in spec.edges[:50]
             ],
             "components": [
-                {"id": c.id, "type": c.type.value, "zone": c.zone.value, "vulnerabilities": list(c.vulnerabilities), "log_sources": [ls.value for ls in c.log_sources]}
+                {
+                    "id": c.id,
+                    "type": c.type.value,
+                    "zone": c.zone.value,
+                    "exposure": c.exposure,
+                    "criticality": c.criticality,
+                    "ip_address": c.ip_address,
+                    "vulnerabilities": list(c.vulnerabilities),
+                    "metadata": dict(c.metadata),
+                    "log_sources": [ls.value for ls in c.log_sources],
+                }
                 for c in spec.components[:30]
             ],
             "instruction": (
@@ -2126,7 +2533,7 @@ def generate_scenarios_best_of_n(
             ref_steps = _infer_missing_movement_fields(ref_sc.steps, spec, actor_category=ref_sc.actor_category)
             ref_sc = ref_sc.model_copy(update={"steps": ref_steps})
             if ref_sc.id in seen_ids:
-                ref_sc = ref_sc.model_copy(update={"id": f"{ref_sc.id}_refined"})
+                ref_sc = ref_sc.model_copy(update={"id": _bounded_scenario_id(ref_sc.id, "refined")})
             ref_rep = verify_custom_scenario(ref_sc, spec)
             if ref_rep.passed:
                 ref_score = score_scenario_candidate(
@@ -2136,43 +2543,37 @@ def generate_scenarios_best_of_n(
                     prompt=cleaned_prompt,
                     raw_steps=ref_raw,
                 )
-                ref_scores_map = {ref_sc.id: ref_score}
+                ref_scores_map = {
+                    top_sc.id: score_scenario_candidate(
+                        top_sc,
+                        spec,
+                        _top_rep,
+                        prompt=cleaned_prompt,
+                        raw_steps=raw_steps_by_id.get(top_sc.id),
+                    ),
+                    ref_sc.id: ref_score,
+                }
                 apply_llm_judge_to_scores(
                     [
-                        {
-                            "candidate_id": ref_sc.id,
-                            "name": ref_sc.name,
-                            "verifier_warnings": [f"[{w.code}] {w.target}: {w.message}" for w in ref_rep.warnings],
-                            "steps": [
-                                {
-                                    "src": s.source_component or "external",
-                                    "dst": s.target_component or s.log_source.value,
-                                    "movement_type": s.movement_type or "",
-                                    "movement_vector": s.movement_vector or "",
-                                    "mitre": f"{s.mitre_tactic}/{s.mitre_technique}",
-                                    "log_source": s.log_source.value,
-                                    "action": s.action,
-                                    "burst_count": s.burst_count,
-                                    "requires_facts": list(s.requires_facts),
-                                    "produces_facts": list(s.produces_facts),
-                                    "details": dict(s.details),
-                                }
-                                for s in ref_sc.steps
-                            ],
-                        }
+                        _build_judge_entry(top_sc, _top_rep),
+                        _build_judge_entry(ref_sc, ref_rep),
                     ],
                     ref_scores_map,
                     spec,
                     llm_client=client,
                     use_llm=True,
                     lang=lang,
+                    prompt=cleaned_prompt,
                 )
                 ref_total = ref_scores_map[ref_sc.id].total
-                if ref_total > top_score.total or (
-                    ref_total == top_score.total and len(ref_rep.warnings) < len(_top_rep.warnings)
+                top_pair_total = ref_scores_map[top_sc.id].total
+                if ref_total > top_pair_total or (
+                    ref_total == top_pair_total and len(ref_rep.warnings) < len(_top_rep.warnings)
                 ):
+                    scores_by_id[top_sc.id] = ref_scores_map[top_sc.id]
                     pool.append((ref_sc, ref_rep))
                     scores_by_id[ref_sc.id] = ref_scores_map[ref_sc.id]
+                    raw_steps_by_id[ref_sc.id] = ref_raw
         except LLMError:
             pass
 
@@ -2181,14 +2582,20 @@ def generate_scenarios_best_of_n(
 
     best_sc, best_rep, _ = scored[0]
     ranked_payload: list[dict[str, Any]] = []
-    for rank, (sc, _rep, sc_score) in enumerate(scored, start=1):
+    for rank, (sc, sc_rep, sc_score) in enumerate(scored, start=1):
+        sc_dump = sc.model_dump(mode="json")
         ranked_payload.append(
             {
                 "rank": rank,
                 "selected": rank == 1,
                 "id": sc.id,
                 "name": sc.name,
+                "description": sc.description,
+                "actor_category": sc.actor_category.value,
                 "step_count": len(sc.steps),
+                "steps": sc_dump["steps"],
+                "yaml": yaml.safe_dump({"scenarios": [sc_dump]}, sort_keys=False, allow_unicode=True),
+                "verification": sc_rep.model_dump(mode="json"),
                 "gate_passed": sc_score.gate_passed,
                 "disqualified": sc_score.disqualified,
                 "score": sc_score.model_dump(mode="json"),

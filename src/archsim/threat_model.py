@@ -134,6 +134,87 @@ _D3FEND_BY_TECH_PREFIX: dict[str, tuple[dict[str, str], ...]] = {
     "T1046": (
         {"id": "D3-NI", "name": "Security Group / NetworkPolicy Egress Deny"},
     ),
+    "T1098": (
+        {"id": "D3-LPM", "name": "Least-Privilege IAM Policy & Role Review"},
+        {"id": "D3-UAB", "name": "Privilege Escalation & Policy Tamper Analytics"},
+    ),
+    "T1562": (
+        {"id": "D3-FIM", "name": "Immutable Audit Logging & Tamper Protection"},
+        {"id": "D3-SYSC", "name": "Sensor Health & Telemetry Continuity Monitoring"},
+    ),
+    "T1610": (
+        {"id": "D3-CI", "name": "Admission Controller & Signed Container Deployment"},
+        {"id": "D3-SBOM", "name": "Image Integrity Verification"},
+    ),
+    "T1611": (
+        {"id": "D3-CI", "name": "Container Isolation & Seccomp/AppArmor Enforcement"},
+        {"id": "D3-PH", "name": "Privilege Dropping & Non-Root PodSecurity Standard"},
+    ),
+    "T1071": (
+        {"id": "D3-NTA", "name": "Network Traffic Analysis & C2 Beaconing Detection"},
+        {"id": "D3-OTF", "name": "Outbound Egress Proxy & Domain Allowlisting"},
+    ),
+    "T1048": (
+        {"id": "D3-OTF", "name": "Outbound Traffic Filtering & Protocol Inspection"},
+        {"id": "D3-DLP", "name": "Egress Data Loss Prevention Monitoring"},
+    ),
+    "T1041": (
+        {"id": "D3-OTF", "name": "C2 Channel Egress Filtering"},
+        {"id": "D3-DLP", "name": "Sensitive Payload Exfiltration Inspection"},
+    ),
+    "T1567": (
+        {"id": "D3-OTF", "name": "Cloud Service Egress Restriction (CASB/Proxy)"},
+        {"id": "D3-DLP", "name": "DLP Inspection for External Web Uploads"},
+    ),
+    "T1003": (
+        {"id": "D3-CH", "name": "Credential Hardening (Credential Guard / LSASS PPL)"},
+        {"id": "D3-CS", "name": "Credential Scrubbing & Short-Lived Tokens"},
+    ),
+    "T1490": (
+        {"id": "D3-BKP", "name": "Immutable Off-Host Backups & Recovery Verification"},
+        {"id": "D3-HBPI", "name": "EDR Tamper & Shadow Copy Deletion Prevention"},
+    ),
+    "T1485": (
+        {"id": "D3-BKP", "name": "Air-Gapped / Object-Lock Immutable Backups"},
+        {"id": "D3-DAC", "name": "Destructive API & Delete-Permission Guardrails"},
+    ),
+    "T1087": (
+        {"id": "D3-UAB", "name": "Account Enumeration & LDAP Query Anomaly Detection"},
+        {"id": "D3-LPM", "name": "Directory Read-Access Scoped Least Privilege"},
+    ),
+    "T1526": (
+        {"id": "D3-LPM", "name": "Cloud Control-Plane Discovery API Least Privilege"},
+        {"id": "D3-UAB", "name": "CloudTrail Recon Burst Analytics"},
+    ),
+    "T1595": (
+        {"id": "D3-ITF", "name": "Edge Rate Limiting & Active Scanner Blocking"},
+        {"id": "D3-DECOY", "name": "Network Decoy / Honeypot Reconnaissance Detection"},
+    ),
+    "T1213": (
+        {"id": "D3-DAC", "name": "Repository & Wiki Access Control"},
+        {"id": "D3-DLP", "name": "Bulk Data Access & Download Rate Alerts"},
+    ),
+    "T1648": (
+        {"id": "D3-LPM", "name": "Serverless Execution Role Least Privilege"},
+        {"id": "D3-CI", "name": "Function Integrity & Invocation Guardrails"},
+    ),
+}
+
+_MITRE_TACTIC_IDS: dict[str, str] = {
+    "Reconnaissance": "TA0043",
+    "Resource Development": "TA0042",
+    "Initial Access": "TA0001",
+    "Execution": "TA0002",
+    "Persistence": "TA0003",
+    "Privilege Escalation": "TA0004",
+    "Defense Evasion": "TA0005",
+    "Credential Access": "TA0006",
+    "Discovery": "TA0007",
+    "Lateral Movement": "TA0008",
+    "Collection": "TA0009",
+    "Command and Control": "TA0011",
+    "Exfiltration": "TA0010",
+    "Impact": "TA0040",
 }
 
 _CYBER_KILL_CHAIN_STAGES: tuple[tuple[str, str, frozenset[str]], ...] = (
@@ -165,8 +246,11 @@ def _compute_blast_radius_and_depth(spec: ArchitectureSpec) -> tuple[list[dict[s
             adj.setdefault(e.source, []).append(e.target)
             src_c = comp_by_id[e.source]
             dst_c = comp_by_id[e.target]
-            if (src_c.type == AssetType.WORKSTATION and dst_c.type == AssetType.EMAIL_GATEWAY) or (
-                src_c.type == AssetType.KUBERNETES and dst_c.type == AssetType.CONTAINER_REGISTRY
+            if (
+                (src_c.type == AssetType.WORKSTATION and dst_c.type == AssetType.EMAIL_GATEWAY)
+                or (src_c.type == AssetType.KUBERNETES and dst_c.type == AssetType.CONTAINER_REGISTRY)
+                or (src_c.type == AssetType.WORKSTATION and dst_c.type in (AssetType.ACTIVE_DIRECTORY, AssetType.IDP_SSO, AssetType.EDR))
+                or (src_c.type == AssetType.CICD and dst_c.type == AssetType.GIT_REPO)
             ):
                 adj.setdefault(e.target, []).append(e.source)
 
@@ -257,12 +341,20 @@ def analyze_topology_threat_model(spec: ArchitectureSpec) -> dict[str, Any]:
         src_role = DFD_ROLE_BY_ASSET.get(src.type, "process")
         dst_role = DFD_ROLE_BY_ASSET.get(dst.type, "process")
         level_jump = dst_lvl - src_lvl
-        mediated = (
-            src_role in ("pep", "pdp")
-            or dst_role in ("pep", "pdp")
-            or e.edge_type == "identity_trust"
-            or level_jump <= 1
-        )
+        downward_egress = src_lvl >= 3 and dst.zone == NetworkZone.INTERNET and (src_lvl - dst_lvl) >= 2
+        if downward_egress:
+            mediated = (
+                src_role in ("pep", "pdp")
+                or dst_role in ("pep", "pdp")
+                or e.edge_type == "identity_trust"
+            )
+        else:
+            mediated = (
+                src_role in ("pep", "pdp")
+                or dst_role in ("pep", "pdp")
+                or e.edge_type == "identity_trust"
+                or level_jump <= 1
+            )
         if e.edge_type == "identity_trust":
             stride_tags = ["S", "E"]
         elif dst_role == "data_store":
@@ -283,12 +375,16 @@ def analyze_topology_threat_model(spec: ArchitectureSpec) -> dict[str, Any]:
             "stride": stride_tags,
         }
         boundary_crossings.append(crossing)
-        if not mediated and level_jump >= 2:
+        if not mediated and (level_jump >= 2 or downward_egress):
             unmediated_crossings.append(crossing)
 
     types_present = {c.type for c in spec.components}
     has_pep = dfd_counts["pep"] > 0
-    has_pdp = dfd_counts["pdp"] > 0
+    # Zero-Trust PDP credit requires an identity/policy engine (NOT passive SIEM)
+    has_pdp = any(
+        c.type in (AssetType.IDP_SSO, AssetType.IAM, AssetType.ACTIVE_DIRECTORY)
+        for c in spec.components
+    )
     has_siem = AssetType.SIEM in types_present
     siem_ids = {c.id for c in spec.components if c.type == AssetType.SIEM}
     siem_fed = any(e.target in siem_ids for e in spec.edges) if siem_ids else False
@@ -347,12 +443,29 @@ def analyze_topology_threat_model(spec: ArchitectureSpec) -> dict[str, Any]:
     blast_radius_top, cj_min_hops, depth_violations = _compute_blast_radius_and_depth(spec)
     stride_covered = sum(1 for v in stride_status.values() if v["covered"])
 
+    _weak_meta_flags = (
+        "imds_v1",
+        "mfa_disabled",
+        "public_bucket",
+        "ssh_password_auth",
+        "overprivileged_irsa",
+        "unencrypted_exports",
+    )
+    posture_gap_count = 0
+    for c in spec.components:
+        seen_gaps = {str(v).lower() for v in c.vulnerabilities}
+        cmeta = c.metadata or {}
+        for wf in _weak_meta_flags:
+            if cmeta.get(wf) is True:
+                seen_gaps.add(wf)
+        posture_gap_count += len(seen_gaps)
     zt_score = 0
     zt_score += 25 if has_pep else 0
     zt_score += 25 if (has_pdp and has_trust_edges) else (12 if has_pdp else 0)
     zt_score += 20 if (has_siem and siem_fed) else (8 if has_siem else 0)
     zt_score += 15 if (not public_data_stores and not data_store_direct_dmz) else 0
     zt_score += 15 if not unmediated_crossings else max(0, 15 - 5 * len(unmediated_crossings))
+    zt_score -= min(20, 4 * posture_gap_count)
     zt_score = max(0, min(100, zt_score))
 
     recommendations: list[str] = []
@@ -789,7 +902,8 @@ def analyze_scenario_threat_frameworks(
             "created": now_iso,
             "modified": now_iso,
             "name": f"Step {idx}: {st.event_type}",
-            "tactic_id": st.mitre_tactic,
+            "tactic_id": _MITRE_TACTIC_IDS.get(st.mitre_tactic, st.mitre_tactic),
+            "tactic_ref": st.mitre_tactic,
             "technique_id": st.mitre_technique,
             "description": st.movement_vector or st.action,
             "asset_refs": [asset_id],
@@ -842,11 +956,21 @@ def analyze_scenario_threat_frameworks(
         "start_refs": [action_ids[0]] if action_ids else [],
         "extensions": af_ext_meta,
     }
+    identity_id = f"identity--{uuid.uuid5(uuid.NAMESPACE_DNS, 'archsim:identity')}"
+    identity_obj = {
+        "type": "identity",
+        "spec_version": "2.1",
+        "id": identity_id,
+        "created": now_iso,
+        "modified": now_iso,
+        "name": "ArchSim",
+        "identity_class": "system",
+    }
     ext_def_obj = {
         "type": "extension-definition",
         "spec_version": "2.1",
         "id": af_ext_id,
-        "created_by_ref": f"identity--{uuid.uuid5(uuid.NAMESPACE_DNS, 'archsim:identity')}",
+        "created_by_ref": identity_id,
         "created": now_iso,
         "modified": now_iso,
         "name": "Attack Flow",
@@ -859,7 +983,7 @@ def analyze_scenario_threat_frameworks(
         "type": "bundle",
         "id": f"bundle--{uuid.uuid5(uuid.NAMESPACE_DNS, f'archsim:bundle:{scenario.id}')}",
         "spec_version": "2.1",
-        "objects": [flow_root, *deduped_objects, ext_def_obj],
+        "objects": [flow_root, *deduped_objects, identity_obj, ext_def_obj],
     }
 
     return {

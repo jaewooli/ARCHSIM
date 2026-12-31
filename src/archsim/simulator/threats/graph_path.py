@@ -164,12 +164,14 @@ def find_attack_paths(
 
     for start in entrypoints:
         queue: deque[list[tuple[InfraComponent, InfraEdge | None]]] = deque([[(start, None)]])
-        visited_states: set[str] = {start.id}
         per_start_found = 0
-        while queue and per_start_found < max_per_start and len(discovered) < max_total:
+        expansions = 0
+        max_expansions = 120
+        while queue and per_start_found < max_per_start and len(discovered) < max_total and expansions < max_expansions:
             path = queue.popleft()
+            expansions += 1
             curr_comp = path[-1][0]
-            if len(path) >= 2 and curr_comp.type in _HIGH_VALUE_GOALS:
+            if len(path) >= 2 and curr_comp.type in _HIGH_VALUE_GOALS and any(p[0].log_sources for p in path):
                 key = tuple(p[0].id for p in path)
                 if key not in seen_tuples:
                     seen_tuples.add(key)
@@ -181,11 +183,10 @@ def find_attack_paths(
                 continue
             for nxt_id, edge in adj.get(curr_comp.id, []):
                 nxt = topo.by_id.get(nxt_id)
-                if nxt is None or not nxt.log_sources or nxt.id in visited_states:
+                if nxt is None:
                     continue
                 if any(p[0].id == nxt.id for p in path):
                     continue
-                visited_states.add(nxt.id)
                 queue.append([*path, (nxt, edge)])
 
     def _path_rank(path: list[tuple[InfraComponent, InfraEdge | None]]) -> tuple[int, int, int, int]:

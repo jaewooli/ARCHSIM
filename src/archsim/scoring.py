@@ -158,12 +158,17 @@ def score_scenario_candidate(
                 real_edge_hops += 1
         unique_ratio = len(set(targeted)) / min(len(targeted), 4)
         unique_ratio = min(1.0, unique_ratio)
-        # Allow 1 local same-node step (vertical privesc); penalize extra repeats
+        # Allow 1 local same-node step (vertical privesc); penalize extra repeats + ping-pong revisits
+        revisit_count = max(0, len(targeted) - len(set(targeted)) - same_node_repeats)
         excess_stalls = max(0, same_node_repeats - 1)
         cross_ratio = real_edge_hops / max(1, hop_total - min(1, same_node_repeats))
-        stall_penalty = min(0.6, excess_stalls * 0.25)
+        stall_penalty = min(0.6, excess_stalls * 0.25 + revisit_count * 0.15)
         path_ratio = max(0.0, min(1.0, (0.65 * cross_ratio + 0.35 * unique_ratio) - stall_penalty))
-        path_exp = f"real edge hops {real_edge_hops}/{hop_total}, unique {len(set(targeted))}, stalls {same_node_repeats}"
+        path_exp = (
+            f"real edge hops {real_edge_hops}/{hop_total}, unique {len(set(targeted))}, "
+            f"stalls {same_node_repeats}"
+            + (f", revisits {revisit_count}" if revisit_count else "")
+        )
     else:
         path_ratio = 0.85 if targeted else 0.4
         path_exp = f"single-target step ({len(targeted)} asset)"
@@ -185,18 +190,31 @@ def score_scenario_candidate(
     )
 
     # Axis 3: Movement Vector Specificity (explicit source -> target + vertical/horizontal vector)
+    use_raw = raw_steps is not None and len(raw_steps) == len(steps)
     vec_hits = 0.0
-    for s in steps:
-        has_mtype = bool(getattr(s, "movement_type", None))
-        has_vec = len(str(getattr(s, "movement_vector", "") or "").strip()) >= 4
-        has_src = bool(getattr(s, "source_component", None))
-        vec_hits += (1.0 if has_mtype else 0.0) * 0.35 + (1.0 if has_vec else 0.0) * 0.40 + (1.0 if has_src else 0.0) * 0.25
+    for idx_v, s in enumerate(steps):
+        raw_v = raw_steps[idx_v] if use_raw and raw_steps is not None else s
+        has_mtype = bool(getattr(raw_v, "movement_type", None))
+        has_vec = len(str(getattr(raw_v, "movement_vector", "") or "").strip()) >= 4
+        has_src = bool(getattr(raw_v, "source_component", None))
+        raw_score = (1.0 if has_mtype else 0.0) * 0.35 + (1.0 if has_vec else 0.0) * 0.40 + (1.0 if has_src else 0.0) * 0.25
+        if use_raw and raw_score < 1.0:
+            # Small partial credit when auto-healing filled missing movement annotations
+            h_mtype = bool(getattr(s, "movement_type", None))
+            h_vec = len(str(getattr(s, "movement_vector", "") or "").strip()) >= 4
+            h_src = bool(getattr(s, "source_component", None))
+            healed_extra = (
+                (0.10 if (h_mtype and not has_mtype) else 0.0)
+                + (0.10 if (h_vec and not has_vec) else 0.0)
+                + (0.05 if (h_src and not has_src) else 0.0)
+            )
+            raw_score = min(1.0, raw_score + healed_extra)
+        vec_hits += raw_score
     vec_ratio = min(1.0, vec_hits / n_steps)
     vec_exp = f"movement/vector completeness {round(vec_ratio * 100)}% ({n_steps} steps)"
 
     # Axis 4: 60-Second SOC Triage Context & Correlation Bursts
     comp_by_id = {c.id: c for c in spec.components}
-    use_raw = raw_steps is not None and len(raw_steps) == len(steps)
     healed_fills = 0
     triage_sum = 0.0
     for idx_s, s in enumerate(steps):
@@ -264,6 +282,13 @@ def score_scenario_candidate(
                 "pod_name",
                 "object_key",
                 "evasion_technique",
+                "sql_statement",
+                "database",
+                "query_name",
+                "file_path",
+                "process_name",
+                "attachment",
+                "api_operation",
             )
         ):
             score_s += 0.25
@@ -282,8 +307,12 @@ def score_scenario_candidate(
 
     # Axis 5: Crown Jewel Objective & Prompt Alignment
     cj_ids = {c.id for c in spec.components if c.criticality == "tier0_crown_jewel"}
-    hits_cj = any(tid in cj_ids for tid in targeted)
-    p_tokens = {tok for tok in re.findall(r"[a-z0-9가-힣ぁ-んァ-ヶ一-龯]{2,}", prompt.lower())} if prompt.strip() else set()
+    hits_cj = any(
+        (s.target_component in cj_ids and s.outcome not in ("blocked", "failure"))
+        for s in steps
+    )
+    cleaned_prompt = re.sub(r"\[[^\]]+\][^\n]*", "", prompt or "")
+    p_tokens = {tok for tok in re.findall(r"[a-z0-9가-힣ぁ-んァ-ヶ一-龯]{2,}", cleaned_prompt.lower())} if cleaned_prompt.strip() else set()
     if p_tokens:
         sc_blob = (
             f"{scenario.id} {scenario.name} {scenario.description} "
@@ -470,6 +499,7 @@ def apply_llm_judge_to_scores(
     llm_client: LLMClient | None = None,
     use_llm: bool = True,
     lang: str = "en",
+    prompt: str = "",
 ) -> None:
     """Stage 3 (Optional): Single-call LLM-as-a-Judge (70% weight) on Hard-Gate survivors."""
     if not use_llm or len(candidates_for_judge) < 1:
@@ -494,8 +524,11 @@ def apply_llm_judge_to_scores(
         if lang == "ko"
         else ""
     )
+    selected_comps = spec.components[:30]
+    selected_ids = {c.id for c in selected_comps}
     payload = {
         "architecture": spec.name,
+        "user_prompt": prompt.strip()[:400] if prompt else "",
         "components": [
             {
                 "id": c.id,
@@ -503,15 +536,18 @@ def apply_llm_judge_to_scores(
                 "zone": c.zone.value,
                 "exposure": c.exposure,
                 "criticality": c.criticality,
+                "ip_address": c.ip_address,
                 "vulnerabilities": list(c.vulnerabilities),
+                "metadata": dict(c.metadata),
                 "log_sources": [ls.value for ls in c.log_sources],
             }
-            for c in spec.components[:25]
+            for c in selected_comps
         ],
         "edges": [
-            f"{e.source} -> {e.target} [{e.protocol}, {e.edge_type}]"
-            for e in spec.edges[:40]
-        ],
+            f"{e.source} -> {e.target} [{e.protocol}, {e.edge_type}, ports={list(e.allowed_ports)}]"
+            for e in spec.edges
+            if e.source in selected_ids and e.target in selected_ids
+        ][:50],
         "candidates": survivors,
     }
     try:

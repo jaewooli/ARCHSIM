@@ -1,4 +1,4 @@
-# archsim (`v1.2.0`)
+# archsim (`v1.3.0`)
 
 **Infrastructure-Driven Mock Security Actor Predictor, Real-Time Wazuh Virtual Agent Fleet & Multi-Format Security Telemetry Simulator**
 
@@ -28,7 +28,7 @@ ArchSim lets you practice real **Wazuh SIEM/SOC detection, triage, and Active Re
 
 ```mermaid
 flowchart LR
-  subgraph ARCHSIM["ArchSim (v1.2.0)"]
+  subgraph ARCHSIM["ArchSim (v1.3.0)"]
     TP["LLM TelemetryPlan\n(URIs, SQL, Procs, Cloud, Episodes, Payloads)"]
     ENG["Live Engine\n(per-agent logs/min + Attack Injection + Gray-Area)"]
     OA["OS Host Virtual Agents\n(#001..#N Servers & PCs)"]
@@ -247,7 +247,7 @@ Common generation flags: `--input-format`, `--scale`, `--total-actors`, `--multi
 | Method & Path | Description |
 | :--- | :--- |
 | `GET /` | Interactive ArchSim SOC Studio Web Dashboard |
-| `GET /health` | Health, release version (`1.2.0`), and LLM configuration status |
+| `GET /health` | Health, release version (`1.3.0`), and LLM configuration status |
 | `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
 | `GET /api/v1/examples` | Built-in example topologies (YAML, Terraform, K8s, Korean NL) |
 | `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |

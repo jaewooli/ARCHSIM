@@ -34,6 +34,7 @@ from archsim.models import ArchitectureSpec, AssetType, NetworkZone, ScaleConfig
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.natural_language import (
+    apply_cloud_and_solutions_overrides,
     apply_security_posture,
     apply_topology_generation_options,
     generate_topology_with_harness,
@@ -41,10 +42,11 @@ from archsim.parsers.natural_language import (
 )
 from archsim.predictor import predict_actors
 from archsim.rules_gen import evaluate_scenario_detection_coverage
-from archsim.scoring import apply_llm_judge_to_scores, score_simulation_candidate
+from archsim.scoring import apply_llm_judge_to_scores, score_scenario_candidate, score_simulation_candidate
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
+    _infer_missing_movement_fields,
     generate_custom_scenario_from_prompt,
     generate_scenarios_best_of_n,
     load_custom_scenarios_yaml,
@@ -55,7 +57,7 @@ from archsim.threat_model import (
     build_attack_tree,
     simulate_attack_defense_what_if,
 )
-from archsim.verifier import VerificationReport, verify_attack_events, verify_topology
+from archsim.verifier import VerificationReport, verify_attack_events, verify_custom_scenario, verify_topology
 
 app = FastAPI(
     title="archsim — Infrastructure Security Actor & Telemetry Engine",
@@ -245,6 +247,7 @@ class ScenarioCompileRequest(BaseModel):
     use_llm: bool = True
     strict_llm: bool = False
     lang: str = Field(default="en", max_length=8)
+    normalize_steps: bool = False
 
 
 def _resolve_custom_scenarios(
@@ -454,7 +457,7 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
             "",
             spec.description,
         ).strip() or req.prompt.strip()[:160]
-    if not _has_llm:
+    if spec.source_format != "natural_language_llm":
         spec = apply_topology_generation_options(
             spec,
             scale_preset=req.scale_preset,
@@ -469,6 +472,12 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
     else:
         if req.blueprint:
             spec = merge_missing_blueprint_anchors(spec, req.blueprint)
+        if (req.cloud_env and req.cloud_env != "auto") or (req.solutions and req.solutions.strip()):
+            spec = apply_cloud_and_solutions_overrides(
+                spec,
+                cloud_env=req.cloud_env,
+                solutions=req.solutions,
+            )
         if req.security_posture:
             spec = apply_security_posture(spec, req.security_posture)
         if req.arch_pattern == "onprem_3tier":
@@ -479,7 +488,7 @@ def api_generate_topology(req: TopologyGenerateRequest) -> dict[str, Any]:
 
     prev_attempts = topo_report.repair_attempts
     prev_repairs = list(topo_report.repairs)
-    topo_report = verify_topology(spec)
+    topo_report = verify_topology(spec, user_prompt=req.prompt)
     topo_report.repair_attempts = prev_attempts
     topo_report.repairs = prev_repairs
 
@@ -776,7 +785,17 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
     ranked_candidates: list[dict[str, Any]] = []
     try:
         if req.yaml_content:
-            compiled.update(load_custom_scenarios_yaml(req.yaml_content))
+            loaded_yaml = load_custom_scenarios_yaml(req.yaml_content)
+            if req.normalize_steps:
+                for sid, sc_item in list(loaded_yaml.items()):
+                    loaded_yaml[sid] = sc_item.model_copy(
+                        update={
+                            "steps": _infer_missing_movement_fields(
+                                sc_item.steps, spec, actor_category=sc_item.actor_category
+                            )
+                        }
+                    )
+            compiled.update(loaded_yaml)
         if req.prompt or req.threat_group or req.attack_path_hops:
             sc_prompt_text = (req.prompt or "").strip()
             if not sc_prompt_text:
@@ -840,6 +859,11 @@ def api_compile_scenarios(req: ScenarioCompileRequest) -> dict[str, Any]:
         "scenarios": scenarios_dumped,
         "yaml": yaml_text,
     }
+    if compiled and prompt_report is None:
+        first_sc = next(iter(compiled.values()))
+        prompt_report = verify_custom_scenario(first_sc, spec)
+        det_score = score_scenario_candidate(first_sc, spec, prompt_report, prompt=req.prompt or "")
+        out["best_score"] = det_score.model_dump(mode="json")
     if prompt_report is not None:
         out["verification"] = prompt_report.model_dump(mode="json")
     if ranked_candidates:

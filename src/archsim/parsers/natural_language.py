@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 from archsim.catalog import ASSET_CATALOG
 from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
@@ -105,8 +106,20 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "k8s_cluster",
         "Kubernetes Cluster",
         "aws_eks",
-        (r"\beks\b", r"\baks\b", r"\bgke\b", r"\bk8s\b", r"kubernetes", r"쿠버네티스"),
-        {"eks": "aws_eks", "aks": "azure_aks", "gke": "gcp_gke"},
+        (
+            r"\beks\b",
+            r"\baks\b",
+            r"\bgke\b",
+            r"\bk8s\b",
+            r"kubernetes",
+            r"쿠버네티스",
+            r"\brag\b",
+            r"\bllm\b",
+            r"\bvllm\b",
+            r"langchain",
+            r"openai",
+        ),
+        {"eks": "aws_eks", "aks": "azure_aks", "gke": "gcp_gke", "vllm": "vllm", "openai": "openai_gateway"},
     ),
     NLPatternRule(
         AssetType.MICROSERVICE,
@@ -121,8 +134,21 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "app_vm_servers",
         "Linux / Windows Application Servers",
         "linux_ec2",
-        (r"\bec2\b", r"\bvm\b", r"가상\s*서버", r"리눅스\s*서버", r"온프레미스\s*서버", r"내부\s*서버"),
-        {"ec2": "aws_ec2", "vmware": "vmware"},
+        (
+            r"\bec2\b",
+            r"\bvm\b",
+            r"가상\s*서버",
+            r"리눅스\s*서버",
+            r"온프레미스\s*서버",
+            r"내부\s*서버",
+            r"\bscada\b",
+            r"\bplc\b",
+            r"\bics\b",
+            r"ot\s*망",
+            r"제어망",
+            r"modbus",
+        ),
+        {"ec2": "aws_ec2", "vmware": "vmware", "scada": "siemens_scada", "plc": "siemens_plc", "modbus": "ics_modbus"},
     ),
     NLPatternRule(
         AssetType.SERVERLESS,
@@ -222,8 +248,31 @@ NL_RULES: tuple[NLPatternRule, ...] = (
         "primary_db",
         "Relational / Transactional Database",
         "postgresql",
-        (r"\brds\b", r"\bdb\b", r"데이터베이스", r"postgres", r"mysql", r"aurora", r"oracle", r"mariadb", r"mongodb", r"database"),
-        {"rds": "aws_rds", "aurora": "aws_aurora", "postgres": "postgresql", "mysql": "mysql", "oracle": "oracle_db"},
+        (
+            r"\brds\b",
+            r"\bdb\b",
+            r"데이터베이스",
+            r"postgres",
+            r"mysql",
+            r"aurora",
+            r"oracle",
+            r"mariadb",
+            r"mongodb",
+            r"database",
+            r"vector\s*db",
+            r"벡터\s*db",
+            r"pinecone",
+            r"pgvector",
+        ),
+        {
+            "rds": "aws_rds",
+            "aurora": "aws_aurora",
+            "postgres": "postgresql",
+            "mysql": "mysql",
+            "oracle": "oracle_db",
+            "pinecone": "pinecone",
+            "pgvector": "pgvector",
+        },
     ),
     NLPatternRule(
         AssetType.OBJECT_STORAGE,
@@ -298,7 +347,7 @@ def build_nl_architecture_system_prompt() -> str:
         '      "exposure": "public" | "internal" | "restricted",\n'
         '      "criticality": "tier0_crown_jewel" | "tier1_critical" | "tier2_standard",\n'
         '      "vulnerabilities": [string],\n'
-        '      "metadata": {string: boolean | string},\n'
+        '      "metadata": {string: boolean | string | [string]},\n'
         '      "tags": {string: string}\n'
         "    }\n"
         "  ],\n"
@@ -375,6 +424,8 @@ def parse_natural_language_with_llm(
     text: str,
     llm_client: LLMClient,
     name: str | None = None,
+    *,
+    exclusion_prompt: str | None = None,
 ) -> ArchitectureSpec:
     """Parse natural language architecture description using an LLM structured JSON output."""
     raw = llm_client.complete_json(build_nl_architecture_system_prompt(), text)
@@ -455,8 +506,15 @@ def parse_natural_language_with_llm(
             if isinstance(ce.get("allowed_ports"), list):
                 ports: list[int] = []
                 for p in ce["allowed_ports"]:
-                    if isinstance(p, int) and 1 <= p <= 65535 and p not in ports:
-                        ports.append(p)
+                    if isinstance(p, bool):
+                        continue
+                    p_int: int | None = None
+                    if isinstance(p, int):
+                        p_int = p
+                    elif isinstance(p, str) and p.strip().isdigit():
+                        p_int = int(p.strip())
+                    if p_int is not None and 1 <= p_int <= 65535 and p_int not in ports:
+                        ports.append(p_int)
                 ce["allowed_ports"] = ports
             clean_edges.append(ce)
         sanitized["edges"] = clean_edges
@@ -466,7 +524,7 @@ def parse_natural_language_with_llm(
         if not isinstance(comp_item.get("metadata"), dict):
             comp_item["metadata"] = {}
 
-    excluded_types = extract_excluded_asset_types(text)
+    excluded_types = extract_excluded_asset_types(exclusion_prompt if exclusion_prompt is not None else text)
     spec = parse_topology_dict(
         sanitized,
         source_format="natural_language_llm",
@@ -611,49 +669,93 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
                     existing_types.add(atype)
                 break
 
+    # Auto-place sole web_app in DMZ (public) when there is no perimeter ingress tier
+    _ingress_types = {
+        AssetType.WAF,
+        AssetType.CDN,
+        AssetType.LOAD_BALANCER,
+        AssetType.API_GATEWAY,
+        AssetType.FIREWALL,
+    }
+    if not any(c.type in _ingress_types for c in components):
+        for c in components:
+            if c.type == AssetType.WEB_APP:
+                c.zone = NetworkZone.DMZ
+                c.exposure = "public"
+
     edges: list[InfraEdge] = []
     by_type = {c.type: c.id for c in components}
-    tier_pairs: list[tuple[AssetType, AssetType, str, list[int]]] = [
-        (AssetType.CDN, AssetType.WAF, "https", [443]),
-        (AssetType.FIREWALL, AssetType.WAF, "https", [443]),
-        (AssetType.FIREWALL, AssetType.LOAD_BALANCER, "https", [443]),
-        (AssetType.WAF, AssetType.LOAD_BALANCER, "https", [443]),
-        (AssetType.WAF, AssetType.API_GATEWAY, "https", [443]),
-        (AssetType.WAF, AssetType.WEB_APP, "https", [443]),
-        (AssetType.LOAD_BALANCER, AssetType.WEB_APP, "https", [443, 80]),
-        (AssetType.LOAD_BALANCER, AssetType.KUBERNETES, "https", [443, 8443]),
-        (AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, "https", [443]),
-        (AssetType.API_GATEWAY, AssetType.MICROSERVICE, "https", [8080, 443]),
-        (AssetType.API_GATEWAY, AssetType.SERVERLESS, "https", [443]),
-        (AssetType.WEB_APP, AssetType.MICROSERVICE, "http", [8080]),
-        (AssetType.WEB_APP, AssetType.DATABASE, "tcp", [5432]),
-        (AssetType.WEB_APP, AssetType.CACHE, "tcp", [6379]),
-        (AssetType.WEB_APP, AssetType.OBJECT_STORAGE, "https", [443]),
-        (AssetType.MICROSERVICE, AssetType.DATABASE, "tcp", [5432]),
-        (AssetType.MICROSERVICE, AssetType.CACHE, "tcp", [6379]),
-        (AssetType.MICROSERVICE, AssetType.OBJECT_STORAGE, "https", [443]),
-        (AssetType.MICROSERVICE, AssetType.SECRETS_MANAGER, "https", [8200, 443]),
-        (AssetType.KUBERNETES, AssetType.DATABASE, "tcp", [5432]),
-        (AssetType.KUBERNETES, AssetType.CACHE, "tcp", [6379]),
-        (AssetType.KUBERNETES, AssetType.OBJECT_STORAGE, "https", [443]),
-        (AssetType.KUBERNETES, AssetType.SECRETS_MANAGER, "https", [8200, 443]),
-        (AssetType.VM_SERVER, AssetType.DATABASE, "tcp", [5432]),
-        (AssetType.WORKSTATION, AssetType.EDR, "tls", [443]),
-        (AssetType.WORKSTATION, AssetType.IDP_SSO, "https", [443]),
-        (AssetType.WORKSTATION, AssetType.VPN, "ipsec", [1194, 443]),
-        (AssetType.WORKSTATION, AssetType.ACTIVE_DIRECTORY, "ldap", [389, 636]),
-        (AssetType.VPN, AssetType.BASTION, "ssh", [22]),
-        (AssetType.BASTION, AssetType.KUBERNETES, "https", [443]),
-        (AssetType.BASTION, AssetType.VM_SERVER, "ssh", [22]),
-        (AssetType.GIT_REPO, AssetType.CICD, "https", [443]),
-        (AssetType.CICD, AssetType.CONTAINER_REGISTRY, "https", [443]),
-        (AssetType.CICD, AssetType.KUBERNETES, "https", [6443, 443]),
-        (AssetType.EDR, AssetType.SIEM, "tls", [1514, 443]),
-        (AssetType.WAF, AssetType.SIEM, "syslog", [514]),
+    tier_pairs: list[tuple[AssetType, AssetType, str, list[int], Literal["network", "identity_trust"]]] = [
+        (AssetType.CDN, AssetType.WAF, "https", [443], "network"),
+        (AssetType.FIREWALL, AssetType.WAF, "https", [443], "network"),
+        (AssetType.FIREWALL, AssetType.LOAD_BALANCER, "https", [443], "network"),
+        (AssetType.WAF, AssetType.LOAD_BALANCER, "https", [443], "network"),
+        (AssetType.WAF, AssetType.API_GATEWAY, "https", [443], "network"),
+        (AssetType.WAF, AssetType.WEB_APP, "https", [443], "network"),
+        (AssetType.LOAD_BALANCER, AssetType.WEB_APP, "https", [443, 80], "network"),
+        (AssetType.LOAD_BALANCER, AssetType.KUBERNETES, "https", [443, 8443], "network"),
+        (AssetType.LOAD_BALANCER, AssetType.API_GATEWAY, "https", [443], "network"),
+        (AssetType.API_GATEWAY, AssetType.MICROSERVICE, "https", [8080, 443], "network"),
+        (AssetType.API_GATEWAY, AssetType.SERVERLESS, "https", [443], "network"),
+        (AssetType.WEB_APP, AssetType.MICROSERVICE, "http", [8080], "network"),
+        (AssetType.WEB_APP, AssetType.DATABASE, "tcp", [5432], "network"),
+        (AssetType.WEB_APP, AssetType.CACHE, "tcp", [6379], "network"),
+        (AssetType.WEB_APP, AssetType.OBJECT_STORAGE, "https", [443], "network"),
+        (AssetType.MICROSERVICE, AssetType.DATABASE, "tcp", [5432], "network"),
+        (AssetType.MICROSERVICE, AssetType.CACHE, "tcp", [6379], "network"),
+        (AssetType.MICROSERVICE, AssetType.OBJECT_STORAGE, "https", [443], "network"),
+        (AssetType.MICROSERVICE, AssetType.SECRETS_MANAGER, "https", [8200, 443], "network"),
+        (AssetType.KUBERNETES, AssetType.DATABASE, "tcp", [5432], "network"),
+        (AssetType.KUBERNETES, AssetType.CACHE, "tcp", [6379], "network"),
+        (AssetType.KUBERNETES, AssetType.OBJECT_STORAGE, "https", [443], "network"),
+        (AssetType.KUBERNETES, AssetType.SECRETS_MANAGER, "https", [8200, 443], "network"),
+        (AssetType.VM_SERVER, AssetType.DATABASE, "tcp", [5432], "network"),
+        (AssetType.WORKSTATION, AssetType.EDR, "tls", [443], "network"),
+        (AssetType.WORKSTATION, AssetType.IDP_SSO, "https", [443], "network"),
+        (AssetType.WORKSTATION, AssetType.VPN, "ipsec", [1194, 443], "network"),
+        (AssetType.WORKSTATION, AssetType.ACTIVE_DIRECTORY, "kerberos/ldap", [88, 389, 636], "identity_trust"),
+        (AssetType.VPN, AssetType.BASTION, "ssh", [22], "network"),
+        (AssetType.BASTION, AssetType.KUBERNETES, "https", [443], "network"),
+        (AssetType.BASTION, AssetType.VM_SERVER, "ssh", [22], "network"),
+        (AssetType.GIT_REPO, AssetType.CICD, "https", [443], "network"),
+        (AssetType.CICD, AssetType.CONTAINER_REGISTRY, "https", [443], "network"),
+        (AssetType.CICD, AssetType.KUBERNETES, "https", [6443, 443], "network"),
+        (AssetType.KUBERNETES, AssetType.IAM, "irsa/oidc", [443], "identity_trust"),
+        (AssetType.IDP_SSO, AssetType.IAM, "saml/oidc", [443], "identity_trust"),
+        (AssetType.CICD, AssetType.IAM, "oidc", [443], "identity_trust"),
+        (AssetType.SERVERLESS, AssetType.IAM, "oidc", [443], "identity_trust"),
+        (AssetType.IAM, AssetType.OBJECT_STORAGE, "iam-policy/https", [443], "identity_trust"),
+        (AssetType.IAM, AssetType.SECRETS_MANAGER, "iam-policy/https", [443], "identity_trust"),
+        (AssetType.EDR, AssetType.SIEM, "tls", [1514, 443], "network"),
+        (AssetType.WAF, AssetType.SIEM, "syslog", [514], "network"),
+        (AssetType.KUBERNETES, AssetType.SIEM, "https", [1514], "network"),
+        (AssetType.WEB_APP, AssetType.SIEM, "https", [1514], "network"),
+        (AssetType.ACTIVE_DIRECTORY, AssetType.SIEM, "syslog", [514], "network"),
     ]
-    for src_t, dst_t, proto, ports in tier_pairs:
+    for src_t, dst_t, proto, ports, etype in tier_pairs:
         if src_t in by_type and dst_t in by_type:
-            edges.append(InfraEdge(source=by_type[src_t], target=by_type[dst_t], protocol=proto, allowed_ports=ports))
+            edges.append(
+                InfraEdge(
+                    source=by_type[src_t],
+                    target=by_type[dst_t],
+                    protocol=proto,
+                    edge_type=etype,
+                    allowed_ports=ports,
+                )
+            )
+
+    # Mark primary crown-jewel assets when criticality is unset
+    _cj_types = (
+        AssetType.DATABASE,
+        AssetType.SECRETS_MANAGER,
+        AssetType.IDP_SSO,
+        AssetType.ACTIVE_DIRECTORY,
+        AssetType.DATA_WAREHOUSE,
+        AssetType.IAM,
+    )
+    for c in components:
+        if c.type in _cj_types and not c.criticality:
+            c.criticality = "tier0_crown_jewel"
 
     # Extract CVEs, misconfigurations, and crown jewel hints from NL text
     cves = sorted({m.group(0).upper() for m in re.finditer(r"\bCVE-\d{4}-\d{4,7}\b", text, re.IGNORECASE)})
@@ -680,6 +782,12 @@ def _parse_natural_language_rules(text: str, name: str = "Natural Language Archi
                 c.metadata["mfa_enforced"] = False
                 if "mfa_disabled" not in c.vulnerabilities:
                     c.vulnerabilities.append("mfa_disabled")
+    if re.search(r"ssh\s*(?:password|패스워드|비밀번호)\s*(?:auth|인증|허용|enabled)?", lowered):
+        for c in components:
+            if c.type in (AssetType.BASTION, AssetType.VM_SERVER):
+                c.metadata["ssh_password_auth"] = True
+                if "ssh_password_auth" not in c.vulnerabilities:
+                    c.vulnerabilities.append("ssh_password_auth")
     if re.search(r"(?:public|퍼블릭|공개)\s*(?:s3|bucket|버킷|스토리지)", lowered):
         for c in components:
             if c.type == AssetType.OBJECT_STORAGE:
@@ -786,7 +894,10 @@ def _audit_topology_quality(spec: ArchitectureSpec) -> list[str]:
 
     trust_edges = [e for e in spec.edges if e.edge_type == "identity_trust"]
     if by_type.get(AssetType.IAM) and (
-        by_type.get(AssetType.KUBERNETES) or by_type.get(AssetType.IDP_SSO) or by_type.get(AssetType.CICD)
+        by_type.get(AssetType.KUBERNETES)
+        or by_type.get(AssetType.IDP_SSO)
+        or by_type.get(AssetType.CICD)
+        or by_type.get(AssetType.SERVERLESS)
     ):
         if not any(e.target in {c.id for c in by_type[AssetType.IAM]} for e in trust_edges):
             gaps.append("Missing 'identity_trust' edge (IRSA/OIDC/SAML) targeting Cloud IAM.")
@@ -798,7 +909,7 @@ def _audit_topology_quality(spec: ArchitectureSpec) -> list[str]:
 
     if by_type.get(AssetType.KUBERNETES) and by_type.get(AssetType.WEB_APP):
         desc_blob = f"{spec.description} " + " ".join(c.name for c in by_type[AssetType.WEB_APP])
-        if not any(tok in desc_blob.lower() for tok in ("legacy", "레거시", "separate", "별도", "vm", "ec2")):
+        if not re.search(r"(?<![a-z0-9])(?:legacy|separate|vm|ec2)(?![a-z0-9])|레거시|별도", desc_blob.lower()):
             gaps.append("Overlapping standalone 'web_app' alongside 'kubernetes' without legacy/separate rationale.")
 
     from archsim.threat_model import analyze_topology_threat_model
@@ -842,14 +953,53 @@ def generate_topology_with_harness(
         repair_attempts = 1
         err_summary = "; ".join(f"[{e.code}] {e.message}" for e in report.errors[:6])
         forbidden_hint = ", ".join(f"{a.value}->{b.value}" for a, b in sorted(FORBIDDEN_EDGE_TYPE_PAIRS, key=lambda p: (p[0].value, p[1].value)))
+        prev_json = json.dumps(
+            {
+                "name": spec.name,
+                "components": [
+                    {
+                        "id": c.id,
+                        "name": c.name,
+                        "type": c.type.value,
+                        "zone": c.zone.value,
+                        "vendor": c.vendor,
+                        "exposure": c.exposure,
+                        "criticality": c.criticality,
+                        "vulnerabilities": list(c.vulnerabilities),
+                        "metadata": dict(c.metadata),
+                    }
+                    for c in spec.components
+                ],
+                "edges": [
+                    {
+                        "source": e.source,
+                        "target": e.target,
+                        "protocol": e.protocol,
+                        "edge_type": e.edge_type,
+                        "allowed_ports": list(e.allowed_ports),
+                    }
+                    for e in spec.edges
+                ],
+            },
+            ensure_ascii=False,
+        )
         repair_prompt = (
             f"Original infrastructure request:\n{text}\n\n"
-            f"Your previous JSON output violated these formal invariants:\n{err_summary}\n"
+            f"Your previous JSON output:\n{prev_json}\n\n"
+            f"It violated these formal invariants:\n{err_summary}\n"
             f"Never create forbidden edges ({forbidden_hint}) and strictly omit any asset explicitly excluded.\n"
             "Return ONLY the corrected full JSON object."
         )
         try:
-            spec = parse_natural_language_with_llm(repair_prompt, client, name=name)
+            cand_spec = parse_natural_language_with_llm(repair_prompt, client, name=name, exclusion_prompt=text)
+            cand_rep = verify_topology(cand_spec, user_prompt=text)
+            is_better = (
+                (cand_rep.passed and not report.passed)
+                or (len(cand_rep.errors) < len(report.errors))
+                or (len(cand_rep.errors) == len(report.errors) and len(cand_rep.warnings) < len(report.warnings))
+            )
+            if len(cand_spec.components) >= 1 and is_better:
+                spec = cand_spec
         except (LLMError, ValueError, TypeError) as exc:
             if not allow_fallback:
                 raise
@@ -857,17 +1007,54 @@ def generate_topology_with_harness(
     elif report.passed and client is not None and repair_attempts == 0:
         quality_gaps = _audit_topology_quality(spec)
         warn_trigger = any(w.code in ("T-INV-3", "T-INV-5", "T-INV-7") for w in report.warnings)
-        if len(quality_gaps) >= 2 or warn_trigger:
+        critical_gap = any("DFD Trust Boundary" in g or "SIEM" in g for g in quality_gaps)
+        if len(quality_gaps) >= 2 or critical_gap or warn_trigger:
             warn_notes = [f"[{w.code}] {w.target}: {w.message}" for w in report.warnings[:4]]
             gap_lines = "; ".join([*quality_gaps[:4], *warn_notes])
+            prev_json = json.dumps(
+                {
+                    "name": spec.name,
+                    "components": [
+                        {
+                            "id": c.id,
+                            "name": c.name,
+                            "type": c.type.value,
+                            "zone": c.zone.value,
+                            "vendor": c.vendor,
+                            "exposure": c.exposure,
+                            "criticality": c.criticality,
+                            "vulnerabilities": list(c.vulnerabilities),
+                            "metadata": dict(c.metadata),
+                        }
+                        for c in spec.components
+                    ],
+                    "edges": [
+                        {
+                            "source": e.source,
+                            "target": e.target,
+                            "protocol": e.protocol,
+                            "edge_type": e.edge_type,
+                            "allowed_ports": list(e.allowed_ports),
+                        }
+                        for e in spec.edges
+                    ],
+                },
+                ensure_ascii=False,
+            )
             refine_prompt = (
                 f"Original infrastructure request:\n{text}\n\n"
-                f"Your previous valid topology had these architectural quality gaps:\n{gap_lines}\n"
+                f"Your previous valid topology JSON:\n{prev_json}\n\n"
+                f"Architectural quality gaps to fix:\n{gap_lines}\n"
                 "Fix these gaps while keeping all requested components and valid zones. Return ONLY full JSON."
             )
             try:
-                cand_spec = parse_natural_language_with_llm(refine_prompt, client, name=name)
-                if len(cand_spec.components) >= 2 and verify_topology(cand_spec, user_prompt=text).passed:
+                cand_spec = parse_natural_language_with_llm(refine_prompt, client, name=name, exclusion_prompt=text)
+                cand_rep = verify_topology(cand_spec, user_prompt=text)
+                cand_gaps = _audit_topology_quality(cand_spec)
+                if len(cand_spec.components) >= 2 and cand_rep.passed and (
+                    len(cand_gaps) < len(quality_gaps)
+                    or (len(cand_gaps) == len(quality_gaps) and len(cand_rep.warnings) < len(report.warnings))
+                ):
                     spec = cand_spec
                     repair_attempts = 1
             except (LLMError, ValueError, TypeError):
@@ -931,6 +1118,7 @@ TOPOLOGY_BLUEPRINTS: dict[str, dict[str, Any]] = {
             ("perimeter_firewall", "Palo Alto Firewall", AssetType.FIREWALL, NetworkZone.DMZ, "paloalto", "public", None),
             ("edge_waf", "F5 Web Application Firewall", AssetType.WAF, NetworkZone.DMZ, "f5_waf", "public", None),
             ("web_portal", "DMZ Web Server", AssetType.WEB_APP, NetworkZone.DMZ, "nginx", "public", None),
+            ("internal_api_gw", "DMZ Reverse Proxy / API Gateway", AssetType.API_GATEWAY, NetworkZone.DMZ, "nginx", "internal", None),
             ("corp_vpn", "Remote Access VPN", AssetType.VPN, NetworkZone.DMZ, "fortigate", "public", None),
             ("was_app", "Internal WAS App Server", AssetType.VM_SERVER, NetworkZone.PRIVATE_APP, "linux", "internal", None),
             ("corporate_workstations", "Corporate Windows PCs", AssetType.WORKSTATION, NetworkZone.CORPORATE, "windows", "internal", None),
@@ -944,7 +1132,8 @@ TOPOLOGY_BLUEPRINTS: dict[str, dict[str, Any]] = {
         "edges": [
             ("perimeter_firewall", "edge_waf", "https", "network", [443]),
             ("edge_waf", "web_portal", "https", "network", [443]),
-            ("web_portal", "was_app", "https", "network", [8443]),
+            ("web_portal", "internal_api_gw", "https", "network", [8443]),
+            ("internal_api_gw", "was_app", "https", "network", [8443]),
             ("was_app", "primary_db", "tcp/5432", "network", [5432]),
             ("corporate_workstations", "corp_ad", "kerberos/ldap", "identity_trust", [88, 389, 636]),
             ("corporate_workstations", "corp_email", "https", "network", [443]),
@@ -1033,6 +1222,118 @@ TOPOLOGY_BLUEPRINTS: dict[str, dict[str, Any]] = {
             ("gh_actions", "aws_iam", "oidc", "identity_trust", [443]),
             ("aws_iam", "data_lake_s3", "iam-policy/https", "identity_trust", [443]),
             ("corp_edr", "secops_siem", "https", "network", [1514]),
+        ],
+    },
+    "healthcare_emr_hybrid": {
+        "label": "Healthcare EMR Hybrid (IDC + Cloud)",
+        "components": [
+            ("perimeter_firewall", "Palo Alto Firewall", AssetType.FIREWALL, NetworkZone.DMZ, "paloalto", "public", None),
+            ("edge_waf", "F5 Web Application Firewall", AssetType.WAF, NetworkZone.DMZ, "f5_waf", "public", None),
+            ("patient_portal", "Patient Web Portal", AssetType.WEB_APP, NetworkZone.DMZ, "nginx", "public", None),
+            ("emr_api_gw", "EMR Internal API Gateway", AssetType.API_GATEWAY, NetworkZone.DMZ, "kong", "internal", None),
+            ("corp_vpn", "Clinician Remote VPN", AssetType.VPN, NetworkZone.DMZ, "fortigate", "public", None),
+            ("emr_app", "Internal EMR App Server", AssetType.VM_SERVER, NetworkZone.PRIVATE_APP, "linux", "internal", None),
+            ("corporate_workstations", "Hospital Staff Windows PCs", AssetType.WORKSTATION, NetworkZone.CORPORATE, "windows", "internal", None),
+            ("corp_email", "Proofpoint Email Gateway", AssetType.EMAIL_GATEWAY, NetworkZone.INTERNET, "proofpoint", "public", None),
+            ("corp_ad", "Active Directory Domain Controller", AssetType.ACTIVE_DIRECTORY, NetworkZone.CORPORATE, "microsoft_ad", "restricted", "tier0_crown_jewel"),
+            ("corp_edr", "CrowdStrike Falcon EDR", AssetType.EDR, NetworkZone.CORPORATE, "crowdstrike_falcon", "internal", None),
+            ("emr_db", "EMR Patient Database", AssetType.DATABASE, NetworkZone.DATA, "postgresql", "restricted", "tier0_crown_jewel"),
+            ("pacs_storage", "PACS Imaging Storage", AssetType.OBJECT_STORAGE, NetworkZone.DATA, "aws_s3", "restricted", "tier0_crown_jewel"),
+            ("mgmt_bastion", "Medical Ops Bastion", AssetType.BASTION, NetworkZone.MANAGEMENT, "openssh", "restricted", None),
+            ("secops_siem", "Wazuh SIEM Manager", AssetType.SIEM, NetworkZone.MANAGEMENT, "wazuh", "restricted", None),
+        ],
+        "edges": [
+            ("perimeter_firewall", "edge_waf", "https", "network", [443]),
+            ("edge_waf", "patient_portal", "https", "network", [443]),
+            ("patient_portal", "emr_api_gw", "https", "network", [443]),
+            ("emr_api_gw", "emr_app", "https", "network", [8443]),
+            ("emr_app", "emr_db", "tcp/5432", "network", [5432]),
+            ("emr_app", "pacs_storage", "https", "network", [443]),
+            ("corporate_workstations", "corp_ad", "kerberos/ldap", "identity_trust", [88, 389, 636]),
+            ("corporate_workstations", "corp_email", "https", "network", [443]),
+            ("corporate_workstations", "corp_vpn", "https", "network", [443]),
+            ("corporate_workstations", "corp_edr", "https", "network", [443]),
+            ("corp_vpn", "mgmt_bastion", "ssh", "network", [22]),
+            ("mgmt_bastion", "emr_app", "ssh", "network", [22]),
+            ("corp_edr", "secops_siem", "https", "network", [1514]),
+            ("corp_ad", "secops_siem", "syslog", "network", [514]),
+        ],
+    },
+    "ecommerce_high_traffic": {
+        "label": "E-Commerce High-Traffic Platform",
+        "components": [
+            ("edge_cdn", "Cloudflare Edge CDN", AssetType.CDN, NetworkZone.DMZ, "cloudflare", "public", None),
+            ("edge_waf", "Cloudflare WAF", AssetType.WAF, NetworkZone.DMZ, "cloudflare_waf", "public", None),
+            ("public_alb", "Application Load Balancer", AssetType.LOAD_BALANCER, NetworkZone.DMZ, "aws_alb", "public", None),
+            ("corp_vpn", "Ops Remote VPN", AssetType.VPN, NetworkZone.DMZ, "paloalto_globalprotect", "public", None),
+            ("prod_eks", "Storefront EKS Cluster", AssetType.KUBERNETES, NetworkZone.PRIVATE_APP, "aws_eks", "internal", None),
+            ("session_cache", "Redis Session Cache", AssetType.CACHE, NetworkZone.DATA, "redis", "restricted", None),
+            ("orders_db", "Orders PostgreSQL RDS", AssetType.DATABASE, NetworkZone.DATA, "aws_rds", "restricted", "tier0_crown_jewel"),
+            ("media_s3", "Catalog Media S3", AssetType.OBJECT_STORAGE, NetworkZone.DATA, "aws_s3", "restricted", None),
+            ("corp_okta", "Okta Enterprise SSO", AssetType.IDP_SSO, NetworkZone.CLOUD_CONTROL_PLANE, "okta", "public", "tier0_crown_jewel"),
+            ("aws_iam", "AWS IAM Control Plane", AssetType.IAM, NetworkZone.CLOUD_CONTROL_PLANE, "aws_iam", "restricted", "tier0_crown_jewel"),
+            ("gh_actions", "GitHub Actions CI/CD", AssetType.CICD, NetworkZone.CLOUD_CONTROL_PLANE, "github_actions", "restricted", None),
+            ("prod_ecr", "AWS ECR Container Registry", AssetType.CONTAINER_REGISTRY, NetworkZone.MANAGEMENT, "aws_ecr", "restricted", None),
+            ("corporate_workstations", "Staff & Dev Workstations", AssetType.WORKSTATION, NetworkZone.CORPORATE, "crowdstrike_falcon", "internal", None),
+            ("corp_edr", "CrowdStrike Falcon EDR", AssetType.EDR, NetworkZone.CLOUD_CONTROL_PLANE, "crowdstrike_falcon", "internal", None),
+            ("mgmt_bastion", "Commerce Ops Bastion", AssetType.BASTION, NetworkZone.MANAGEMENT, "openssh", "restricted", None),
+            ("secops_siem", "Wazuh SIEM Manager", AssetType.SIEM, NetworkZone.MANAGEMENT, "wazuh", "restricted", None),
+        ],
+        "edges": [
+            ("edge_cdn", "edge_waf", "https", "network", [443]),
+            ("edge_waf", "public_alb", "https", "network", [443]),
+            ("public_alb", "prod_eks", "https", "network", [443, 8443]),
+            ("prod_eks", "orders_db", "tcp/5432", "network", [5432]),
+            ("prod_eks", "session_cache", "tcp/6379", "network", [6379]),
+            ("prod_eks", "media_s3", "https", "network", [443]),
+            ("gh_actions", "prod_ecr", "https", "network", [443]),
+            ("prod_ecr", "prod_eks", "https", "network", [443]),
+            ("corporate_workstations", "corp_okta", "https", "network", [443]),
+            ("corporate_workstations", "corp_vpn", "https", "network", [443]),
+            ("corporate_workstations", "corp_edr", "https", "network", [443]),
+            ("corp_vpn", "mgmt_bastion", "ssh", "network", [22]),
+            ("mgmt_bastion", "prod_eks", "https", "network", [443]),
+            ("corp_okta", "aws_iam", "saml/oidc", "identity_trust", [443]),
+            ("prod_eks", "aws_iam", "irsa/oidc", "identity_trust", [443]),
+            ("gh_actions", "aws_iam", "oidc", "identity_trust", [443]),
+            ("aws_iam", "media_s3", "iam-policy/https", "identity_trust", [443]),
+            ("corp_edr", "secops_siem", "https", "network", [1514]),
+            ("prod_eks", "secops_siem", "https", "network", [1514]),
+        ],
+    },
+    "ai_rag_platform": {
+        "label": "AI / RAG LLM Platform",
+        "components": [
+            ("edge_waf", "AWS WAFv2", AssetType.WAF, NetworkZone.DMZ, "aws_waf", "public", None),
+            ("api_gateway", "LLM Inference API Gateway", AssetType.API_GATEWAY, NetworkZone.DMZ, "kong", "public", None),
+            ("corp_vpn", "Ops Remote VPN", AssetType.VPN, NetworkZone.DMZ, "paloalto_globalprotect", "public", None),
+            ("rag_eks", "RAG & vLLM Inference EKS Cluster", AssetType.KUBERNETES, NetworkZone.PRIVATE_APP, "aws_eks", "internal", None),
+            ("vector_db", "Vector Knowledge Base (pgvector)", AssetType.DATABASE, NetworkZone.DATA, "pgvector", "restricted", "tier0_crown_jewel"),
+            ("model_s3", "Model Weights & Corpus S3", AssetType.OBJECT_STORAGE, NetworkZone.DATA, "aws_s3", "restricted", "tier0_crown_jewel"),
+            ("prompt_cache", "Redis Prompt / Embedding Cache", AssetType.CACHE, NetworkZone.DATA, "redis", "restricted", None),
+            ("corp_okta", "Okta Enterprise SSO", AssetType.IDP_SSO, NetworkZone.CLOUD_CONTROL_PLANE, "okta", "public", "tier0_crown_jewel"),
+            ("aws_iam", "AWS IAM Control Plane", AssetType.IAM, NetworkZone.CLOUD_CONTROL_PLANE, "aws_iam", "restricted", "tier0_crown_jewel"),
+            ("corporate_workstations", "ML Engineer Workstations", AssetType.WORKSTATION, NetworkZone.CORPORATE, "crowdstrike_falcon", "internal", None),
+            ("corp_edr", "CrowdStrike Falcon EDR", AssetType.EDR, NetworkZone.CLOUD_CONTROL_PLANE, "crowdstrike_falcon", "internal", None),
+            ("mgmt_bastion", "ML Ops Bastion", AssetType.BASTION, NetworkZone.MANAGEMENT, "openssh", "restricted", None),
+            ("secops_siem", "Wazuh SIEM Manager", AssetType.SIEM, NetworkZone.MANAGEMENT, "wazuh", "restricted", None),
+        ],
+        "edges": [
+            ("edge_waf", "api_gateway", "https", "network", [443]),
+            ("api_gateway", "rag_eks", "https", "network", [443, 8443]),
+            ("rag_eks", "vector_db", "tcp/5432", "network", [5432]),
+            ("rag_eks", "model_s3", "https", "network", [443]),
+            ("rag_eks", "prompt_cache", "tcp/6379", "network", [6379]),
+            ("corporate_workstations", "corp_okta", "https", "network", [443]),
+            ("corporate_workstations", "corp_vpn", "https", "network", [443]),
+            ("corporate_workstations", "corp_edr", "https", "network", [443]),
+            ("corp_vpn", "mgmt_bastion", "ssh", "network", [22]),
+            ("mgmt_bastion", "rag_eks", "https", "network", [443]),
+            ("corp_okta", "aws_iam", "saml/oidc", "identity_trust", [443]),
+            ("rag_eks", "aws_iam", "irsa/oidc", "identity_trust", [443]),
+            ("aws_iam", "model_s3", "iam-policy/https", "identity_trust", [443]),
+            ("corp_edr", "secops_siem", "https", "network", [1514]),
+            ("rag_eks", "secops_siem", "https", "network", [1514]),
         ],
     },
 }
@@ -1154,10 +1455,14 @@ def apply_security_posture(
             comp.metadata["security_posture"] = "hardened"
             for wf in weak_flags:
                 comp.metadata.pop(wf, None)
-            if comp.type in (AssetType.IDP_SSO, AssetType.VPN):
-                comp.metadata["mfa_enabled"] = True
-            if comp.type in (AssetType.KUBERNETES, AssetType.WEB_APP, AssetType.VM_SERVER):
-                comp.metadata["imdsv2_required"] = True
+            if comp.type in (AssetType.IDP_SSO, AssetType.VPN, AssetType.IAM):
+                comp.metadata["mfa_enforced"] = True
+                comp.metadata.pop("mfa_enabled", None)
+                comp.metadata.pop("mfa_disabled", None)
+            if comp.type in (AssetType.KUBERNETES, AssetType.WEB_APP, AssetType.VM_SERVER, AssetType.MICROSERVICE):
+                comp.metadata["imds_v2_required"] = True
+                comp.metadata.pop("imdsv2_required", None)
+                comp.metadata.pop("imds_v1", None)
         return out
 
     if posture == "realistic":
@@ -1241,6 +1546,111 @@ def _build_spec_from_blueprint(blueprint_key: str, base_name: str | None = None)
     )
 
 
+def apply_cloud_and_solutions_overrides(
+    spec: ArchitectureSpec,
+    *,
+    cloud_env: str | None = None,
+    solutions: str | None = None,
+) -> ArchitectureSpec:
+    """Apply cloud vendor alignment and explicit solution/vendor overrides onto a topology spec."""
+    out = spec.model_copy(deep=True)
+    existing_types = {c.type for c in out.components}
+    existing_ids = {c.id for c in out.components}
+    rule_by_type = {r.asset_type: r for r in NL_RULES}
+
+    def _add_asset(atype: AssetType, vendor_override: str | None = None) -> None:
+        if atype in existing_types:
+            if vendor_override:
+                for c in out.components:
+                    if c.type == atype:
+                        c.vendor = vendor_override
+            return
+        rule_obj = rule_by_type.get(atype)
+        meta = ASSET_CATALOG[atype]
+        cid = rule_obj.comp_id if rule_obj else atype.value
+        while cid in existing_ids:
+            cid = f"{cid}_2"
+        existing_ids.add(cid)
+        existing_types.add(atype)
+        out.components.append(
+            InfraComponent(
+                id=cid,
+                name=rule_obj.default_name if rule_obj else atype.value.replace("_", " ").title(),
+                type=atype,
+                zone=meta.default_zone,
+                vendor=vendor_override or (rule_obj.default_vendor if rule_obj else meta.default_vendor),
+                exposure=meta.default_exposure,
+            )
+        )
+
+    if solutions and solutions.strip():
+        sol_low = solutions.lower()
+        for rule in NL_RULES:
+            matched_vendor: str | None = None
+            for h_key, h_val in rule.vendor_hints.items():
+                if re.search(rf"(?<![a-z0-9]){re.escape(h_key)}(?![a-z0-9])", sol_low, re.ASCII):
+                    matched_vendor = h_val
+                    break
+            matched_pat = any(re.search(p, sol_low, re.ASCII) for p in rule.patterns)
+            if matched_vendor or matched_pat:
+                _add_asset(rule.asset_type, vendor_override=matched_vendor)
+
+    if cloud_env and cloud_env != "auto":
+        ce = cloud_env.strip().lower()
+        cloud_vendor_map: dict[str, dict[AssetType, str]] = {
+            "aws": {
+                AssetType.WAF: "aws_waf",
+                AssetType.CDN: "aws_cloudfront",
+                AssetType.LOAD_BALANCER: "aws_alb",
+                AssetType.API_GATEWAY: "aws_apigw",
+                AssetType.KUBERNETES: "aws_eks",
+                AssetType.DATABASE: "aws_rds",
+                AssetType.OBJECT_STORAGE: "aws_s3",
+                AssetType.IAM: "aws_iam",
+                AssetType.SECRETS_MANAGER: "aws_secretsmanager",
+                AssetType.CONTAINER_REGISTRY: "aws_ecr",
+            },
+            "gcp": {
+                AssetType.CDN: "gcp_cdn",
+                AssetType.KUBERNETES: "gcp_gke",
+                AssetType.DATABASE: "gcp_cloudsql",
+                AssetType.OBJECT_STORAGE: "gcp_gcs",
+                AssetType.IAM: "gcp_iam",
+                AssetType.DATA_WAREHOUSE: "gcp_bigquery",
+            },
+            "azure": {
+                AssetType.KUBERNETES: "azure_aks",
+                AssetType.DATABASE: "azure_sql",
+                AssetType.OBJECT_STORAGE: "azure_blob",
+                AssetType.IAM: "azure_rbac",
+                AssetType.SECRETS_MANAGER: "azure_keyvault",
+                AssetType.IDP_SSO: "microsoft_entra",
+            },
+            "onprem": {
+                AssetType.WAF: "f5_waf",
+                AssetType.LOAD_BALANCER: "nginx_lb",
+                AssetType.VM_SERVER: "vmware",
+                AssetType.DATABASE: "postgresql",
+                AssetType.ACTIVE_DIRECTORY: "microsoft_ad",
+            },
+        }
+        vmap = cloud_vendor_map.get(ce, {})
+        for comp in out.components:
+            if comp.type in vmap and comp.vendor in (
+                "generic",
+                ASSET_CATALOG[comp.type].default_vendor,
+                "aws_waf",
+                "aws_alb",
+                "aws_eks",
+                "aws_s3",
+                "aws_rds",
+                "postgresql",
+            ):
+                comp.vendor = vmap[comp.type]
+
+    return enrich_architecture(out)
+
+
 def apply_topology_generation_options(
     spec: ArchitectureSpec,
     *,
@@ -1288,20 +1698,7 @@ def apply_topology_generation_options(
             )
         )
 
-    # 1. Inject explicitly requested solutions / vendors
-    if solutions and solutions.strip():
-        sol_low = solutions.lower()
-        for rule in NL_RULES:
-            matched_vendor: str | None = None
-            for h_key, h_val in rule.vendor_hints.items():
-                if re.search(rf"(?<![a-z0-9]){re.escape(h_key)}(?![a-z0-9])", sol_low, re.ASCII):
-                    matched_vendor = h_val
-                    break
-            matched_pat = any(re.search(p, sol_low, re.ASCII) for p in rule.patterns)
-            if matched_vendor or matched_pat:
-                _add_asset(rule.asset_type, vendor_override=matched_vendor)
-
-    # 2. Scale / Detail level enrichment
+    # 1. Scale / Detail level enrichment
     if detail_level == "detailed" or scale_preset in ("medium", "enterprise"):
         for extra_t in (
             AssetType.WAF,
@@ -1331,52 +1728,10 @@ def apply_topology_generation_options(
             out.components = kept
             out.edges = [e for e in out.edges if e.source in kept_ids and e.target in kept_ids]
 
-    # 3. Cloud / hosting vendor alignment
-    if cloud_env and cloud_env != "auto":
-        ce = cloud_env.strip().lower()
-        cloud_vendor_map: dict[str, dict[AssetType, str]] = {
-            "aws": {
-                AssetType.WAF: "aws_waf",
-                AssetType.CDN: "aws_cloudfront",
-                AssetType.LOAD_BALANCER: "aws_alb",
-                AssetType.API_GATEWAY: "aws_apigw",
-                AssetType.KUBERNETES: "aws_eks",
-                AssetType.DATABASE: "aws_rds",
-                AssetType.OBJECT_STORAGE: "aws_s3",
-                AssetType.IAM: "aws_iam",
-                AssetType.SECRETS_MANAGER: "aws_secretsmanager",
-                AssetType.CONTAINER_REGISTRY: "aws_ecr",
-            },
-            "gcp": {
-                AssetType.CDN: "gcp_cdn",
-                AssetType.KUBERNETES: "gcp_gke",
-                AssetType.DATABASE: "gcp_cloudsql",
-                AssetType.OBJECT_STORAGE: "gcp_gcs",
-                AssetType.IAM: "gcp_iam",
-                AssetType.DATA_WAREHOUSE: "gcp_bigquery",
-            },
-            "azure": {
-                AssetType.KUBERNETES: "azure_aks",
-                AssetType.DATABASE: "azure_sql",
-                AssetType.OBJECT_STORAGE: "azure_blob",
-                AssetType.IAM: "azure_rbac",
-                AssetType.SECRETS_MANAGER: "azure_keyvault",
-                AssetType.IDP_SSO: "microsoft_entra",
-            },
-            "onprem": {
-                AssetType.WAF: "f5_waf",
-                AssetType.LOAD_BALANCER: "nginx_lb",
-                AssetType.VM_SERVER: "vmware",
-                AssetType.DATABASE: "postgresql",
-                AssetType.ACTIVE_DIRECTORY: "microsoft_ad",
-            },
-        }
-        vmap = cloud_vendor_map.get(ce, {})
-        for comp in out.components:
-            if comp.type in vmap and comp.vendor in ("generic", ASSET_CATALOG[comp.type].default_vendor, "aws_waf", "aws_alb", "aws_eks", "aws_s3", "aws_rds", "postgresql"):
-                comp.vendor = vmap[comp.type]
+    # 2. Inject explicitly requested solutions / vendors & cloud vendor alignment
+    out = apply_cloud_and_solutions_overrides(out, cloud_env=cloud_env, solutions=solutions)
 
-    # 4. Architecture pattern zone placement
+    # 3. Architecture pattern zone placement
     if arch_pattern == "onprem_3tier":
         for comp in out.components:
             if comp.type == AssetType.WEB_APP and not any(tok in f"{comp.id} {comp.name}".lower() for tok in ("was", "emr", "app", "api", "internal")):

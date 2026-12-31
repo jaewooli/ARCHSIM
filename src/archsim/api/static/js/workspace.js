@@ -460,6 +460,9 @@
         badge.textContent = t('ws.loaded_ok', { name: found.name });
         badge.classList.remove('hidden');
       }
+      if (typeof ctx.onTopologyLoaded === 'function') {
+        ctx.onTopologyLoaded();
+      }
       if (typeof ctx.onTopologyOrScenarioChanged === 'function') {
         ctx.onTopologyOrScenarioChanged();
       }
@@ -475,6 +478,9 @@
       renderCustomScenarioBar();
       renderWorkspaceSelectors();
       saveDraft();
+      if (typeof ctx.onScenarioLoaded === 'function') {
+        ctx.onScenarioLoaded(found.yaml);
+      }
       if (typeof ctx.onTopologyOrScenarioChanged === 'function') {
         ctx.onTopologyOrScenarioChanged();
       }
@@ -512,7 +518,11 @@
         if (!window.confirm(msg)) return;
       }
       try {
+        const deleted = (state.savedScenarios || []).find((it) => it.id === itemId);
         await apiJson(`/api/v1/workspace/scenarios/${encodeURIComponent(itemId)}`, { method: 'DELETE' });
+        if (deleted && (deleted.scenario_id === state.customScenarioId || deleted.yaml === state.customScenarioYaml)) {
+          if (typeof ctx.onActiveScenarioDeleted === 'function') ctx.onActiveScenarioDeleted();
+        }
         await loadWorkspaceLibrary();
       } catch (err) {
         if (typeof showError === 'function') showError(`Workspace operation failed: ${err.message || err}`);

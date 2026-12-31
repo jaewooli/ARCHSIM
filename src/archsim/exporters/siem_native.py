@@ -164,7 +164,7 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
             "ParentImage": parent if ("\\" in parent or "/" in parent) else f"C:\\Windows\\System32\\{parent}",
             "CommandLine": str(safe_details.get("command_line") or proc),
             "ProcessId": str(safe_details.get("pid") or 4096),
-            "ParentProcessId": str(safe_details.get("ppid") or 1024),
+            "ParentProcessId": str(safe_details.get("ppid") or safe_details.get("parent_pid") or 1024),
             "User": f"{domain}\\{safe_user}",
             "Hashes": f"SHA256={safe_details['sha256']}" if safe_details.get("sha256") else None,
         }

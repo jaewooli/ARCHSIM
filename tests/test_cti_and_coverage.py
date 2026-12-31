@@ -282,3 +282,58 @@ def test_cti_helpers_and_edge_cases() -> None:
         llm_client=_MockCTIClient(fail=True),
     )
     assert res_fb["used_llm"] is False
+    assert res_fb["llm_warnings"]
+
+
+def test_bundle_ab_cti_word_boundaries_rules_and_coverage() -> None:
+    from archsim.rules_gen import generate_detection_rules
+
+    spec = _load_enterprise_spec()
+    # Generic English words must not trigger sts/rds/ecr/aks false positives
+    cti_res = analyze_cti_text(
+        "Multiple hosts processed requests containing secrets, records, and leaks.",
+        spec,
+        use_llm=False,
+    )
+    assert cti_res["matched_components"] == []
+
+    # Coverage flags nonexistent explicit target_component and reports has_siem
+    no_siem_spec = spec.model_copy(
+        update={"components": [c for c in spec.components if c.type.value != "siem"]}
+    )
+    sc = CustomAttackScenario(
+        id="cov_honest",
+        name="Honest Coverage",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        steps=[
+            CustomScenarioStep(
+                target_component="does_not_exist",
+                log_source=LogSourceType.HTTP_ACCESS,
+                mitre_tactic="Initial Access",
+                mitre_technique="T1190",
+                event_type="http_probe",
+                action="GET",
+                outcome="alert",
+                severity=Severity.LOW,
+                delay_seconds=0,
+                burst_count=4,
+                burst_interval_seconds=2,
+                details={"uri_path": "/api/{service}/login"},
+            )
+        ],
+    )
+    cov = evaluate_scenario_detection_coverage(sc, no_siem_spec)
+    assert cov["has_siem"] is False
+    assert cov["steps"][0]["has_log_source"] is False
+
+    # Rules gen: strips {placeholder}, emits burst <frequency> rule, supports low severity regex
+    rules_res = generate_detection_rules(
+        spec,
+        scenario_ids=["cov_honest"],
+        custom_scenarios={"cov_honest": sc},
+        base_rule_id=100800,
+    )
+    assert rules_res.rule_count == 1
+    assert all("{" not in p and "}" not in p for p in rules_res.rules[0].match_patterns)
+    assert 'frequency="4"' in rules_res.wazuh_xml
+    assert "<if_matched_sid>" in rules_res.wazuh_xml

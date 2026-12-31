@@ -462,8 +462,10 @@ edges:
         assert any(c.vulnerabilities for c in vuln_spec.components)
         hard_spec = apply_security_posture(vuln_spec, "hardened")
         for c in hard_spec.components:
-            if c.type in (AssetType.IDP_SSO, AssetType.VPN):
-                assert c.metadata.get("mfa_enabled") is True
+            if c.type in (AssetType.IDP_SSO, AssetType.VPN, AssetType.IAM):
+                assert c.metadata.get("mfa_enforced") is True
+            if c.type in (AssetType.KUBERNETES, AssetType.WEB_APP, AssetType.VM_SERVER, AssetType.MICROSERVICE):
+                assert c.metadata.get("imds_v2_required") is True
             assert "imds_v1" not in c.vulnerabilities
 
     # API endpoint returns attack paths and choke points

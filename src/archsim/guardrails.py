@@ -127,6 +127,13 @@ _STRIP_DETAIL_KEYS: frozenset[str] = frozenset(
         "edr_detection_name",
         "impossible_travel_alert",
         "off_hours_anomaly",
+        "movement_type",
+        "movement_vector",
+        "src_component",
+        "path_hop",
+        "correlation_session",
+        "evasion_technique",
+        "exploited_vulnerability",
     }
 )
 

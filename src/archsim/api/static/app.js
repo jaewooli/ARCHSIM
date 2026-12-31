@@ -156,6 +156,8 @@
     lastSimRanking: [],
     lastTopoVerify: null,
     lastScVerify: null,
+    lastScenarioCandidates: [],
+    lastScenarioObj: null,
     telemetryPlan: null,
     telemetryPlanArchName: null,
     llmModalMode: 'rule',
@@ -545,7 +547,7 @@
         scText = state.lang === 'ko' ? `[커스텀] ${customTitle}` : `[Custom] ${customTitle}`;
       } else if (state.selectedScenarios && state.selectedScenarios.size > 0) {
         const ids = Array.from(state.selectedScenarios);
-        const cat = state.scenarioCatalog || [];
+        const cat = (state.catalog && state.catalog.attack_scenarios) || [];
         const names = ids.map((id) => {
           const found = cat.find((s) => s.id === id);
           return found ? (found.name || id) : id;
@@ -1058,7 +1060,7 @@
       $('btn-clear-bucket').classList.add('hidden');
       $('event-detail-pre').textContent = t('events.select_row');
 
-      if (animate && state.activeView === 'scope') {
+      if (animate && !options.stayOnCurrentView && state.activeView === 'scope') {
         switchView('simulation');
       }
 
@@ -1341,10 +1343,14 @@
         if (insp) insp.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
         renderZoneFilters();
         renderTopology({ resetLayout: true, fit: false });
+        state.topoNeedsFit = true;
+        if (typeof updateKPIs === 'function') updateKPIs();
       }
       state.lastTopoVerify = resp.verification || null;
       renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
       renderTopologyThreatModel(resp.threat_model || null);
+      populateAttackPathDropdown(resp.attack_paths || []);
+      refreshAttackTreePanel();
       if (statusEl) {
         statusEl.classList.remove('hidden', 'is-warn', 'is-err');
         const tag = resp.used_llm ? 'LLM' : 'Rule';
@@ -1398,6 +1404,11 @@
       state.customScenarioYaml = resp.yaml || state.customScenarioYaml;
       state.customScenarioId = firstSc ? firstSc.id : state.customScenarioId;
       state.customScenarioSteps = firstSc && Array.isArray(firstSc.steps) ? firstSc.steps.length : state.customScenarioSteps;
+      state.lastScVerify = resp.verification || null;
+      renderVerifyStrip($('sc-verify-badge'), state.lastScVerify);
+      renderScenarioDetectionCoverage(resp.detection_coverage || null);
+      renderScenarioThreatFrameworks(resp.threat_frameworks || null);
+      renderScenarioKillChainEditor(firstSc, [], state.customScenarioYaml);
       renderCustomScenarioBar();
       if (statusEl) {
         statusEl.classList.remove('hidden', 'is-warn', 'is-err');
@@ -1458,6 +1469,128 @@
     }
   }
 
+  function renderScenarioJudgeBox(bestScScore, cands) {
+    const judgeBox = $('sc-llm-judge-box');
+    if (!judgeBox) return;
+    if (!bestScScore) {
+      judgeBox.classList.add('hidden');
+      judgeBox.classList.remove('is-warn', 'is-err');
+      judgeBox.innerHTML = '';
+      return;
+    }
+    const isKo = state.lang === 'ko';
+    const modeLbl = bestScScore.mode === 'hybrid_rubric_llm'
+      ? (isKo ? `정량 30%(${bestScScore.rubric_score}) + LLM 심사관 70%(${bestScScore.llm_judge_score})` : `Rubric 30%(${bestScScore.rubric_score}) + LLM Judge 70%(${bestScScore.llm_judge_score})`)
+      : (isKo ? '정량 루브릭 100% (LLM 미연결)' : 'Normalized Rubric 100% (no LLM)');
+    const metricLabels = {
+      path_realism: isKo ? '자산 간 이동·정체 방지' : 'Cross-Node Hops',
+      movement_and_causality: isKo ? '수직/수평·인과 연쇄' : 'Movement & Facts',
+      vector_specificity: isKo ? '이동 수단 명시성' : 'Vector Clarity',
+      triage_and_correlation: isKo ? '60초 트리아지·버스트' : 'Triage & Burst',
+      objective_and_crown_jewel: isKo ? '핵심 자산 도달' : 'Crown Jewel',
+      kill_chain_progression: isKo ? '킬체인 전개' : 'Kill-Chain',
+      telemetry_visibility: isKo ? '로그 가시성' : 'Telemetry',
+      signal_realism: isKo ? '배경 현실성' : 'Signal',
+    };
+    const mHtml = (bestScScore.metrics || []).map((m) => (
+      `<span class="badge mono">${escapeHtml(metricLabels[m.key] || m.key)} ${Math.round((m.raw_ratio || 0) * 100)}%</span>`
+    )).join(' ');
+    const listCands = Array.isArray(cands) ? cands : [];
+    const candListHtml = listCands.length > 1
+      ? `<div style="margin-top:4px; font-size:11.5px;" class="muted">` +
+        listCands.map((c, idx) => `#${idx + 1} ${escapeHtml(c.id)}: ${c.score && c.score.disqualified ? 'DISQ' : `${escapeHtml(c.score ? c.score.total : '-')}${isKo ? '점' : ''}`}`).join(' · ') +
+        `</div>`
+      : '';
+    const rationaleHtml = bestScScore.llm_rationale
+      ? `<div style="margin-top:5px;"><strong>${isKo ? '심사관(Purple-Team LLM) 총평:' : 'LLM Judge:'}</strong> ${escapeHtml(bestScScore.llm_rationale)}</div>`
+      : '';
+    const critiquesHtml = Array.isArray(bestScScore.llm_critiques) && bestScScore.llm_critiques.length > 0
+      ? `<ul style="margin:4px 0 0 16px; padding:0; font-size:11.5px;" class="muted">${bestScScore.llm_critiques.map((cr) => `<li>${escapeHtml(cr)}</li>`).join('')}</ul>`
+      : '';
+    judgeBox.classList.remove('hidden', 'is-warn', 'is-err');
+    if (!bestScScore.gate_passed) judgeBox.classList.add('is-err');
+    else if (bestScScore.total < 60) judgeBox.classList.add('is-warn');
+    judgeBox.innerHTML =
+      `<strong>${escapeHtml(bestScScore.total)}/100 · ${escapeHtml(modeLbl)}</strong>` +
+      (mHtml ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${mHtml}</div>` : '') +
+      candListHtml +
+      rationaleHtml +
+      critiquesHtml;
+  }
+
+  function clearActiveCustomScenarioUI() {
+    state.customScenarioYaml = null;
+    state.customScenarioId = null;
+    state.customScenarioSteps = 0;
+    state.lastScVerify = null;
+    renderCustomScenarioBar();
+    renderWorkspaceSelectors();
+    renderVerifyStrip($('sc-verify-badge'), null);
+    renderScenarioJudgeBox(null, []);
+    renderScenarioDetectionCoverage(null);
+    renderScenarioThreatFrameworks(null);
+    renderScenarioKillChainEditor(null, [], '');
+    if ($('sc-gen-status')) $('sc-gen-status').textContent = '';
+    if ($('sc-refine-status')) {
+      $('sc-refine-status').textContent = '';
+      $('sc-refine-status').classList.add('hidden');
+    }
+    saveDraft();
+  }
+
+  async function syncArchitectureFromEditor() {
+    const content = $('arch-input') ? $('arch-input').value.trim() : '';
+    if (!content) return;
+    const fmt = $('input-format') ? $('input-format').value : 'auto';
+    try {
+      const arch = await apiJson('/api/v1/parse', {
+        method: 'POST',
+        body: JSON.stringify({ content, format: fmt, use_llm: false }),
+      });
+      if (arch && arch.components) {
+        state.architecture = arch;
+        state.fleet = null;
+        state.selectedNodeId = null;
+        state.selectedZoneFilter = 'all';
+        renderZoneFilters();
+        renderTopology({ resetLayout: true, fit: false });
+        state.topoNeedsFit = true;
+        if (typeof updateKPIs === 'function') updateKPIs();
+      }
+      const [tmResp, pathResp] = await Promise.all([
+        apiJson('/api/v1/threat-model/analyze', {
+          method: 'POST',
+          body: JSON.stringify({
+            architecture: arch || null,
+            content: arch ? null : content,
+            format: fmt,
+            lang: state.lang,
+          }),
+        }).catch(() => null),
+        apiJson('/api/v1/topology/attack-paths', {
+          method: 'POST',
+          body: JSON.stringify({
+            architecture: arch || null,
+            content: arch ? null : content,
+            format: fmt,
+            lang: state.lang,
+          }),
+        }).catch(() => null),
+      ]);
+      if (tmResp && tmResp.threat_model) renderTopologyThreatModel(tmResp.threat_model);
+      if (tmResp && tmResp.attack_tree) renderAttackTreeBox(tmResp.attack_tree);
+      if (pathResp && pathResp.attack_paths) populateAttackPathDropdown(pathResp.attack_paths);
+    } catch (_err) {
+      refreshAttackTreePanel();
+    }
+  }
+
+  async function hydrateActiveCustomScenario(rawYaml) {
+    const targetYaml = String(rawYaml || state.customScenarioYaml || '').trim();
+    if (!targetYaml) return;
+    await applyScenarioYamlReverify(targetYaml, [], { keepStatus: true });
+  }
+
   const {
     saveDraft,
     restoreDraft,
@@ -1479,6 +1612,9 @@
     syncThreatRatioUI: (...a) => syncThreatRatioUI(...a),
     syncScenarioChipsUI: (...a) => syncScenarioChipsUI(...a),
     onTopologyOrScenarioChanged: () => checkScenarioCompatibility(),
+    onScenarioLoaded: (yml) => { hydrateActiveCustomScenario(yml); },
+    onTopologyLoaded: () => { syncArchitectureFromEditor(); },
+    onActiveScenarioDeleted: () => { clearActiveCustomScenarioUI(); },
   });
 
   async function generateNewTopology() {
@@ -1499,7 +1635,7 @@
       const customTopoName = ($('topo-gen-name') && $('topo-gen-name').value.trim()) || null;
       const genScaleVal = ($('topo-gen-scale') && $('topo-gen-scale').value) || ($('scale-preset') && $('scale-preset').value) || 'tiny';
       const genPatternVal = ($('topo-gen-pattern') && $('topo-gen-pattern').value) || 'auto';
-      const blueprintIds = new Set(['aws_eks_saas', 'onprem_ad_dmz', 'fintech_segmented', 'cloud_data_platform']);
+      const blueprintIds = new Set(['aws_eks_saas', 'onprem_ad_dmz', 'fintech_segmented', 'cloud_data_platform', 'healthcare_emr_hybrid', 'ecommerce_high_traffic', 'ai_rag_platform']);
       const genBlueprintVal = blueprintIds.has(genPatternVal) ? genPatternVal : null;
       const genPostureVal = ($('topo-gen-posture') && $('topo-gen-posture').value) || 'realistic';
       const genCloudVal = ($('topo-gen-cloud') && $('topo-gen-cloud').value) || 'auto';
@@ -1538,10 +1674,13 @@
         if (insp) insp.innerHTML = `<p class="muted">${escapeHtml(t('graph.inspector_empty'))}</p>`;
         renderZoneFilters();
         renderTopology({ resetLayout: true, fit: false });
+        state.topoNeedsFit = true;
+        if (typeof updateKPIs === 'function') updateKPIs();
       }
       state.lastTopoVerify = resp.verification || null;
       renderVerifyStrip($('topo-verify-badge'), state.lastTopoVerify);
       renderTopologyThreatModel(resp.threat_model || null);
+      refreshAttackTreePanel();
       statusEl.textContent = resp.used_llm
         ? t('scope.gen_done_llm', { comps: resp.component_count, edges: resp.edge_count })
         : t('scope.gen_done_rule', { comps: resp.component_count, edges: resp.edge_count });
@@ -2014,6 +2153,172 @@
     }
   }
 
+  async function applyScenarioYamlReverify(rawYaml, keepCandidates, opts = {}) {
+    const trimmed = String(rawYaml || '').trim();
+    if (!trimmed) return;
+    clearError();
+    const statusEl = $('sc-gen-status');
+    try {
+      const archContent = $('arch-input') ? $('arch-input').value.trim() : '';
+      const resp = await apiJson('/api/v1/scenarios/compile', {
+        method: 'POST',
+        body: JSON.stringify({
+          yaml_content: trimmed,
+          content: archContent || null,
+          format: $('input-format') ? $('input-format').value : 'auto',
+          architecture: archContent ? null : state.architecture,
+          normalize_steps: Boolean(opts && opts.normalizeSteps),
+          use_llm: false,
+          lang: state.lang,
+        }),
+      });
+      const scItem = (resp.scenarios && resp.scenarios[0]) || null;
+      state.customScenarioYaml = resp.yaml || trimmed;
+      state.customScenarioId = scItem ? scItem.id : state.customScenarioId;
+      state.customScenarioSteps = scItem && Array.isArray(scItem.steps) ? scItem.steps.length : 0;
+      state.lastScVerify = resp.verification || null;
+      renderVerifyStrip($('sc-verify-badge'), state.lastScVerify);
+      const nextCands = Array.isArray(keepCandidates) ? keepCandidates : state.lastScenarioCandidates;
+      const matchedCand = nextCands.find((c) => scItem && c.id === scItem.id);
+      renderScenarioJudgeBox(
+        (matchedCand && matchedCand.score) || resp.best_score || null,
+        nextCands
+      );
+      renderScenarioDetectionCoverage(resp.detection_coverage || null);
+      renderScenarioThreatFrameworks(resp.threat_frameworks || null);
+      renderScenarioKillChainEditor(scItem, nextCands, state.customScenarioYaml);
+      renderCustomScenarioBar();
+      renderWorkspaceSelectors();
+      if (statusEl && !(opts && opts.keepStatus)) {
+        statusEl.textContent = scItem
+          ? `${t('sc.yaml_applied')}: ${scItem.id} (${state.customScenarioSteps} steps)`
+          : t('sc.yaml_applied');
+      }
+      saveDraft();
+      await checkScenarioCompatibility();
+    } catch (err) {
+      showError(`Scenario YAML error: ${err.message}`);
+    }
+  }
+
+  function renderScenarioKillChainEditor(scenarioObj, candidates, activeYaml) {
+    const wrap = $('sc-killchain-editor');
+    const candTabs = $('sc-cand-tabs');
+    const listEl = $('sc-steps-list');
+    const yamlEl = $('sc-yaml-editor');
+    if (!wrap || !listEl) return;
+    if (!scenarioObj || !Array.isArray(scenarioObj.steps) || scenarioObj.steps.length === 0) {
+      wrap.classList.add('hidden');
+      state.lastScenarioObj = null;
+      state.lastScenarioCandidates = [];
+      if (candTabs) {
+        candTabs.classList.add('hidden');
+        candTabs.innerHTML = '';
+      }
+      listEl.innerHTML = '';
+      if (yamlEl) yamlEl.value = '';
+      return;
+    }
+
+    state.lastScenarioObj = JSON.parse(JSON.stringify(scenarioObj));
+    if (Array.isArray(candidates)) {
+      state.lastScenarioCandidates = candidates;
+    }
+    const candList = state.lastScenarioCandidates || [];
+    wrap.classList.remove('hidden');
+    if (yamlEl && typeof activeYaml === 'string') {
+      yamlEl.value = activeYaml;
+    }
+
+    if (candTabs) {
+      if (candList.length > 1) {
+        candTabs.classList.remove('hidden');
+        candTabs.innerHTML = `<span class="muted" style="font-size:11px;align-self:center;margin-right:2px;">${escapeHtml(t('sc.cand_label'))}:</span>` +
+          candList.map((cand, idx) => {
+            const isSel = cand.id === scenarioObj.id;
+            const scScore = cand.score && !cand.score.disqualified ? `${cand.score.total}` : 'DISQ';
+            const cls = isSel ? 'btn btn-mini btn-primary' : 'btn btn-mini btn-secondary';
+            return `<button type="button" class="${cls}" data-select-cand="${idx}">#${idx + 1} ${escapeHtml(cand.id)} (${escapeHtml(scScore)})</button>`;
+          }).join('');
+        candTabs.querySelectorAll('[data-select-cand]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const idx = Number(btn.getAttribute('data-select-cand'));
+            const chosen = candList[idx];
+            if (!chosen || !chosen.yaml) return;
+            await applyScenarioYamlReverify(chosen.yaml, candList);
+          });
+        });
+      } else {
+        candTabs.classList.add('hidden');
+        candTabs.innerHTML = '';
+      }
+    }
+
+    const totalSteps = scenarioObj.steps.length;
+    listEl.innerHTML = scenarioObj.steps.map((step, idx) => {
+      const srcLabel = step.source_component || 'external';
+      const dstLabel = step.target_component || step.log_source || '-';
+      const moveBadge = step.movement_type ? `<span class="badge mono">${escapeHtml(step.movement_type)}</span>` : '';
+      const burstBadge = (step.burst_count && step.burst_count > 1) ? `<span class="badge mono">×${escapeHtml(step.burst_count)}</span>` : '';
+      const reqStr = Array.isArray(step.requires_facts) && step.requires_facts.length ? `req:[${step.requires_facts.join(',')}]` : '';
+      const prodStr = Array.isArray(step.produces_facts) && step.produces_facts.length ? `prod:[${step.produces_facts.join(',')}]` : '';
+      const factsLine = [reqStr, prodStr].filter(Boolean).join(' → ');
+      return (
+        `<div style="border:1px solid var(--border);border-radius:6px;padding:6px 8px;font-size:11.5px;">` +
+          `<div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">` +
+            `<div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">` +
+              `<strong class="mono">#${idx + 1}</strong>` +
+              `<span class="mono">${escapeHtml(srcLabel)} → ${escapeHtml(dstLabel)}</span>` +
+              `<span class="badge mono">${escapeHtml(step.mitre_technique || '')}</span>` +
+              moveBadge + burstBadge +
+            `</div>` +
+            `<div style="display:flex;gap:3px;">` +
+              `<button type="button" class="btn btn-mini btn-secondary" data-step-up="${idx}" ${idx === 0 ? 'disabled' : ''} title="${escapeHtml(t('sc.step_up'))}">▲</button>` +
+              `<button type="button" class="btn btn-mini btn-secondary" data-step-down="${idx}" ${idx === totalSteps - 1 ? 'disabled' : ''} title="${escapeHtml(t('sc.step_down'))}">▼</button>` +
+              `<button type="button" class="btn btn-mini btn-secondary" data-step-del="${idx}" ${totalSteps <= 1 ? 'disabled' : ''} title="${escapeHtml(t('sc.step_del'))}">✕</button>` +
+            `</div>` +
+          `</div>` +
+          `<div class="muted mono" style="margin-top:3px;font-size:10.5px;">` +
+            `${escapeHtml(step.log_source || '')} · ${escapeHtml(step.action || '')} (${escapeHtml(step.outcome || '')}) · +${escapeHtml(step.delay_seconds || 0)}s` +
+            (step.movement_vector ? ` · ${escapeHtml(step.movement_vector)}` : '') +
+          `</div>` +
+          (factsLine ? `<div class="muted mono" style="margin-top:2px;font-size:10px;">${escapeHtml(factsLine)}</div>` : '') +
+        `</div>`
+      );
+    }).join('');
+
+    listEl.querySelectorAll('[data-step-up]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.getAttribute('data-step-up'));
+        if (!state.lastScenarioObj || idx <= 0) return;
+        const arr = state.lastScenarioObj.steps;
+        const tmp = arr[idx - 1];
+        arr[idx - 1] = arr[idx];
+        arr[idx] = tmp;
+        await applyScenarioYamlReverify(JSON.stringify({ scenarios: [state.lastScenarioObj] }, null, 2), state.lastScenarioCandidates, { normalizeSteps: true });
+      });
+    });
+    listEl.querySelectorAll('[data-step-down]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.getAttribute('data-step-down'));
+        if (!state.lastScenarioObj || idx >= state.lastScenarioObj.steps.length - 1) return;
+        const arr = state.lastScenarioObj.steps;
+        const tmp = arr[idx + 1];
+        arr[idx + 1] = arr[idx];
+        arr[idx] = tmp;
+        await applyScenarioYamlReverify(JSON.stringify({ scenarios: [state.lastScenarioObj] }, null, 2), state.lastScenarioCandidates, { normalizeSteps: true });
+      });
+    });
+    listEl.querySelectorAll('[data-step-del]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const idx = Number(btn.getAttribute('data-step-del'));
+        if (!state.lastScenarioObj || state.lastScenarioObj.steps.length <= 1) return;
+        state.lastScenarioObj.steps.splice(idx, 1);
+        await applyScenarioYamlReverify(JSON.stringify({ scenarios: [state.lastScenarioObj] }, null, 2), state.lastScenarioCandidates, { normalizeSteps: true });
+      });
+    });
+  }
+
   async function generateCustomScenario() {
     clearError();
     const prompt = $('sc-gen-prompt').value.trim();
@@ -2104,48 +2409,10 @@
       } else {
         statusEl.textContent = firstSc ? `${firstSc.id} (${state.customScenarioSteps} steps${timingTag})` : '';
       }
-      const judgeBox = $('sc-llm-judge-box');
-      if (judgeBox && bestScScore) {
-        const isKo = state.lang === 'ko';
-        const modeLbl = bestScScore.mode === 'hybrid_rubric_llm'
-          ? (isKo ? `정량 30%(${bestScScore.rubric_score}) + LLM 심사관 70%(${bestScScore.llm_judge_score})` : `Rubric 30%(${bestScScore.rubric_score}) + LLM Judge 70%(${bestScScore.llm_judge_score})`)
-          : (isKo ? '정량 루브릭 100% (LLM 미연결)' : 'Normalized Rubric 100% (no LLM)');
-        const metricLabels = {
-          path_realism: isKo ? '자산 간 이동·정체 방지' : 'Cross-Node Hops',
-          movement_and_causality: isKo ? '수직/수평·인과 연쇄' : 'Movement & Facts',
-          vector_specificity: isKo ? '이동 수단 명시성' : 'Vector Clarity',
-          triage_and_correlation: isKo ? '60초 트리아지·버스트' : 'Triage & Burst',
-          objective_and_crown_jewel: isKo ? '핵심 자산 도달' : 'Crown Jewel',
-          kill_chain_progression: isKo ? '킬체인 전개' : 'Kill-Chain',
-          telemetry_visibility: isKo ? '로그 가시성' : 'Telemetry',
-          signal_realism: isKo ? '배경 현실성' : 'Signal',
-        };
-        const mHtml = (bestScScore.metrics || []).map((m) => (
-          `<span class="badge mono">${escapeHtml(metricLabels[m.key] || m.key)} ${Math.round((m.raw_ratio || 0) * 100)}%</span>`
-        )).join(' ');
-        const candListHtml = cands.length > 1
-          ? `<div style="margin-top:4px; font-size:11.5px;" class="muted">` +
-            cands.map((c, idx) => `#${idx + 1} ${escapeHtml(c.id)}: ${c.score && c.score.disqualified ? 'DISQ' : `${escapeHtml(c.score ? c.score.total : '-')}${isKo ? '점' : ''}`}`).join(' · ') +
-            `</div>`
-          : '';
-        const rationaleHtml = bestScScore.llm_rationale
-          ? `<div style="margin-top:5px;"><strong>${isKo ? '심사관(Purple-Team LLM) 총평:' : 'LLM Judge:'}</strong> ${escapeHtml(bestScScore.llm_rationale)}</div>`
-          : '';
-        const critiquesHtml = Array.isArray(bestScScore.llm_critiques) && bestScScore.llm_critiques.length > 0
-          ? `<ul style="margin:4px 0 0 16px; padding:0; font-size:11.5px;" class="muted">${bestScScore.llm_critiques.map((cr) => `<li>${escapeHtml(cr)}</li>`).join('')}</ul>`
-          : '';
-        judgeBox.classList.remove('hidden', 'is-warn', 'is-err');
-        if (!bestScScore.gate_passed) judgeBox.classList.add('is-err');
-        else if (bestScScore.total < 60) judgeBox.classList.add('is-warn');
-        judgeBox.innerHTML =
-          `<strong>${escapeHtml(bestScScore.total)}/100 · ${escapeHtml(modeLbl)}</strong>` +
-          (mHtml ? `<div style="margin-top:4px; display:flex; flex-wrap:wrap; gap:4px;">${mHtml}</div>` : '') +
-          candListHtml +
-          rationaleHtml +
-          critiquesHtml;
-      }
+      renderScenarioJudgeBox(bestScScore, cands);
       renderScenarioDetectionCoverage(resp.detection_coverage || null);
       renderScenarioThreatFrameworks(resp.threat_frameworks || null);
+      renderScenarioKillChainEditor(firstSc, cands, resp.yaml || '');
       if (resp.attack_tree) renderAttackTreeBox(resp.attack_tree);
       const customScName = ($('sc-gen-name') && $('sc-gen-name').value.trim()) || null;
       await saveScenarioToWorkspace(
@@ -2154,7 +2421,7 @@
         state.customScenarioYaml,
         state.customScenarioSteps
       );
-      await runSimulation({ animate: true });
+      await runSimulation({ animate: true, stayOnCurrentView: true });
     } catch (err) {
       statusEl.textContent = '';
       showError(`Scenario compilation failed: ${err.message}`);
@@ -2313,11 +2580,22 @@
       renderTimeline();
       renderEventTable();
     });
+    $('btn-simulate').addEventListener('click', () => runSimulation({ animate: true }));
     $('btn-theme-toggle').addEventListener('click', toggleTheme);
     $('health-pill').addEventListener('click', openLlmModal);
     $('btn-llm-close').addEventListener('click', closeLlmModal);
     $('btn-llm-cancel').addEventListener('click', closeLlmModal);
     $('btn-llm-apply').addEventListener('click', applyLlmModalConfig);
+    wireBackdropClose($('llm-config-modal'), closeLlmModal);
+    document.querySelectorAll('.llm-mode-tab[data-llm-mode]').forEach((btn) => {
+      btn.addEventListener('click', () => selectLlmModalMode(btn.getAttribute('data-llm-mode')));
+    });
+    if ($('llm-api-provider')) {
+      $('llm-api-provider').addEventListener('change', (e) => applyApiProviderPreset(e.target.value));
+    }
+    if ($('btn-api-models-fetch')) {
+      $('btn-api-models-fetch').addEventListener('click', fetchLiveApiModels);
+    }
     liveLab = window.createArchSimLiveLab({
       state,
       $,
@@ -2486,17 +2764,16 @@
     });
     $('btn-sc-auto-adapt').addEventListener('click', applyAutoAdaptedScenario);
     $('btn-preview-export').addEventListener('click', previewExportFormat);
+    $('btn-toggle-sc-yaml').addEventListener('click', () => {
+      const wrap = $('sc-yaml-editor-wrap');
+      if (wrap) wrap.classList.toggle('hidden');
+    });
+    $('btn-sc-yaml-apply').addEventListener('click', () => {
+      const yamlEl = $('sc-yaml-editor');
+      if (yamlEl) applyScenarioYamlReverify(yamlEl.value, state.lastScenarioCandidates);
+    });
     $('btn-clear-custom-sc').addEventListener('click', () => {
-      state.customScenarioYaml = null;
-      state.customScenarioId = null;
-      state.customScenarioSteps = 0;
-      state.lastScVerify = null;
-      renderCustomScenarioBar();
-      renderWorkspaceSelectors();
-      renderVerifyStrip($('sc-verify-badge'), null);
-      renderScenarioDetectionCoverage(null);
-      renderScenarioThreatFrameworks(null);
-      saveDraft();
+      clearActiveCustomScenarioUI();
     });
 
     $('btn-save-topo').addEventListener('click', () => saveTopologyToWorkspace(null));
@@ -2988,6 +3265,7 @@
       renderWorkspaceSelectors();
       if (state.customScenarioYaml) {
         checkScenarioCompatibility();
+        hydrateActiveCustomScenario(state.customScenarioYaml);
       }
       if (restoredDraft && restoredDraft.activeView && VIEW_BREADCRUMBS[restoredDraft.activeView]) {
         switchView(restoredDraft.activeView);

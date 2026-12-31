@@ -41,7 +41,10 @@ from archsim.models import (
 )
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
+from archsim.parsers.natural_language import apply_security_posture
+from archsim.parsers.topology import parse_topology_dict
 from archsim.rules_gen import RuleFormat, evaluate_scenario_detection_coverage, generate_detection_rules
+from archsim.scoring import score_scenario_candidate
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
@@ -49,7 +52,13 @@ from archsim.simulator.dsl import (
     _infer_missing_movement_fields,
     load_custom_scenarios_yaml,
 )
-from archsim.verifier import repair_topology_deterministic, verify_custom_scenario, verify_topology
+from archsim.threat_model import analyze_scenario_threat_frameworks, analyze_topology_threat_model
+from archsim.verifier import (
+    extract_excluded_asset_types,
+    repair_topology_deterministic,
+    verify_custom_scenario,
+    verify_topology,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["refine-preview"])
 
@@ -164,6 +173,12 @@ def _serialize_architecture_yaml(spec: ArchitectureSpec) -> str:
             item["vulnerabilities"] = list(c.vulnerabilities)
         if c.metadata:
             item["metadata"] = dict(c.metadata)
+        if c.tags:
+            item["tags"] = dict(c.tags)
+        if c.ip_address:
+            item["ip_address"] = c.ip_address
+        if c.fqdn:
+            item["fqdn"] = c.fqdn
         comps_out.append(item)
 
     edges_out: list[dict[str, Any]] = []
@@ -273,6 +288,38 @@ def _wire_new_component(spec: ArchitectureSpec, comp: InfraComponent, default_po
             if (comp.id, tgt.id) not in existing_pairs:
                 spec.edges.append(
                     InfraEdge(source=comp.id, target=tgt.id, protocol="https", allowed_ports=list(default_ports))
+                )
+    elif comp.type in (AssetType.IAM, AssetType.IDP_SSO):
+        sources = [
+            c
+            for c in spec.components
+            if c.id != comp.id and c.type in (AssetType.KUBERNETES, AssetType.CICD, AssetType.WORKSTATION, AssetType.IDP_SSO)
+        ]
+        if sources:
+            src = sources[0]
+            if (src.id, comp.id) not in existing_pairs:
+                spec.edges.append(
+                    InfraEdge(
+                        source=src.id,
+                        target=comp.id,
+                        protocol="irsa/oidc" if comp.type == AssetType.IAM else "https",
+                        edge_type="identity_trust" if comp.type == AssetType.IAM else "network",
+                        allowed_ports=list(default_ports),
+                    )
+                )
+    elif comp.type == AssetType.ACTIVE_DIRECTORY:
+        sources = [c for c in spec.components if c.id != comp.id and c.type in (AssetType.WORKSTATION, AssetType.EDR, AssetType.VPN)]
+        if sources:
+            src = sources[0]
+            if (src.id, comp.id) not in existing_pairs:
+                spec.edges.append(
+                    InfraEdge(
+                        source=src.id,
+                        target=comp.id,
+                        protocol="kerberos/ldap",
+                        edge_type="identity_trust",
+                        allowed_ports=list(default_ports),
+                    )
                 )
     elif comp.type in (AssetType.SIEM, AssetType.EDR):
         sources = [c for c in spec.components if c.id != comp.id and c.type in (app_types | {AssetType.WORKSTATION})]
@@ -468,9 +515,52 @@ def _refine_topology_rules(base_spec: ArchitectureSpec, instruction: str, lang: 
                 if not any(e.source == src_c.id and e.target == dst_c.id for e in spec.edges):
                     spec.edges.append(InfraEdge(source=src_c.id, target=dst_c.id, protocol="https", allowed_ports=[443]))
 
+    # Security posture instructions (hardened / realistic / vulnerable_lab)
+    if any(w in low for w in ("hardened", "하드닝", "강화 보안", "보안 강화")):
+        spec = apply_security_posture(spec, "hardened")
+    elif any(w in low for w in ("vulnerable_lab", "vulnerable lab", "취약점 실습", "취약 랩", "취약 환경")):
+        spec = apply_security_posture(spec, "vulnerable_lab")
+    elif any(w in low for w in ("realistic posture", "현실 모드", "현실적 보안")):
+        spec = apply_security_posture(spec, "realistic")
+
     enriched = enrich_architecture(spec)
     diff = _compute_topology_diff(base_spec, enriched)
     return enriched, _format_diff_summary(diff, lang)
+
+
+def _summarize_paths_and_chokes(spec: ArchitectureSpec) -> dict[str, Any]:
+    from collections import Counter
+
+    from archsim.simulator.context import TopologyContext
+    from archsim.simulator.threats.graph_path import find_attack_paths
+
+    topo_ctx = TopologyContext(spec)
+    raw_paths = find_attack_paths(topo_ctx, max_hops=5, include_internal=True)
+    paths_out: list[dict[str, Any]] = []
+    choke_counter: Counter[str] = Counter()
+    for idx, raw_path in enumerate(raw_paths[:10]):
+        hop_ids: list[str] = []
+        for item in raw_path:
+            node = item[0] if isinstance(item, tuple) else item
+            nid = node.id if hasattr(node, "id") else str(node)
+            if nid and (not hop_ids or hop_ids[-1] != nid):
+                hop_ids.append(nid)
+        if len(hop_ids) < 2:
+            continue
+        inter = hop_ids[1:-1] if len(hop_ids) >= 3 else [hop_ids[0]]
+        for h in inter:
+            choke_counter[h] += 1
+        paths_out.append(
+            {
+                "id": f"path_{idx + 1}",
+                "hops": hop_ids,
+                "target": hop_ids[-1],
+                "choke_point": inter[0],
+                "label": " → ".join(hop_ids),
+            }
+        )
+    chokes_out = [{"component_id": cid, "path_count": cnt} for cid, cnt in choke_counter.most_common(5)]
+    return {"attack_paths": paths_out, "choke_points": chokes_out}
 
 
 @router.post("/topology/refine")
@@ -485,8 +575,12 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
     if req.use_llm:
         try:
             cfg = LLMConfig.from_env()
-        except (LLMError, ValueError, TypeError):
+        except (LLMError, ValueError, TypeError) as exc:
+            if req.strict_llm:
+                raise HTTPException(status_code=502, detail=f"LLM configuration invalid: {exc}") from exc
             cfg = None
+        if cfg is None and req.strict_llm:
+            raise HTTPException(status_code=502, detail="LLM topology refine requested in strict mode, but no LLM is configured.")
 
     refined_spec: ArchitectureSpec | None = None
     diff_summary = ""
@@ -510,6 +604,9 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
                     "criticality": c.criticality,
                     "vulnerabilities": list(c.vulnerabilities),
                     "metadata": dict(c.metadata),
+                    "tags": dict(c.tags),
+                    "ip_address": c.ip_address,
+                    "fqdn": c.fqdn,
                 }
                 for c in base_spec.components
             ],
@@ -541,8 +638,10 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
             topo_dict = data.get("topology") if isinstance(data, dict) else None
             if not isinstance(topo_dict, dict) or not topo_dict.get("components"):
                 raise LLMError("LLM refine returned missing or empty 'topology'.")
-            cand_yaml = yaml.safe_dump(topo_dict, sort_keys=False, allow_unicode=True)
-            refined_spec = enrich_architecture(parse_architecture_text(cand_yaml, fmt="topology", use_llm=False))
+            _allow_ws = AssetType.WORKSTATION not in extract_excluded_asset_types(req.instruction)
+            refined_spec = enrich_architecture(
+                parse_topology_dict(topo_dict, infer_workstation=_allow_ws)
+            )
             diff_summary = str(data.get("diff_summary") or "").strip()
             used_llm = True
         except (LLMError, ValueError, yaml.YAMLError) as exc:
@@ -553,12 +652,36 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
     if refined_spec is None:
         refined_spec, diff_summary = _refine_topology_rules(base_spec, req.instruction, req.lang)
     else:
-        refined_spec, _ = repair_topology_deterministic(refined_spec)
+        pre_report = verify_topology(refined_spec, user_prompt=req.instruction)
+        if not pre_report.passed and cfg is not None:
+            try:
+                err_lines = "; ".join(f"[{e.code}] {e.target}: {e.message}" for e in pre_report.errors[:6])
+                repair_client = OpenAICompatibleLLMClient(cfg)
+                rep_data = repair_client.complete_json(
+                    "You are a senior security architect fixing invariant violations in a refined topology. "
+                    "Return ONLY raw JSON: {\"topology\": {...}, \"diff_summary\": \"...\"}.",
+                    f"Instruction: {req.instruction}\nPrevious topology YAML:\n{_serialize_architecture_yaml(refined_spec)}\n"
+                    f"Invariant errors: {err_lines}",
+                )
+                rep_topo = rep_data.get("topology") if isinstance(rep_data, dict) else None
+                if isinstance(rep_topo, dict) and rep_topo.get("components"):
+                    _allow_ws_r = AssetType.WORKSTATION not in extract_excluded_asset_types(req.instruction)
+                    rep_spec = enrich_architecture(
+                        parse_topology_dict(rep_topo, infer_workstation=_allow_ws_r)
+                    )
+                    if verify_topology(rep_spec, user_prompt=req.instruction).passed:
+                        refined_spec = rep_spec
+                        if rep_data.get("diff_summary"):
+                            diff_summary = str(rep_data["diff_summary"]).strip()
+            except (LLMError, ValueError, yaml.YAMLError):
+                pass
+        refined_spec, _ = repair_topology_deterministic(refined_spec, user_prompt=req.instruction)
 
     diff = _compute_topology_diff(base_spec, refined_spec)
     if not diff_summary:
         diff_summary = _format_diff_summary(diff, req.lang)
-    topo_report = verify_topology(refined_spec)
+    topo_report = verify_topology(refined_spec, user_prompt=req.instruction)
+    path_info = _summarize_paths_and_chokes(refined_spec)
     return {
         "yaml": _serialize_architecture_yaml(refined_spec),
         "architecture": refined_spec.model_dump(mode="json"),
@@ -569,6 +692,8 @@ def api_refine_topology(req: TopologyRefineRequest) -> dict[str, Any]:
         "component_count": len(refined_spec.components),
         "edge_count": len(refined_spec.edges),
         "verification": topo_report.model_dump(mode="json"),
+        "threat_model": analyze_topology_threat_model(refined_spec),
+        **path_info,
     }
 
 
@@ -989,8 +1114,12 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
     if req.use_llm:
         try:
             cfg = LLMConfig.from_env()
-        except (LLMError, ValueError, TypeError):
+        except (LLMError, ValueError, TypeError) as exc:
+            if req.strict_llm:
+                raise HTTPException(status_code=502, detail=f"LLM configuration invalid: {exc}") from exc
             cfg = None
+        if cfg is None and req.strict_llm:
+            raise HTTPException(status_code=502, detail="LLM scenario refine requested in strict mode, but no LLM is configured.")
 
     refined: list[CustomAttackScenario] | None = None
     diff_summary = ""
@@ -1000,13 +1129,34 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
     if cfg is not None:
         lang_name = "Korean" if req.lang == "ko" else "English"
         topo_brief = {
-            "components": [{"id": c.id, "type": c.type.value, "log_sources": [s.value for s in c.log_sources]} for c in spec.components],
+            "components": [
+                {
+                    "id": c.id,
+                    "type": c.type.value,
+                    "zone": c.zone.value,
+                    "exposure": c.exposure,
+                    "vulnerabilities": list(c.vulnerabilities),
+                    "log_sources": [s.value for s in c.log_sources],
+                }
+                for c in spec.components
+            ],
+            "edges": [
+                {
+                    "source": e.source,
+                    "target": e.target,
+                    "protocol": e.protocol,
+                    "edge_type": e.edge_type,
+                    "allowed_ports": list(e.allowed_ports),
+                }
+                for e in spec.edges
+            ],
             "detected_log_sources": [s.value for s in spec.detected_log_sources],
         }
         sys_prompt = (
             "You are a purple-team attack scenario engineer performing a surgical edit on ArchSim custom scenario YAML. "
             "Keep valid MITRE technique IDs (Txxxx or Txxxx.xxx), use only log_sources/component IDs present in the topology, "
-            "and preserve untouched steps. "
+            "preserve untouched steps, and keep/populate source_component, movement_type, movement_vector, burst_count, "
+            "requires_facts, and produces_facts on every step. "
             f"Respond ONLY with raw JSON (write 'diff_summary' in {lang_name}): "
             '{"scenarios": [...], "diff_summary": "concise change summary"}.'
         )
@@ -1021,7 +1171,47 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
             raw_list = data.get("scenarios") if isinstance(data, dict) else None
             if not isinstance(raw_list, list) or not raw_list:
                 raise LLMError("LLM scenario refine returned empty 'scenarios'.")
-            refined = [CustomAttackScenario.model_validate(item) for item in raw_list]
+            cand_refined = [CustomAttackScenario.model_validate(item) for item in raw_list]
+            cand_norm = [
+                sc.model_copy(update={"steps": _infer_missing_movement_fields(sc.steps, spec, actor_category=sc.actor_category)})
+                for sc in cand_refined
+            ]
+            base_err_keys = (
+                {(e.code, e.target) for e in verify_custom_scenario(scenarios[0], spec).errors}
+                if scenarios
+                else set()
+            )
+            rep_check = verify_custom_scenario(cand_norm[0], spec)
+            new_errs = [e for e in rep_check.errors if (e.code, e.target) not in base_err_keys]
+            if new_errs:
+                err_txt = "; ".join(f"[{e.code}] {e.target}: {e.message}" for e in new_errs[:6])
+                rep_data = client.complete_json(
+                    sys_prompt,
+                    f"Topology:\n{json.dumps(topo_brief, ensure_ascii=False)}\n\n"
+                    f"Previous invalid refined scenario:\n{json.dumps([s.model_dump(mode='json') for s in cand_norm], ensure_ascii=False)}\n\n"
+                    f"Verification errors to fix: {err_txt}\nInstruction:\n{req.instruction}",
+                )
+                rep_list = rep_data.get("scenarios") if isinstance(rep_data, dict) else None
+                if isinstance(rep_list, list) and rep_list:
+                    repaired_sc = [CustomAttackScenario.model_validate(item) for item in rep_list]
+                    repaired_norm = [
+                        sc.model_copy(update={"steps": _infer_missing_movement_fields(sc.steps, spec, actor_category=sc.actor_category)})
+                        for sc in repaired_sc
+                    ]
+                    rep_new_errs = [
+                        e
+                        for e in verify_custom_scenario(repaired_norm[0], spec).errors
+                        if (e.code, e.target) not in base_err_keys
+                    ]
+                    if not rep_new_errs:
+                        cand_norm = repaired_norm
+                        if rep_data.get("diff_summary"):
+                            data = rep_data
+                    else:
+                        raise LLMError(f"Refined scenario still introduced verification errors after 1-shot repair: {err_txt}")
+                else:
+                    raise LLMError(f"Refined scenario failed verification: {err_txt}")
+            refined = cand_norm
             diff_summary = str(data.get("diff_summary") or "").strip()
             used_llm = True
         except (LLMError, ValueError) as exc:
@@ -1051,8 +1241,11 @@ def api_refine_scenarios(req: ScenarioRefineRequest) -> dict[str, Any]:
         "llm_warnings": llm_warnings,
     }
     if refined:
-        out["verification"] = verify_custom_scenario(refined[0], spec).model_dump(mode="json")
+        primary_rep = verify_custom_scenario(refined[0], spec)
+        out["verification"] = primary_rep.model_dump(mode="json")
+        out["score"] = score_scenario_candidate(refined[0], spec, primary_rep, prompt=req.instruction).model_dump(mode="json")
         out["detection_coverage"] = evaluate_scenario_detection_coverage(refined[0], spec)
+        out["threat_frameworks"] = analyze_scenario_threat_frameworks(refined[0], spec)
     return out
 
 

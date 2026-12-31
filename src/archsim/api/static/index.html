@@ -21,7 +21,7 @@
           </svg>
         </div>
         <div class="brand-meta">
-          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.2.0</span></div>
+          <div class="brand-title">ARCHSIM <span class="ver-pill">v1.3.0</span></div>
           <div class="brand-sub" data-i18n="brand.sub">Telemetry &amp; Actor Ops</div>
         </div>
       </div>
@@ -1033,6 +1033,9 @@
                     <option value="onprem_ad_dmz" data-i18n="topo.bp_onprem_ad">Blueprint: On-Prem AD + DMZ</option>
                     <option value="fintech_segmented" data-i18n="topo.bp_fintech">Blueprint: Fintech Segmented Ledger</option>
                     <option value="cloud_data_platform" data-i18n="topo.bp_data">Blueprint: Cloud Data Platform</option>
+                    <option value="healthcare_emr_hybrid" data-i18n="topo.bp_healthcare">Blueprint: Healthcare EMR Hybrid</option>
+                    <option value="ecommerce_high_traffic" data-i18n="topo.bp_ecommerce">Blueprint: E-Commerce High-Traffic</option>
+                    <option value="ai_rag_platform" data-i18n="topo.bp_ai_rag">Blueprint: AI / RAG LLM Platform</option>
                   </select>
                 </div>
                 <div class="grid-3" style="margin-bottom:8px;">
@@ -1325,6 +1328,20 @@
                   <div id="sc-llm-judge-box" class="verify-strip hidden" style="margin-top:6px;"></div>
                   <div id="sc-coverage-box" class="verify-strip hidden" style="margin-top:6px;"></div>
                   <div id="sc-frameworks-box" class="verify-strip hidden" style="margin-top:6px;"></div>
+                  <div id="sc-killchain-editor" class="hidden" style="margin-top:8px; padding:8px; border:1px solid var(--border); border-radius:8px; background:var(--surface-2, transparent);">
+                    <div style="display:flex; align-items:center; justify-content:space-between; gap:8px; flex-wrap:wrap; margin-bottom:6px;">
+                      <strong style="font-size:12px;" data-i18n="sc.editor_title">Kill-Chain Storyboard &amp; Editor</strong>
+                      <button id="btn-toggle-sc-yaml" class="btn btn-mini btn-secondary" type="button" data-i18n="sc.yaml_toggle">Edit YAML</button>
+                    </div>
+                    <div id="sc-cand-tabs" class="hidden" style="display:flex; flex-wrap:wrap; gap:4px; margin-bottom:6px;"></div>
+                    <div id="sc-steps-list" style="display:flex; flex-direction:column; gap:5px;"></div>
+                    <div id="sc-yaml-editor-wrap" class="hidden" style="margin-top:8px;">
+                      <textarea id="sc-yaml-editor" class="code-textarea" rows="10" aria-label="Custom scenario YAML editor"></textarea>
+                      <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+                        <button id="btn-sc-yaml-apply" class="btn btn-mini btn-primary" type="button" data-i18n="sc.yaml_apply">Apply &amp; Re-Verify YAML</button>
+                      </div>
+                    </div>
+                  </div>
                   <pre id="sc-wazuh-rules-preview" class="code-preview hidden" style="margin-top:6px; max-height:220px; overflow:auto; font-size:11px; padding:8px; border-radius:6px; border:1px solid var(--border); white-space:pre-wrap; word-break:break-all;"></pre>
                 </div>
                 <div id="custom-sc-active-bar" class="custom-sc-bar hidden">

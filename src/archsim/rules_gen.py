@@ -207,6 +207,9 @@ class GeneratedRuleSummary(BaseModel):
     mitre_techniques: list[str] = Field(default_factory=list)
     mitre_tactics: list[str] = Field(default_factory=list)
     match_patterns: list[str] = Field(default_factory=list)
+    burst_count: int = 1
+    burst_interval_seconds: int = 2
+    os_filter: str = "any"
 
 
 class RulesGenerationResult(BaseModel):
@@ -261,13 +264,25 @@ def _extract_custom_step_patterns(event_type: str, action: str, tech: str, detai
         pats.append(action)
     if tech:
         pats.append(tech)
-    for key in ("uri", "command_line", "query", "process_name", "path", "domain"):
+    for key in (
+        "uri",
+        "uri_path",
+        "command_line",
+        "query",
+        "sql_statement",
+        "query_name",
+        "process_name",
+        "file_path",
+        "path",
+        "object_key",
+        "domain",
+    ):
         raw = details.get(key)
         if isinstance(raw, str):
-            token = raw.strip()
+            token = re.sub(r"\{[a-z_]+\}", "", raw).strip()
             if 4 <= len(token) <= 64 and "\n" not in token and "\r" not in token:
                 pats.append(token)
-    return list(dict.fromkeys(pats))[:6]
+    return list(dict.fromkeys(pats))[:8]
 
 
 def _select_compatible_builtins(spec: ArchitectureSpec) -> list[str]:
@@ -317,6 +332,8 @@ def _render_wazuh_xml(
             ]
         )
 
+    used_ids: set[int] = {base_rule_id, *(int(r.rule_id) for r in rules if r.rule_id.isdigit())}
+    next_corr_id = base_rule_id + 500
     for r in rules:
         match_expr = "|".join(_regex_escape_pattern(p) for p in r.match_patterns)
         lines.append(f'  <rule id="{xml_escape(r.rule_id)}" level="{r.wazuh_level}">')
@@ -332,7 +349,8 @@ def _render_wazuh_xml(
             src_re = f"^{re.escape(r.log_source)}$"
             lines.append(f"    <if_sid>{effective_parent}</if_sid>")
             lines.append(f'    <field name="log_source" type="pcre2">{xml_escape(src_re)}</field>')
-            lines.append('    <field name="severity" type="pcre2">^(medium|high|critical)$</field>')
+            sev_re = "^(low|medium|high|critical)$" if r.severity == "low" else "^(medium|high|critical)$"
+            lines.append(f'    <field name="severity" type="pcre2">{sev_re}</field>')
             if r.target_components:
                 comp_re = "^(" + "|".join(re.escape(c) for c in r.target_components) + ")$"
                 lines.append(f'    <field name="dst_component" type="pcre2">{xml_escape(comp_re)}</field>')
@@ -348,6 +366,25 @@ def _render_wazuh_xml(
         lines.append(f"    <group>{xml_escape(grp_slug)},</group>")
         lines.append("  </rule>")
         lines.append("")
+        if r.burst_count >= 3:
+            while next_corr_id in used_ids:
+                next_corr_id += 1
+            used_ids.add(next_corr_id)
+            freq = min(r.burst_count, 10)
+            tf = max(30, r.burst_count * max(1, r.burst_interval_seconds) * 2)
+            corr_level = min(14, r.wazuh_level + 2)
+            lines.append(f'  <rule id="{next_corr_id}" level="{corr_level}" frequency="{freq}" timeframe="{tf}">')
+            lines.append(f"    <if_matched_sid>{xml_escape(r.rule_id)}</if_matched_sid>")
+            lines.append(f"    <description>{xml_escape(f'ArchSim [{r.scenario_id}]: Burst correlation ({freq}x/{tf}s) - {r.title}')}</description>")
+            if r.mitre_techniques:
+                lines.append("    <mitre>")
+                for tech in r.mitre_techniques:
+                    lines.append(f"      <id>{xml_escape(tech)}</id>")
+                lines.append("    </mitre>")
+            lines.append(f"    <group>{xml_escape(grp_slug)},frequency_correlation,</group>")
+            lines.append("  </rule>")
+            lines.append("")
+            next_corr_id += 1
 
     lines.append("</group>")
     return "\n".join(lines) + "\n"
@@ -453,6 +490,9 @@ def generate_detection_rules(
                         mitre_techniques=[step.mitre_technique],
                         mitre_tactics=[step.mitre_tactic],
                         match_patterns=patterns,
+                        burst_count=int(getattr(step, "burst_count", 1) or 1),
+                        burst_interval_seconds=int(getattr(step, "burst_interval_seconds", 2) or 2),
+                        os_filter=str(getattr(step, "os_filter", "any") or "any"),
                     )
                 )
             continue
@@ -509,6 +549,7 @@ def evaluate_scenario_detection_coverage(
 ) -> dict[str, Any]:
     """Evaluate per-step Wazuh decoder coverage and 60-second SOC triage readiness."""
     comp_by_id = {c.id: c for c in spec.components}
+    has_siem = any(c.type == AssetType.SIEM for c in spec.components)
     detected_sources = set(spec.detected_log_sources)
     for c in spec.components:
         detected_sources.update(c.log_sources)
@@ -521,11 +562,20 @@ def evaluate_scenario_detection_coverage(
     triage_sum = 0
 
     for idx, st in enumerate(scenario.steps, start=1):
-        comp = comp_by_id.get(st.target_component or "")
-        has_source = st.log_source in detected_sources and (
-            comp is None or st.log_source in comp.log_sources
-        )
-        decoder = _WAZUH_DECODER_MAP.get(st.log_source, "json (archsim custom)")
+        explicit_tid = (st.target_component or "").strip()
+        comp = comp_by_id.get(explicit_tid) if explicit_tid else None
+        if explicit_tid and comp is None:
+            has_source = False
+        else:
+            has_source = st.log_source in detected_sources and (
+                comp is None or st.log_source in comp.log_sources
+            )
+        if st.log_source in (LogSourceType.EDR_PROCESS, LogSourceType.EDR_NETWORK, LogSourceType.EDR_DNS) and st.os_filter == "windows":
+            decoder = "windows_eventchannel"
+        elif st.log_source == LogSourceType.EDR_FILE and st.os_filter in ("windows", "linux"):
+            decoder = "syscheck"
+        else:
+            decoder = _WAZUH_DECODER_MAP.get(st.log_source, "json (archsim custom)")
         d = st.details or {}
 
         who_ok = any(
@@ -538,12 +588,11 @@ def evaluate_scenario_detection_coverage(
         )
         where_ok = any(k in d for k in ("src_ip", "client_ip", "source_ip")) or bool(st.source_component)
         what_ok = any(
-            k in d for k in ("command_line", "uri_path", "query", "object_key", "process_name", "cve", "pod_name", "workflow")
+            k in d for k in ("command_line", "uri_path", "query", "sql_statement", "object_key", "process_name", "cve", "pod_name", "workflow", "file_path")
         ) or bool(st.movement_vector)
-        corr_ok = (
-            any(k in d for k in ("session_id", "parent_pid", "role_arn", "access_key_id", "stolen_token"))
-            or bool(st.requires_facts)
-            or bool(st.produces_facts)
+        corr_ok = any(
+            k in d
+            for k in ("session_id", "parent_pid", "ppid", "role_arn", "access_key_id", "stolen_token", "src_ip", "user")
         )
         triage_score = int(who_ok) + int(where_ok) + int(what_ok) + int(corr_ok)
         triage_sum += triage_score
@@ -611,6 +660,7 @@ def evaluate_scenario_detection_coverage(
     triage_readiness_pct = round(100 * triage_sum / max(1, total * 4))
     return {
         "scenario_id": scenario.id,
+        "has_siem": has_siem,
         "total_steps": total,
         "covered_steps": covered_cnt,
         "partial_steps": partial_cnt,

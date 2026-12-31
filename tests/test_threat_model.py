@@ -954,10 +954,18 @@ def test_audit_fixes_sim_keys_s_inv_cred_opt_cut_stix_and_judge_parity() -> None
     assert objs[0]["type"] == "attack-flow"
     assert objs[-1]["type"] == "extension-definition"
     af_ext_id = objs[-1]["id"]
+    ext_creator = objs[-1]["created_by_ref"]
+    assert any(o["type"] == "identity" and o["id"] == ext_creator for o in objs)
     for o in objs[:-1]:
+        if o["type"] == "identity":
+            assert o["created"].endswith("Z")
+            assert o["modified"].endswith("Z")
+            continue
         assert o["created"].endswith("Z")
         assert o["modified"].endswith("Z")
         assert af_ext_id in o["extensions"]
+        if o["type"] == "attack-action":
+            assert str(o["tactic_id"]).startswith("TA")
 
     # 5. Refine 2nd Judge call receives verifier_warnings
     judge_payloads: list[dict] = []
@@ -1144,3 +1152,178 @@ def test_internal_src_ip_preserved_across_public_idp_saas_hop() -> None:
     norm_ext = _infer_missing_movement_fields(steps_ext, ent, actor_category=ActorCategory.EXTERNAL_ATTACKER)
     assert norm_ext[0].details["src_ip"] == "{client_ip}"
     assert norm_ext[1].details["src_ip"] == "{client_ip}"
+
+
+def test_new_blueprints_and_nl_identity_trust_inference() -> None:
+    from archsim.parsers.natural_language import (
+        TOPOLOGY_BLUEPRINTS,
+        _parse_natural_language_rules,
+        apply_cloud_and_solutions_overrides,
+        apply_topology_generation_options,
+    )
+    from archsim.threat_model import analyze_topology_threat_model
+    from archsim.verifier import verify_topology
+
+    for bp_key in ("healthcare_emr_hybrid", "ecommerce_high_traffic"):
+        assert bp_key in TOPOLOGY_BLUEPRINTS
+        base = _parse_natural_language_rules(bp_key)
+        spec = apply_topology_generation_options(base, blueprint=bp_key, security_posture="realistic")
+        rep = verify_topology(spec)
+        assert rep.passed is True, rep.errors
+        tm = analyze_topology_threat_model(spec)
+        assert tm["unmediated_crossings_count"] == 0
+
+    # Cloud & solution overrides apply cleanly on top of blueprint
+    ecom_base = apply_topology_generation_options(
+        _parse_natural_language_rules("ecommerce"),
+        blueprint="ecommerce_high_traffic",
+    )
+    ecom_gcp = apply_cloud_and_solutions_overrides(ecom_base, cloud_env="gcp", solutions="CrowdStrike, Wazuh")
+    by_type = {c.type.value: c for c in ecom_gcp.components}
+    assert by_type["kubernetes"].vendor == "gcp_gke"
+    assert by_type["database"].vendor == "gcp_cloudsql"
+    assert by_type["object_storage"].vendor == "gcp_gcs"
+
+    # Rule-mode NL parser infers identity_trust edges, crown jewels, and explicit CVEs/SSH misconfig
+    nl_spec = _parse_natural_language_rules(
+        "AWS EKS cluster with WAF, ALB, PostgreSQL RDS, S3, Okta SSO, IAM, Bastion with SSH password auth, "
+        "Active Directory, CrowdStrike EDR, Wazuh SIEM, CVE-2024-21626"
+    )
+    assert any(e.edge_type == "identity_trust" for e in nl_spec.edges)
+    assert any(c.criticality == "tier0_crown_jewel" for c in nl_spec.components if c.type.value == "database")
+    assert any("CVE-2024-21626" in c.vulnerabilities for c in nl_spec.components)
+    assert any("ssh_password_auth" in c.vulnerabilities for c in nl_spec.components if c.type.value == "bastion")
+
+
+def test_attack_path_asset_specific_ttps_and_selectable_candidates() -> None:
+    from fastapi.testclient import TestClient
+
+    from archsim.parsers.natural_language import _parse_natural_language_rules, apply_topology_generation_options
+    from archsim.simulator.dsl import build_attack_path_scenario
+    from archsim.verifier import verify_custom_scenario
+
+    spec = apply_topology_generation_options(
+        _parse_natural_language_rules("saas"),
+        blueprint="aws_eks_saas",
+        security_posture="vulnerable_lab",
+    )
+    hops = ["edge_waf", "public_alb", "prod_eks", "aws_iam", "prod_s3"]
+    sc = build_attack_path_scenario(hops, spec)
+    assert len(sc.steps) == 5
+    by_dst = {s.target_component: s for s in sc.steps}
+    assert by_dst["edge_waf"].mitre_technique == "T1190"
+    assert by_dst["prod_eks"].mitre_technique == "T1609"
+    assert by_dst["aws_iam"].mitre_technique == "T1098.001"
+    assert by_dst["prod_s3"].mitre_technique == "T1530"
+    assert all(s.produces_facts for s in sc.steps)
+    assert all(s.requires_facts for s in sc.steps[1:])
+    rep = verify_custom_scenario(sc, spec)
+    assert rep.passed is True, rep.errors
+
+    # Best-of-N compile endpoint includes selectable yaml/steps/verification on every candidate
+    import importlib
+
+    app_mod = importlib.import_module("archsim.api.app")
+    client = TestClient(app_mod.app)
+    resp = client.post(
+        "/api/v1/scenarios/compile",
+        json={
+            "prompt": "External attack through WAF into EKS IAM and S3 exfiltration",
+            "architecture": spec.model_dump(mode="json"),
+            "num_candidates": 3,
+            "quality_mode": "deep",
+            "use_llm": False,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    cands = resp.json()["candidates"]
+    assert len(cands) >= 2
+    for cand in cands:
+        assert "yaml" in cand and "scenarios:" in cand["yaml"]
+        assert isinstance(cand.get("steps"), list) and len(cand["steps"]) >= 1
+        assert isinstance(cand.get("verification"), dict) and "passed" in cand["verification"]
+
+
+def test_bundle_ab_threat_model_and_graph_paths() -> None:
+    from archsim.models import LogSourceType
+    from archsim.simulator.context import TopologyContext
+    from archsim.simulator.threats.graph_path import find_attack_paths
+    from archsim.threat_model import analyze_topology_threat_model, map_technique_to_d3fend
+
+    # 1. SIEM-only topology must not receive Zero-Trust PDP credit
+    siem_only = ArchitectureSpec(
+        name="SiemOnly",
+        components=[
+            InfraComponent(id="waf", name="WAF", type=AssetType.WAF, zone=NetworkZone.DMZ, exposure="public"),
+            InfraComponent(id="app", name="App", type=AssetType.WEB_APP, zone=NetworkZone.PRIVATE_APP, exposure="internal"),
+            InfraComponent(id="siem", name="SIEM", type=AssetType.SIEM, zone=NetworkZone.MANAGEMENT, exposure="restricted"),
+        ],
+        edges=[
+            InfraEdge(source="waf", target="app", protocol="https", allowed_ports=[443]),
+            InfraEdge(source="app", target="siem", protocol="https", allowed_ports=[1514]),
+        ],
+    )
+    tm_siem_only = analyze_topology_threat_model(siem_only)
+    assert tm_siem_only["stride"]["S"]["covered"] is False
+    # 25 (PEP) + 0 (no PDP credit for SIEM!) + 20 (SIEM fed) + 15 (no exposed DS) + 15 (no unmediated) = 75
+    assert tm_siem_only["zero_trust_score"] == 75
+
+    # 2. Downward egress DATA -> INTERNET without PEP is unmediated
+    egress_spec = ArchitectureSpec(
+        name="EgressLeak",
+        components=[
+            InfraComponent(id="db", name="DB", type=AssetType.DATABASE, zone=NetworkZone.DATA, exposure="restricted"),
+            InfraComponent(id="ext_mail", name="Ext", type=AssetType.EMAIL_GATEWAY, zone=NetworkZone.INTERNET, exposure="public"),
+        ],
+        edges=[InfraEdge(source="db", target="ext_mail", protocol="https", allowed_ports=[443])],
+    )
+    tm_egress = analyze_topology_threat_model(egress_spec)
+    assert tm_egress["unmediated_crossings_count"] >= 1
+
+    # 3. Posture gaps deduct Zero-Trust score
+    clean = ArchitectureSpec(
+        name="CleanZT",
+        components=[
+            InfraComponent(id="waf", name="WAF", type=AssetType.WAF, zone=NetworkZone.DMZ, exposure="public"),
+            InfraComponent(id="app", name="App", type=AssetType.WEB_APP, zone=NetworkZone.PRIVATE_APP, exposure="internal"),
+            InfraComponent(id="db", name="DB", type=AssetType.DATABASE, zone=NetworkZone.DATA, exposure="restricted"),
+            InfraComponent(id="iam", name="IAM", type=AssetType.IAM, zone=NetworkZone.CLOUD_CONTROL_PLANE, exposure="restricted"),
+            InfraComponent(id="siem", name="SIEM", type=AssetType.SIEM, zone=NetworkZone.MANAGEMENT, exposure="restricted"),
+        ],
+        edges=[
+            InfraEdge(source="waf", target="app", protocol="https", allowed_ports=[443]),
+            InfraEdge(source="app", target="db", protocol="tcp/5432", allowed_ports=[5432]),
+            InfraEdge(source="app", target="iam", protocol="oidc", edge_type="identity_trust", allowed_ports=[443]),
+            InfraEdge(source="app", target="siem", protocol="https", allowed_ports=[1514]),
+        ],
+    )
+    dirty = clean.model_copy(deep=True)
+    dirty.components[1].vulnerabilities = ["imds_v1", "CVE-2021-44228"]
+    dirty.components[2].vulnerabilities = ["public_bucket"]
+    assert analyze_topology_threat_model(dirty)["zero_trust_score"] < analyze_topology_threat_model(clean)["zero_trust_score"]
+
+    # 4. Expanded D3FEND mappings
+    assert any(x["id"] == "D3-CS" for x in map_technique_to_d3fend("T1552.005"))
+    assert any(x["id"] == "D3-CI" for x in map_technique_to_d3fend("T1611"))
+    assert any(x["id"] == "D3-CH" for x in map_technique_to_d3fend("T1003.001"))
+
+    # 5. find_attack_paths traverses unlogged intermediate node & multiple paths via shared choke
+    choke_spec = ArchitectureSpec(
+        name="ChokePaths",
+        components=[
+            InfraComponent(id="waf", name="WAF", type=AssetType.WAF, zone=NetworkZone.DMZ, exposure="public", log_sources=[LogSourceType.WAF]),
+            InfraComponent(id="proxy_unlogged", name="Proxy", type=AssetType.LOAD_BALANCER, zone=NetworkZone.DMZ, exposure="internal", log_sources=[]),
+            InfraComponent(id="choke", name="EKS", type=AssetType.KUBERNETES, zone=NetworkZone.PRIVATE_APP, exposure="internal", log_sources=[LogSourceType.K8S_AUDIT]),
+            InfraComponent(id="db1", name="DB1", type=AssetType.DATABASE, zone=NetworkZone.DATA, exposure="restricted", log_sources=[LogSourceType.DB_AUDIT]),
+            InfraComponent(id="s3", name="S3", type=AssetType.OBJECT_STORAGE, zone=NetworkZone.DATA, exposure="restricted", log_sources=[LogSourceType.STORAGE_ACCESS]),
+        ],
+        edges=[
+            InfraEdge(source="waf", target="proxy_unlogged", protocol="https", allowed_ports=[443]),
+            InfraEdge(source="proxy_unlogged", target="choke", protocol="https", allowed_ports=[443]),
+            InfraEdge(source="choke", target="db1", protocol="tcp/5432", allowed_ports=[5432]),
+            InfraEdge(source="choke", target="s3", protocol="https", allowed_ports=[443]),
+        ],
+    )
+    choke_paths = find_attack_paths(TopologyContext(choke_spec), max_hops=5)
+    goals = {p[-1][0].id for p in choke_paths}
+    assert {"db1", "s3"} <= goals

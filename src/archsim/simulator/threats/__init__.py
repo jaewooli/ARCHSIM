@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import random
 from collections.abc import Mapping
 from datetime import datetime, timedelta
@@ -66,24 +67,32 @@ def generate_threat_chain(
         arch_s3_plan = plan.components.get(arch_s3_comp.id) if arch_s3_comp else None
         arch_k8s_plan = plan.components.get(arch_k8s_comp.id) if arch_k8s_comp else None
 
-        # Campaign-scoped Fact-Chaining artifacts (identical across every step in this chain)
+        # Campaign-scoped Fact-Chaining artifacts (unique per corr_id, identical across steps)
+        corr_hash = hashlib.sha256(corr_id.encode("utf-8")).hexdigest()
         temp_access_key = f"ASIA{rng.randbytes(8).hex().upper()}"
-        session_id = f"sess-{corr_id[:10]}"
-        stolen_token = f"eyJhbGciOiJSUzI1NiJ9.{corr_id[:12]}"
+        session_id = f"sess-{corr_hash[:10]}"
+        stolen_token = f"eyJhbGciOiJSUzI1NiJ9.{corr_hash[:12]}"
         assumed_role_arn = f"arn:aws:iam::123456789012:role/{default_svc}-prod-role"
         parent_pid = str(rng.randint(1200, 9800))
         attacker_ip = actor.source_ip
+        user_handle = (
+            actor.username
+            if (actor.username and actor.username != "anonymous")
+            else f"emp_{rng.choice(('j.kim', 'm.park', 's.lee', 'a.chen'))}"
+        )
         comp_ip_map: dict[str, str] = {}
+        runtime_facts: set[str] = set()
 
         for st in custom_def.steps:
             cur_ts = cur_ts + timedelta(seconds=st.delay_seconds)
             if actor.endpoint is not None:
                 if st.os_filter != "any" and actor.endpoint.os_type != st.os_filter:
                     continue
-            elif st.os_filter != "any" and st.os_filter != endpointless_os:
+            if st.requires_facts and any(f not in runtime_facts for f in st.requires_facts):
                 continue
             if not topo.has_any_log_source(st.log_source):
                 continue
+            step_os = st.os_filter if (actor.endpoint is None and st.os_filter != "any") else endpointless_os
 
             pref = tuple(st.preferred_asset_types)
             target_override = (st.target_component or "").strip()
@@ -106,7 +115,7 @@ def generate_threat_chain(
             )
             replacements = {
                 "{domain}": domain.corporate_domain,
-                "{user}": actor.username,
+                "{user}": user_handle,
                 "{db_name}": arch_db_plan.db_name if arch_db_plan else comp_plan.db_name,
                 "{bucket}": arch_s3_plan.storage_bucket if arch_s3_plan else comp_plan.storage_bucket,
                 "{namespace}": k8s_ns,
@@ -145,11 +154,13 @@ def generate_threat_chain(
                     details.setdefault("movement_vector", expanded_vector)
                 if step_src_comp:
                     details.setdefault("src_component", step_src_comp)
+                if step_src_ip:
+                    details["src_ip"] = step_src_ip
                 if burst_total > 1:
                     details["attempt_number"] = burst_idx + 1
                     details["burst_total"] = burst_total
                 if st.log_source.value.startswith("edr_") and actor.endpoint is None and "os_type" not in details:
-                    details["os_type"] = endpointless_os
+                    details["os_type"] = step_os
 
                 ev = _make_event(
                     topo,
@@ -186,6 +197,13 @@ def generate_threat_chain(
                 if ev.dst_component and ev.dst_ip:
                     comp_ip_map[ev.dst_component] = ev.dst_ip
                 events.append(ev)
+
+            # Update runtime facts: non-blocked/failure steps, plus burst >= 3 spray/fatigue failure steps
+            if st.produces_facts and (
+                st.outcome not in ("blocked", "failure")
+                or (st.outcome == "failure" and burst_total >= 3)
+            ):
+                runtime_facts.update(st.produces_facts)
 
     elif scenario == "dynamic_graph_intrusion":
         events.extend(

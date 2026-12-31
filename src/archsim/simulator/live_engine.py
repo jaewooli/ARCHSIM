@@ -316,10 +316,17 @@ def _synthesize_actor_for_scenario(
                 mac_address=f"02:00:00:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}:{rng.randint(10, 99):02x}",
             )
         else:
+            step_os = next(
+                (st.os_filter for st in custom_def.steps if st.os_filter != "any"),
+                "windows",
+            ) if custom_def is not None else "windows"
+            ep_ver = (
+                "macOS 14.5" if step_os == "macos" else ("Ubuntu 22.04" if step_os == "linux" else "Windows 11 23H2")
+            )
             endpoint = EndpointProfile(
                 hostname=f"WS-LIVE-{rng.randint(10, 99)}",
-                os_type="windows",
-                os_version="Windows 11 23H2",
+                os_type=step_os,  # type: ignore[arg-type]
+                os_version=ep_ver,
                 edr_vendor="crowdstrike",
                 edr_agent_id=f"aid-{seed % 10000:04d}{rng.randint(10, 99)}",
                 local_ip=src_ip,

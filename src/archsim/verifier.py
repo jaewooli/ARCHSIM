@@ -155,7 +155,7 @@ _EN_NEGATION_SUFFIX = re.compile(
     re.IGNORECASE,
 )
 _KO_NEGATION_CLAUSE = re.compile(
-    r"([가-힣a-z0-9_/\-]+(?:\s+[가-힣a-z0-9_/\-]+){0,4})\s*(?:은|는|이|가|도|을|를)?\s*(?:없이|없음|없고|없으며|없다|제외(?:하고|됨|하며)?|미사용|미적용|빼고|안\s*쓰고|안\s*씀)",
+    r"([가-힣a-z0-9_/\-,]+(?:\s+[가-힣a-z0-9_/\-,]+){0,5})\s*(?:은|는|이|가|도|을|를)?\s*(?:없이|없음|없고|없으며|없다|제외(?:하고|됨|하며)?|미사용|미적용|빼고|안\s*쓰고|안\s*씀)",
     re.IGNORECASE,
 )
 
@@ -170,7 +170,14 @@ def extract_excluded_asset_types(prompt: str | None) -> set[AssetType]:
             seg = m.group(1).strip()
             seg = re.split(r"[.;\n]|\S*(?:이고|이며|있는)\s+|\b(?:with|having)\s+", seg)[-1].strip()
             if seg:
-                segments.append(seg.lower())
+                seg_low = seg.lower()
+                # Separate Korean particles/conjunctions attached directly to ASCII tokens so \b matches
+                seg_low = re.sub(
+                    r"([a-z0-9])(?:와|과|랑|이랑|은|는|이|가|을|를|도|이나|나)(?=\s|$|,|/)",
+                    r"\1 ",
+                    seg_low,
+                )
+                segments.append(seg_low)
 
     excluded: set[AssetType] = set()
     for seg in segments:
@@ -1152,6 +1159,7 @@ def verify_custom_scenario(
             cvulns = {str(v).lower() for v in comp.vulnerabilities}
             imds_hardened = (
                 cmeta.get("imds_v2_required") is True
+                or cmeta.get("imdsv2_required") is True
                 or cmeta.get("imds_v2_enforced") is True
                 or (cmeta.get("security_posture") == "hardened" and "imds_v1" not in cvulns)
             )
@@ -1167,7 +1175,7 @@ def verify_custom_scenario(
                     )
                 )
             if (
-                cmeta.get("mfa_enforced") is True
+                (cmeta.get("mfa_enforced") is True or cmeta.get("mfa_enabled") is True)
                 and st.log_source in (LogSourceType.IDP_AUTH, LogSourceType.VPN_AUTH)
                 and any(tok in blob for tok in ("stuffing", "brute", "password_login", "valid_accounts"))
                 and not any(tok in blob for tok in ("fatigue", "push", "cookie", "token", "mfa_bypass", "session_hijack"))

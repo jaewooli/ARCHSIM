@@ -39,9 +39,17 @@ def _sanitize_no_leak_text(text: str, fallback: str, max_len: int = 400) -> str:
     cleaned = re.sub(r"[\r\n]+", " ", (text or "").strip())
     cleaned = re.sub(r"\battacker\b", "adversary", cleaned, flags=re.IGNORECASE)
     cleaned = re.sub(r"\battackers\b", "adversaries", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bmalicious\b", "suspicious", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\bcompromised\b", "affected", cleaned, flags=re.IGNORECASE)
     if not cleaned or has_leak_marker(cleaned):
         return fallback
     return cleaned[:max_len]
+
+
+def _keyword_matches(kw: str, text_low: str) -> bool:
+    if re.fullmatch(r"[a-z0-9._/\-\s]+", kw):
+        return re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", text_low, re.ASCII) is not None
+    return kw in text_low
 
 
 def _infer_threat_group(text_low: str) -> str | None:
@@ -90,6 +98,7 @@ Return ONLY raw JSON without markdown fences:
 Rules:
 - Only include IDs present in the provided topology components list.
 - NEVER use the word 'attacker' in any output string (use 'adversary' or 'intrusion').
+- Write 'title', 'impact_summary', and 'synthesized_prompt' in the requested `output_language`.
 - Keep 'synthesized_prompt' to ONE concise line grounded strictly in the matched assets."""
 
 
@@ -141,7 +150,7 @@ def analyze_cti_text(
 
     # 2. Product / technology keyword mapping
     for label, keywords, asset_types in _PRODUCT_ASSET_RULES:
-        matched_kw = next((kw for kw in keywords if kw in text_low), None)
+        matched_kw = next((kw for kw in keywords if _keyword_matches(kw, text_low)), None)
         if not matched_kw:
             continue
         comps = [c for c in spec.components if c.type in asset_types]
@@ -209,13 +218,15 @@ def analyze_cti_text(
     _ = cve_set_low
 
     used_llm = False
+    llm_warnings: list[str] = []
     client = llm_client
     if client is None and use_llm:
         try:
             cfg = LLMConfig.from_env()
             if cfg is not None:
                 client = OpenAICompatibleLLMClient(cfg)
-        except (LLMError, ValueError, TypeError):
+        except (LLMError, ValueError, TypeError) as exc:
+            llm_warnings.append(f"LLM configuration failed: {exc}")
             client = None
 
     if client is not None:
@@ -232,9 +243,20 @@ def analyze_cti_text(
                     "type": c.type.value,
                     "vendor": c.vendor,
                     "zone": c.zone.value,
+                    "exposure": c.exposure,
+                    "criticality": c.criticality,
                     "vulnerabilities": list(c.vulnerabilities),
                 }
                 for c in spec.components[:30]
+            ],
+            "topology_edges": [
+                {
+                    "source": e.source,
+                    "target": e.target,
+                    "protocol": e.protocol,
+                    "edge_type": e.edge_type,
+                }
+                for e in spec.edges[:50]
             ],
         }
         try:
@@ -249,9 +271,12 @@ def analyze_cti_text(
                     synthesized_prompt = _sanitize_no_leak_text(
                         raw["synthesized_prompt"], synthesized_prompt, max_len=360
                     )
-                llm_tg = raw.get("recommended_threat_group")
-                if isinstance(llm_tg, str) and llm_tg.strip().lower() in _VALID_THREAT_GROUPS:
-                    rec_tg = llm_tg.strip().lower()
+                if "recommended_threat_group" in raw:
+                    llm_tg = raw.get("recommended_threat_group")
+                    if llm_tg is None or (isinstance(llm_tg, str) and llm_tg.strip().lower() in ("", "null", "none")):
+                        rec_tg = None
+                    elif isinstance(llm_tg, str) and llm_tg.strip().lower() in _VALID_THREAT_GROUPS:
+                        rec_tg = llm_tg.strip().lower()
                 comp_lookup = {c.id: c for c in spec.components}
                 if isinstance(raw.get("mapped_component_ids"), list):
                     for cid_raw in raw["mapped_component_ids"]:
@@ -268,11 +293,13 @@ def analyze_cti_text(
                             }
                     matched_components = list(matched_by_id.values())[:10]
                     rec_path = _pick_best_attack_path(spec, {m["id"] for m in matched_components})
-        except LLMError:
+        except LLMError as exc:
             used_llm = False
+            llm_warnings.append(f"CTI LLM analysis fell back to deterministic rules: {exc}")
 
     return {
         "used_llm": used_llm,
+        "llm_warnings": llm_warnings,
         "title": title,
         "impact_summary": impact_summary,
         "cves": cves,

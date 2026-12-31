@@ -519,4 +519,97 @@ def test_topology_refine_zone_exposure_and_edge_connect():
     assert by_id["prod-db"]["exposure"] == "restricted"
     assert by_id["app-eks"]["zone"] == "dmz"
     assert any(e["source"] == "api-gw" and e["target"] == "prod-db" for e in arch["edges"])
+    body = r.json()
+    assert "threat_model" in body and isinstance(body["threat_model"].get("zero_trust_score"), (int, float))
+    assert "attack_paths" in body and isinstance(body["attack_paths"], list)
+    assert "choke_points" in body and isinstance(body["choke_points"], list)
+
+
+def test_topology_refine_posture_and_scenario_refine_verification_payload():
+    client = TestClient(app_mod.app)
+    r_hard = client.post(
+        "/api/v1/topology/refine",
+        json={
+            "content": BASE_TOPO,
+            "format": "topology",
+            "instruction": "전체 보안 posture를 hardened(하드닝)으로 적용해줘",
+            "use_llm": False,
+            "lang": "ko",
+        },
+    )
+    assert r_hard.status_code == 200, r_hard.text
+    hard_comps = r_hard.json()["architecture"]["components"]
+    assert all(len(c["vulnerabilities"]) == 0 for c in hard_comps)
+
+    r_sc = client.post(
+        "/api/v1/scenarios/refine",
+        json={
+            "yaml_content": BASE_SCENARIO_YAML,
+            "content": BASE_TOPO,
+            "format": "topology",
+            "instruction": "S3 유출 단계를 추가해줘",
+            "use_llm": False,
+            "lang": "ko",
+        },
+    )
+    assert r_sc.status_code == 200, r_sc.text
+    sc_body = r_sc.json()
+    assert "verification" in sc_body and "passed" in sc_body["verification"]
+    assert "score" in sc_body and isinstance(sc_body["score"].get("total"), (int, float))
+    assert "detection_coverage" in sc_body
+    assert "threat_frameworks" in sc_body and "diamond_model" in sc_body["threat_frameworks"]
+
+
+def test_bundle_ab_strict_llm_posture_and_yaml_compile_verify(monkeypatch):
+    from archsim.llm import LLMConfig
+    from archsim.parsers.natural_language import _parse_natural_language_rules, apply_security_posture
+    from archsim.simulator.dsl import _summarize_security_posture_controls
+
+    # 1. Canonical posture keys flow end-to-end
+    spec = _parse_natural_language_rules("AWS EKS, Okta SSO, VPN, RDS, S3, IAM")
+    hard = apply_security_posture(spec, "hardened")
+    summary = _summarize_security_posture_controls(hard)
+    assert any(row["controls"].get("imds_v2_required") is True for row in summary)
+    assert any(row["controls"].get("mfa_enforced") is True for row in summary)
+
+    # 2. strict_llm=True returns HTTP 502 when no LLM is configured
+    monkeypatch.setattr(LLMConfig, "from_env", classmethod(lambda cls: None))
+    client = TestClient(app_mod.app)
+    r_topo_strict = client.post(
+        "/api/v1/topology/refine",
+        json={"content": BASE_TOPO, "format": "topology", "instruction": "Add Redis cache", "use_llm": True, "strict_llm": True},
+    )
+    assert r_topo_strict.status_code == 502
+    r_sc_strict = client.post(
+        "/api/v1/scenarios/refine",
+        json={"yaml_content": BASE_SCENARIO_YAML, "content": BASE_TOPO, "instruction": "Add S3 step", "use_llm": True, "strict_llm": True},
+    )
+    assert r_sc_strict.status_code == 502
+
+    # 3. YAML-only compile returns verification & best_score, normalize_steps fills movement fields
+    bare_yaml = """
+scenarios:
+  - id: bare_compile
+    name: Bare Compile
+    actor_category: external_attacker
+    steps:
+      - target_component: edge-waf
+        log_source: waf
+        mitre_tactic: Initial Access
+        mitre_technique: T1190
+        event_type: waf_probe
+        action: exploit
+        outcome: alert
+        severity: high
+        delay_seconds: 0
+"""
+    r_comp = client.post(
+        "/api/v1/scenarios/compile",
+        json={"yaml_content": bare_yaml, "content": BASE_TOPO, "normalize_steps": True, "use_llm": False},
+    )
+    assert r_comp.status_code == 200, r_comp.text
+    cbody = r_comp.json()
+    assert "verification" in cbody and "passed" in cbody["verification"]
+    assert "best_score" in cbody and isinstance(cbody["best_score"].get("total"), (int, float))
+    assert cbody["scenarios"][0]["steps"][0]["movement_vector"]
 
