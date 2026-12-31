@@ -14,10 +14,9 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from archsim.api.routes.llm import load_persisted_llm_config
 from archsim.catalog import ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
 from archsim.exporters import ExportFormat, export_extension, write_events_stream
-from archsim.llm.client import LLMError
+from archsim.llm.client import LLMError, load_persisted_llm_config
 from archsim.models import ActorCategory, ArchitectureSpec, ScaleConfig, ScalePreset, VolumeProfile
 from archsim.parsers import InputFormat, parse_architecture_path, parse_architecture_text
 from archsim.predictor import predict_actors

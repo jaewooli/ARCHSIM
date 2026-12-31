@@ -265,6 +265,7 @@ steps:
 
 def test_api_app_generate_review_stream_and_live_overlay(monkeypatch: pytest.MonkeyPatch) -> None:
     app_mod = importlib.import_module("archsim.api.app")
+    topo_route_mod = importlib.import_module("archsim.api.routes.topology")
     client = TestClient(app_mod.app)
 
     # Empty parse returns 422
@@ -272,16 +273,16 @@ def test_api_app_generate_review_stream_and_live_overlay(monkeypatch: pytest.Mon
 
     # Mock LLM enabled for /api/v1/topology/generate prompt enrichment & onprem_3tier + 502 error
     fake_cfg = LLMConfig(api_key="sk-test", base_url="https://api.openai.com/v1", model="gpt-4o-mini")  # type: ignore[arg-type]
-    monkeypatch.setattr(app_mod.LLMConfig, "from_env", classmethod(lambda cls: fake_cfg))
+    monkeypatch.setattr(topo_route_mod.LLMConfig, "from_env", classmethod(lambda cls: fake_cfg))
 
     seen_prompts: list[str] = []
-    real_harness = app_mod.generate_topology_with_harness
+    real_harness = topo_route_mod.generate_topology_with_harness
 
     def _spy_harness(prompt: str, **kwargs: Any) -> Any:
         seen_prompts.append(prompt)
         return real_harness(prompt, name=kwargs.get("name", "Test"), use_llm=False, allow_fallback=True)
 
-    monkeypatch.setattr(app_mod, "generate_topology_with_harness", _spy_harness)
+    monkeypatch.setattr(topo_route_mod, "generate_topology_with_harness", _spy_harness)
     r_gen = client.post(
         "/api/v1/topology/generate",
         json={
@@ -316,9 +317,9 @@ def test_api_app_generate_review_stream_and_live_overlay(monkeypatch: pytest.Mon
     def _fail_harness(*_a: Any, **_kw: Any) -> Any:
         raise LLMError("upstream timeout")
 
-    monkeypatch.setattr(app_mod, "generate_topology_with_harness", _fail_harness)
+    monkeypatch.setattr(topo_route_mod, "generate_topology_with_harness", _fail_harness)
     assert client.post("/api/v1/topology/generate", json={"prompt": "test", "use_llm": True}).status_code == 502
-    monkeypatch.setattr(app_mod, "generate_topology_with_harness", real_harness)
+    monkeypatch.setattr(topo_route_mod, "generate_topology_with_harness", real_harness)
 
     # /api/v1/topology/review with mocked LLM returning non-numeric score string
     class _FakeReviewClient:

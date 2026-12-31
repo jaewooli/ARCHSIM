@@ -12,7 +12,7 @@
 [![OCSF](https://img.shields.io/badge/OCSF-v1.1-6366f1?style=flat-square)](#simulation-15-export-formats--detection-rules)
 [![MITRE](https://img.shields.io/badge/MITRE-ATT%26CK%20%7C%20D3FEND%20%7C%20STIX%202.1-dc2626?style=flat-square)](#formal-threat-modeling-cti--kill-chain-studio)
 
-[Quick Start](#quick-start) · [Why ArchSim?](#why-archsim) · [Architecture](#architecture) · [Key Features](#key-features) · [Wazuh 4.9.2 Lab](#wazuh-492-live-practice-lab) · [Demos](#end-to-end-demos) · [CLI](#cli-reference) · [API](#rest-api-reference-archsim-serve) · [LLM Setup](#llm-configuration)
+[Quick Start](#quick-start) · [Why ArchSim?](#why-archsim) · [Architecture](#architecture) · [Codebase Map](docs/ARCHITECTURE.md) · [Key Features](#key-features) · [Wazuh 4.9.2 Lab](#wazuh-492-live-practice-lab) · [Demos](#end-to-end-demos) · [CLI](#cli-reference) · [API](#rest-api-reference-archsim-serve) · [LLM Setup](#llm-configuration)
 
 </div>
 

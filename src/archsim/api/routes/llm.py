@@ -1,11 +1,7 @@
 from __future__ import annotations
 
 import ipaddress
-import json
 import os
-import threading
-import uuid
-from pathlib import Path
 from typing import Any, Literal
 from urllib.parse import urlparse, urlunparse
 
@@ -14,10 +10,22 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 
 from archsim import __version__
-from archsim.llm.client import LLMConfig, LLMError, set_runtime_llm_config
+from archsim.llm.client import (
+    LLMConfig,
+    LLMError,
+    set_runtime_llm_config,
+)
+from archsim.llm.client import (
+    _llm_config_path as _llm_config_path,
+)
+from archsim.llm.client import (
+    load_persisted_llm_config as load_persisted_llm_config,
+)
+from archsim.llm.client import (
+    save_persisted_llm_config as _save_persisted_llm_config,
+)
 
 router = APIRouter(tags=["llm"])
-_LLM_CFG_LOCK = threading.Lock()
 _BLOCKED_METADATA_HOSTS = frozenset({"169.254.169.254", "169.254.170.2", "fd00:ec2::254", "metadata.google.internal", "metadata.goog"})
 
 
@@ -276,79 +284,6 @@ def api_llm_status() -> dict[str, Any]:
         "ollama_models": ollama_models,
         "providers": LLM_PROVIDER_PRESETS,
     }
-
-
-def _llm_config_path() -> Path:
-    env_p = os.environ.get("ARCHSIM_LLM_CONFIG_PATH", "").strip()
-    if env_p:
-        return Path(env_p)
-    return Path.home() / ".archsim" / "llm_config.json"
-
-
-def _save_persisted_llm_config(mode: str, cfg: LLMConfig | None) -> None:
-    if _is_llm_disabled_env():
-        return
-    path = _llm_config_path()
-    with _LLM_CFG_LOCK:
-        try:
-            if mode == "rule" or cfg is None:
-                if path.is_file():
-                    path.unlink()
-                return
-            path.parent.mkdir(parents=True, exist_ok=True)
-            payload = {
-                "mode": mode,
-                "model": cfg.model,
-                "base_url": cfg.base_url,
-                "api_key": cfg.api_key.get_secret_value() if cfg.api_key is not None else "",
-                "timeout_seconds": cfg.timeout_seconds,
-            }
-            data_bytes = json.dumps(payload, ensure_ascii=False, indent=2).encode("utf-8")
-            tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
-            try:
-                fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-                with os.fdopen(fd, "wb") as fh:
-                    fh.write(data_bytes)
-                tmp.replace(path)
-            finally:
-                if tmp.exists():
-                    tmp.unlink(missing_ok=True)
-        except OSError:
-            pass
-
-
-def load_persisted_llm_config() -> None:
-    """Restore persisted runtime LLM config on server startup (owner-readable only)."""
-    if _is_llm_disabled_env():
-        return
-    if any(
-        os.environ.get(k)
-        for k in ("OPENAI_API_KEY", "GEMINI_API_KEY", "ARCHSIM_LLM_API_KEY", "ARCHSIM_LLM_BASE_URL")
-    ):
-        return
-    path = _llm_config_path()
-    if not path.is_file():
-        return
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or data.get("mode") == "rule":
-            return
-        model = str(data.get("model") or "").strip()
-        base_url = str(data.get("base_url") or "").strip()
-        raw_key = str(data.get("api_key") or "").strip()
-        timeout = float(data.get("timeout_seconds") or 60.0)
-        if not model or not base_url:
-            return
-        set_runtime_llm_config(
-            LLMConfig(
-                api_key=SecretStr(raw_key) if raw_key else None,
-                base_url=base_url,
-                model=model,
-                timeout_seconds=timeout,
-            )
-        )
-    except (OSError, ValueError, TypeError, LLMError):
-        pass
 
 
 @router.post("/api/v1/llm/config")
