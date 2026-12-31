@@ -83,7 +83,148 @@ CVE_PACKAGE_MAP: dict[str, tuple[str, str, str, str, str, str]] = {
         "Atlassian Confluence Data Center and Server",
         "/opt/atlassian/confluence",
     ),
+    "CVE-2024-3400": (
+        "pan-os",
+        "11.1.2-h1",
+        "Palo Alto Networks",
+        "net",
+        "PAN-OS GlobalProtect command injection",
+        "/opt/panos/bin/gpsvc",
+    ),
+    "CVE-2023-46805": (
+        "ivanti-connect-secure",
+        "22.5R2.2",
+        "Ivanti",
+        "net",
+        "Ivanti Connect Secure authentication bypass",
+        "/opt/ivanti/ics/bin/web",
+    ),
+    "CVE-2024-21887": (
+        "ivanti-connect-secure",
+        "22.5R2.2",
+        "Ivanti",
+        "net",
+        "Ivanti Connect Secure command injection",
+        "/opt/ivanti/ics/bin/web",
+    ),
+    "CVE-2023-27997": (
+        "fortios",
+        "7.2.4",
+        "Fortinet",
+        "net",
+        "FortiOS SSL-VPN heap-based buffer overflow (XORtigate)",
+        "/bin/sslvpnd",
+    ),
+    "CVE-2023-4966": (
+        "citrix-netscaler",
+        "13.1-48.47",
+        "Citrix",
+        "net",
+        "NetScaler ADC/Gateway sensitive info disclosure (Citrix Bleed)",
+        "/netscaler/nsppe",
+    ),
+    "CVE-2024-4577": (
+        "php-cgi",
+        "8.2.19",
+        "The PHP Group",
+        "web",
+        "PHP CGI argument injection on Windows",
+        "C:\\php\\php-cgi.exe",
+    ),
+    "CVE-2022-22965": (
+        "spring-webmvc",
+        "5.3.17",
+        "VMware Spring",
+        "java",
+        "Spring Framework RCE via Data Binding (Spring4Shell)",
+        "/opt/app/lib/spring-webmvc-5.3.17.jar",
+    ),
+    "CVE-2023-23397": (
+        "microsoft-outlook",
+        "16.0.16130.20218",
+        "Microsoft Corporation",
+        "office",
+        "Microsoft Outlook NTLM relay elevation of privilege",
+        "C:\\Program Files\\Microsoft Office\\root\\Office16\\OUTLOOK.EXE",
+    ),
+    "CVE-2024-1086": (
+        "linux-image-5.15",
+        "5.15.0-91-generic",
+        "Canonical",
+        "kernel",
+        "Linux kernel nf_tables use-after-free privilege escalation",
+        "/boot/vmlinuz-5.15.0-91-generic",
+    ),
+    "CVE-2023-34362": (
+        "moveit-transfer",
+        "2023.0.0",
+        "Progress Software",
+        "web",
+        "MOVEit Transfer SQL injection vulnerability",
+        "C:\\MOVEitTransfer\\MOVEitISAPI.dll",
+    ),
+    "CVE-2022-0847": (
+        "linux-image-5.15",
+        "5.15.0-22-generic",
+        "Canonical",
+        "kernel",
+        "Linux kernel Dirty Pipe arbitrary file overwrite",
+        "/boot/vmlinuz-5.15.0-22-generic",
+    ),
+    "CVE-2024-27198": (
+        "teamcity-server",
+        "2023.11.3",
+        "JetBrains",
+        "devel",
+        "JetBrains TeamCity authentication bypass",
+        "/opt/TeamCity/webapps/ROOT",
+    ),
+    "CVE-2023-36884": (
+        "microsoft-office",
+        "16.0.16529.20154",
+        "Microsoft Corporation",
+        "office",
+        "Microsoft Office HTML/Windows RCE",
+        "C:\\Program Files\\Microsoft Office\\root\\Office16\\WINWORD.EXE",
+    ),
+    "CVE-2021-34527": (
+        "windows-print-spooler",
+        "10.0.19041.1052",
+        "Microsoft Corporation",
+        "system",
+        "Windows Print Spooler RCE (PrintNightmare)",
+        "C:\\Windows\\System32\\spoolsv.exe",
+    ),
+    "CVE-2022-26134": (
+        "confluence",
+        "7.18.0",
+        "Atlassian",
+        "web",
+        "Atlassian Confluence OGNL injection RCE",
+        "/opt/atlassian/confluence",
+    ),
 }
+
+_CRITICAL_CVES: frozenset[str] = frozenset(
+    {
+        "CVE-2021-44228",
+        "CVE-2024-6387",
+        "CVE-2024-3094",
+        "CVE-2024-21626",
+        "CVE-2023-22515",
+        "CVE-2024-3400",
+        "CVE-2023-46805",
+        "CVE-2024-21887",
+        "CVE-2023-27997",
+        "CVE-2023-4966",
+        "CVE-2024-4577",
+        "CVE-2022-22965",
+        "CVE-2023-34362",
+        "CVE-2024-27198",
+        "CVE-2021-34527",
+        "CVE-2022-26134",
+    }
+)
 
 _ROLE_PACKAGES: dict[str, tuple[tuple[str, str, str, str, str, str], ...]] = {
     "web_app": (
@@ -137,6 +278,61 @@ _ROLE_PACKAGES: dict[str, tuple[tuple[str, str, str, str, str, str], ...]] = {
         ("systemd", "249.11-0ubuntu3.12", "Ubuntu Developers", "admin", "System and service manager", "/lib/systemd/systemd"),
         ("openssl", "3.0.2-0ubuntu1.16", "Ubuntu Developers", "utils", "Secure Sockets Layer toolkit", "/usr/bin/openssl"),
     ),
+    "firewall": (
+        ("nftables", "1.0.2-1ubuntu3", "Netfilter Project", "net", "Stateful packet filtering framework", "/usr/sbin/nft"),
+        ("strongswan", "5.9.5-2ubuntu2", "strongSwan Project", "net", "IPsec VPN & gateway daemon", "/usr/sbin/charon"),
+        ("openssh-server", "1:8.9p1-3ubuntu0.10", "Ubuntu Developers", "net", "Secure shell (SSH) server", "/usr/sbin/sshd"),
+    ),
+    "dns": (
+        ("bind9", "1:9.18.18-0ubuntu0.22.04.2", "ISC", "net", "DNS authoritative/recursive server", "/usr/sbin/named"),
+        ("openssl", "3.0.2-0ubuntu1.16", "Ubuntu Developers", "utils", "Secure Sockets Layer toolkit", "/usr/bin/openssl"),
+    ),
+    "vpn": (
+        ("openvpn", "2.5.9-0ubuntu0.22.04.2", "OpenVPN Inc.", "net", "TLS/SSL VPN gateway daemon", "/usr/sbin/openvpn"),
+        ("strongswan", "5.9.5-2ubuntu2", "strongSwan Project", "net", "IPsec IKEv2 daemon", "/usr/sbin/charon"),
+    ),
+    "load_balancer": (
+        ("haproxy", "2.4.24-0ubuntu0.22.04.1", "HAProxy Technologies", "net", "L4/L7 reverse proxy and load balancer", "/usr/sbin/haproxy"),
+        ("openssl", "3.0.2-0ubuntu1.16", "Ubuntu Developers", "utils", "Secure Sockets Layer toolkit", "/usr/bin/openssl"),
+    ),
+    "waf": (
+        ("libmodsecurity3", "3.0.6-1build1", "Trustwave SpiderLabs", "httpd", "ModSecurity WAF inspection engine", "/usr/lib/libmodsecurity.so"),
+        ("nginx", "1.24.0-1ubuntu1", "Ubuntu Developers", "httpd", "HTTP reverse proxy with WAF module", "/usr/sbin/nginx"),
+    ),
+    "api_gateway": (
+        ("kong", "3.6.1", "Kong Inc.", "web", "API Gateway & rate-limiting router", "/usr/local/bin/kong"),
+        ("openssl", "3.0.2-0ubuntu1.16", "Ubuntu Developers", "utils", "Secure Sockets Layer toolkit", "/usr/bin/openssl"),
+    ),
+    "secrets_manager": (
+        ("vault", "1.16.2", "HashiCorp", "security", "Secrets management & PKI engine", "/usr/bin/vault"),
+        ("openssl", "3.0.2-0ubuntu1.16", "Ubuntu Developers", "utils", "Secure Sockets Layer toolkit", "/usr/bin/openssl"),
+    ),
+    "container_registry": (
+        ("harbor-core", "2.10.2", "CNCF", "admin", "OCI container image registry", "/harbor/harbor_core"),
+        ("nginx", "1.24.0-1ubuntu1", "Ubuntu Developers", "httpd", "Registry TLS proxy", "/usr/sbin/nginx"),
+    ),
+    "git_repo": (
+        ("gitlab-ce", "16.11.2", "GitLab Inc.", "vcs", "Source code repository platform", "/opt/gitlab/bin/gitlab-ctl"),
+        ("openssh-server", "1:8.9p1-3ubuntu0.10", "Ubuntu Developers", "net", "Git over SSH daemon", "/usr/sbin/sshd"),
+    ),
+    "siem": (
+        ("wazuh-manager", "4.9.2-1", "Wazuh Inc.", "security", "Wazuh SIEM manager engine", "/var/ossec/bin/wazuh-analysisd"),
+        ("wazuh-indexer", "4.9.2-1", "Wazuh Inc.", "database", "OpenSearch-based alert indexer", "/usr/share/wazuh-indexer"),
+    ),
+}
+
+_WORKSTATION_PACKAGES_BY_OS: dict[str, tuple[tuple[str, str, str, str, str, str], ...]] = {
+    "windows": _ROLE_PACKAGES["workstation"],
+    "macos": (
+        ("Safari", "17.5", "Apple Inc.", "browser", "Web browser", "/Applications/Safari.app"),
+        ("Google Chrome", "126.0.6478.127", "Google LLC", "browser", "Web browser", "/Applications/Google Chrome.app"),
+        ("CrowdStrike Falcon", "7.14.18408", "CrowdStrike Inc.", "security", "EDR endpoint agent", "/Applications/Falcon.app"),
+    ),
+    "linux": (
+        ("firefox", "127.0-1", "Mozilla Foundation", "browser", "Web browser", "/usr/bin/firefox"),
+        ("openssh-client", "1:8.9p1-3ubuntu0.10", "Ubuntu Developers", "net", "Secure shell (SSH) client", "/usr/bin/ssh"),
+        ("falcon-sensor", "7.14.16703", "CrowdStrike Inc.", "security", "EDR endpoint agent", "/opt/CrowdStrike/falcon-sensor"),
+    ),
 }
 
 _ROLE_DEFAULT_PORTS: dict[str, tuple[tuple[int, str, str, int], ...]] = {
@@ -151,6 +347,16 @@ _ROLE_DEFAULT_PORTS: dict[str, tuple[tuple[int, str, str, int], ...]] = {
     "cicd": ((8080, "tcp", "java", 1410), (22, "tcp", "sshd", 612)),
     "workstation": ((445, "tcp", "System", 4), (135, "tcp", "svchost.exe", 844)),
     "vm_server": ((22, "tcp", "sshd", 612),),
+    "firewall": ((443, "tcp", "charon", 640), (22, "tcp", "sshd", 612), (500, "udp", "charon", 640)),
+    "dns": ((53, "udp", "named", 720), (53, "tcp", "named", 720), (22, "tcp", "sshd", 612)),
+    "vpn": ((443, "tcp", "openvpn", 810), (1194, "udp", "openvpn", 810), (500, "udp", "charon", 812)),
+    "load_balancer": ((443, "tcp", "haproxy", 910), (80, "tcp", "haproxy", 910), (22, "tcp", "sshd", 612)),
+    "waf": ((443, "tcp", "nginx", 940), (80, "tcp", "nginx", 940), (22, "tcp", "sshd", 612)),
+    "api_gateway": ((443, "tcp", "kong", 960), (8443, "tcp", "kong", 960), (22, "tcp", "sshd", 612)),
+    "secrets_manager": ((8200, "tcp", "vault", 1020), (8201, "tcp", "vault", 1020), (22, "tcp", "sshd", 612)),
+    "container_registry": ((443, "tcp", "nginx", 1050), (5000, "tcp", "harbor_core", 1055), (22, "tcp", "sshd", 612)),
+    "git_repo": ((443, "tcp", "nginx", 1080), (22, "tcp", "sshd", 612)),
+    "siem": ((1514, "tcp", "wazuh-remoted", 1200), (1515, "tcp", "wazuh-authd", 1201), (55000, "tcp", "wazuh-apid", 1202)),
 }
 
 _ROLE_DEFAULT_PROCS: dict[str, tuple[tuple[int, int, str, str, str], ...]] = {
@@ -188,6 +394,79 @@ _ROLE_DEFAULT_PROCS: dict[str, tuple[tuple[int, int, str, str, str], ...]] = {
         (1, 0, "systemd", "/sbin/init", "root"),
         (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
         (1410, 1, "java", "/usr/bin/java -jar /usr/share/java/jenkins.war", "jenkins"),
+    ),
+    "firewall": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
+        (640, 1, "charon", "/usr/sbin/charon --use-syslog", "root"),
+    ),
+    "bastion": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (612, 1, "sshd", "/usr/sbin/sshd -D -o PasswordAuthentication=no", "root"),
+        (690, 1, "fail2ban-server", "/usr/bin/python3 /usr/bin/fail2ban-server -xf start", "root"),
+    ),
+    "cache": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
+        (1080, 1, "redis-server", "/usr/bin/redis-server 127.0.0.1:6379", "redis"),
+    ),
+    "data_warehouse": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
+        (1120, 1, "postgres", "/usr/lib/postgresql/15/bin/postgres -D /var/lib/dwh/data", "postgres"),
+    ),
+    "dns": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (720, 1, "named", "/usr/sbin/named -f -u bind", "bind"),
+    ),
+    "vpn": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (810, 1, "openvpn", "/usr/sbin/openvpn --config /etc/openvpn/server.conf", "root"),
+        (812, 1, "charon", "/usr/sbin/charon", "root"),
+    ),
+    "load_balancer": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (910, 1, "haproxy", "/usr/sbin/haproxy -Ws -f /etc/haproxy/haproxy.cfg", "haproxy"),
+    ),
+    "waf": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (940, 1, "nginx", "nginx: master process /usr/sbin/nginx -c /etc/nginx/waf.conf", "www-data"),
+    ),
+    "api_gateway": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (960, 1, "kong", "/usr/local/bin/kong start", "kong"),
+    ),
+    "secrets_manager": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (1020, 1, "vault", "/usr/bin/vault server -config=/etc/vault.d/vault.hcl", "vault"),
+    ),
+    "container_registry": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (1055, 1, "harbor_core", "/harbor/harbor_core", "harbor"),
+    ),
+    "git_repo": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
+        (1080, 1, "gitlab-workhorse", "/opt/gitlab/embedded/bin/gitlab-workhorse", "git"),
+    ),
+    "siem": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (1200, 1, "wazuh-remoted", "/var/ossec/bin/wazuh-remoted", "wazuh"),
+        (1201, 1, "wazuh-authd", "/var/ossec/bin/wazuh-authd", "root"),
+    ),
+}
+
+_WORKSTATION_PROCS_BY_OS: dict[str, tuple[tuple[int, int, str, str, str], ...]] = {
+    "windows": _ROLE_DEFAULT_PROCS["workstation"],
+    "macos": (
+        (1, 0, "launchd", "/sbin/launchd", "root"),
+        (412, 1, "Finder", "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder", "staff"),
+        (620, 1, "falcond", "/Applications/Falcon.app/Contents/Resources/falcond", "root"),
+    ),
+    "linux": (
+        (1, 0, "systemd", "/sbin/init", "root"),
+        (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
+        (920, 1, "falcon-sensor", "/opt/CrowdStrike/falcon-sensor", "root"),
     ),
 }
 
@@ -435,7 +714,13 @@ def build_syscollector_messages(
     pkg_fmt = "win" if is_win else ("pkg" if is_mac else "deb")
     pkg_arch = "arm64" if is_mac else "amd64"
     pkgs_by_name: dict[str, tuple[str, str, str, str, str, str]] = {}
-    for entry in _ROLE_PACKAGES.get(role, _ROLE_PACKAGES["vm_server"]):
+    os_key = "windows" if is_win else ("macos" if is_mac else "linux")
+    role_pkg_entries = (
+        _WORKSTATION_PACKAGES_BY_OS[os_key]
+        if role == "workstation"
+        else _ROLE_PACKAGES.get(role, _ROLE_PACKAGES["vm_server"])
+    )
+    for entry in role_pkg_entries:
         pkgs_by_name[entry[0]] = entry
 
     raw_vulns = host_meta.get("vulnerabilities")
@@ -470,17 +755,20 @@ def build_syscollector_messages(
         }
         msgs.append(_dbsync_msg("packages", pkg_data))
 
-    procs = _ROLE_DEFAULT_PROCS.get(role) or (
-        (
-            (4, 0, "System", "System", "SYSTEM"),
-            (1024, 900, "explorer.exe", "C:\\Windows\\explorer.exe", "SYSTEM"),
+    if role == "workstation":
+        procs: tuple[tuple[int, int, str, str, str], ...] = _WORKSTATION_PROCS_BY_OS[os_key]
+    else:
+        procs = _ROLE_DEFAULT_PROCS.get(role) or (
+            (
+                (4, 0, "System", "System", "SYSTEM"),
+                (1024, 900, "explorer.exe", "C:\\Windows\\explorer.exe", "SYSTEM"),
+            )
+            if is_win
+            else (
+                (1, 0, "systemd", "/sbin/init", "root"),
+                (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
+            )
         )
-        if is_win
-        else (
-            (1, 0, "systemd", "/sbin/init", "root"),
-            (612, 1, "sshd", "/usr/sbin/sshd -D", "root"),
-        )
-    )
     for pid, ppid, pname, cmd, user in procs:
         proc_data = {
             "scan_time": scan_time,
@@ -542,11 +830,19 @@ def build_sca_messages(
         policy_name = "CIS Ubuntu Linux 22.04 LTS Benchmark v1.0.0"
         policy_file = "cis_ubuntu22-04.yml"
 
+    role = _normalize_role(host_meta)
+    is_win = "win" in os_low
+    is_mac = "mac" in os_low or "darwin" in os_low
     raw_metadata = host_meta.get("metadata")
     metadata: Mapping[str, Any] = raw_metadata if isinstance(raw_metadata, Mapping) else {}
     exposure = str(host_meta.get("exposure") or "internal").strip().lower()
     vulns = host_meta.get("vulnerabilities")
-    has_vulns = bool(vulns) if isinstance(vulns, (list, tuple, set)) else False
+    vuln_set: set[str] = (
+        {str(v).strip().lower() for v in vulns if str(v).strip()}
+        if isinstance(vulns, (list, tuple, set))
+        else set()
+    )
+    has_vulns = bool(vuln_set)
 
     def _flag_true(key: str) -> bool:
         val = metadata.get(key)
@@ -566,6 +862,22 @@ def build_sca_messages(
             return val.strip().lower() in ("false", "0", "no", "disabled")
         return False
 
+    ssh_rule = (
+        "c:powershell -Command \"Get-Service sshd | Select StartType\" -> !r:Automatic"
+        if is_win
+        else "f:/etc/ssh/sshd_config -> r:^PasswordAuthentication\\s+no"
+    )
+    enc_rule = (
+        "c:powershell -Command \"(Get-BitLockerVolume).ProtectionStatus\" -> r:On"
+        if is_win
+        else ("c:fdesetup status -> r:FileVault is On" if is_mac else "c:lsblk -o NAME,TYPE -> r:crypt")
+    )
+    priv_rule = (
+        "r:HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System -> EnableLUA=1"
+        if is_win
+        else ("c:spctl --status -> r:assessments enabled" if is_mac else "c:sysctl kernel.unprivileged_bpf_disabled -> r:1")
+    )
+
     checks_spec: list[tuple[int, str, str, str, str, str, bool]] = [
         (
             10001,
@@ -574,7 +886,7 @@ def build_sca_messages(
             "IMDSv1 exposes IAM credentials to unauthenticated local HTTP requests.",
             "Set HttpTokens=required and disable IMDSv1 on workload launch templates.",
             "c:curl -sf http://169.254.169.254/latest/meta-data/ -> !r:ami-id",
-            not (_flag_true("imds_v1") or _flag_false("imds_v2_required")),
+            not (_flag_true("imds_v1") or _flag_false("imds_v2_required") or "imds_v1" in vuln_set),
         ),
         (
             10002,
@@ -583,7 +895,7 @@ def build_sca_messages(
             "Single-factor authentication significantly increases account takeover risk.",
             "Enable MFA enforcement policy for all privileged identities and sessions.",
             "c:auth-policy-check --require-mfa -> r:enforced",
-            not _flag_false("mfa_enforced"),
+            not (_flag_false("mfa_enforced") or "mfa_disabled" in vuln_set),
         ),
         (
             10003,
@@ -591,8 +903,8 @@ def build_sca_messages(
             "Disable PasswordAuthentication in SSH daemon configuration in favor of key-based auth.",
             "Password-based SSH allows brute-force and credential-stuffing attacks.",
             "Set 'PasswordAuthentication no' in /etc/ssh/sshd_config and reload sshd.",
-            "f:/etc/ssh/sshd_config -> r:^PasswordAuthentication\\s+no",
-            not _flag_true("ssh_password_auth"),
+            ssh_rule,
+            not (_flag_true("ssh_password_auth") or "ssh_password_auth" in vuln_set),
         ),
         (
             10004,
@@ -600,8 +912,8 @@ def build_sca_messages(
             "Containers and services must not run in privileged mode or mount sensitive host paths.",
             "Privileged workloads allow trivial container escape to the underlying host.",
             "Drop privileged=true from pod/service specs and enforce Pod Security Standards.",
-            "c:runtime-check --no-privileged -> r:ok",
-            not _flag_true("privileged"),
+            priv_rule,
+            not (_flag_true("privileged") or "overprivileged_irsa" in vuln_set),
         ),
         (
             10005,
@@ -609,13 +921,15 @@ def build_sca_messages(
             "Storage volumes must be encrypted and EDR sensors must remain active.",
             "Unencrypted data or disabled EDR increases breach impact and dwell time.",
             "Enable disk/volume encryption and verify EDR sensor service status.",
-            "c:security-baseline-check -> r:compliant",
+            enc_rule,
             not (
                 _flag_true("unencrypted")
                 or _flag_false("encrypted")
                 or _flag_false("edr_enabled")
                 or _flag_true("public_bucket")
                 or _flag_true("public_access")
+                or "public_bucket" in vuln_set
+                or "unencrypted_exports" in vuln_set
             ),
         ),
         (
@@ -628,6 +942,69 @@ def build_sca_messages(
             not (has_vulns or (exposure == "public" and _flag_true("legacy_tls"))),
         ),
     ]
+
+    _role_extra_check: dict[str, tuple[str, str, str, str, str, bool]] = {
+        "cache": (
+            "Ensure Redis cache enforces authentication and private bind",
+            "In-memory caches must require ACL/password auth and bind strictly to internal interfaces.",
+            "Unauthenticated Redis exposed on 0.0.0.0:6379 enables data theft and RCE.",
+            "Configure 'requirepass' and 'bind 127.0.0.1' in /etc/redis/redis.conf.",
+            "f:/etc/redis/redis.conf -> r:^requirepass\\s+\\S+",
+            exposure != "public" and not _flag_true("unauthenticated_cache"),
+        ),
+        "database": (
+            "Ensure database connections enforce TLS/SSL encryption",
+            "Relational databases must mandate encrypted transport and restrict public exposure.",
+            "Unencrypted DB traffic exposes credentials and sensitive query results.",
+            "Enable ssl = on and require hostssl entries in pg_hba.conf.",
+            "f:/etc/postgresql/15/main/postgresql.conf -> r:^ssl\\s*=\\s*on",
+            exposure != "public" and not _flag_true("unencrypted_exports"),
+        ),
+        "bastion": (
+            "Ensure bastion enforces PermitRootLogin no and session recording",
+            "Jump hosts must disable direct root login and audit interactive SSH sessions.",
+            "Compromised root SSH access grants unrestricted lateral movement into private tiers.",
+            "Set 'PermitRootLogin no' in /etc/ssh/sshd_config and enable session logging.",
+            "f:/etc/ssh/sshd_config -> r:^PermitRootLogin\\s+no",
+            not (_flag_true("ssh_password_auth") or "ssh_password_auth" in vuln_set),
+        ),
+        "firewall": (
+            "Ensure perimeter firewall enforces default-deny egress policy",
+            "Firewalls must drop unauthorized outbound connections by default.",
+            "Permissive egress rules allow effortless C2 beaconing and bulk exfiltration.",
+            "Configure explicit egress allowlists and log denied outbound traffic.",
+            "c:nft list ruleset -> r:policy drop",
+            not _flag_true("allow_any_egress"),
+        ),
+        "kubernetes": (
+            "Ensure Pod Security Admission and least-privilege RBAC are enforced",
+            "Kubernetes clusters must restrict privileged pods and wildcard ClusterRoleBindings.",
+            "Overprivileged pods/RBAC enable cluster-wide compromise and secret exfiltration.",
+            "Enforce PodSecurity 'restricted' label and audit RBAC bindings.",
+            "c:kubectl get ns -o json -> r:pod-security.kubernetes.io/enforce",
+            "overprivileged_irsa" not in vuln_set and not _flag_true("overprivileged_irsa"),
+        ),
+        "active_directory": (
+            "Ensure LDAP signing and Kerberos AES encryption are enforced",
+            "Domain Controllers must require LDAP signing and disable weak RC4 Kerberos tickets.",
+            "Missing LDAP signing or RC4 tickets enable relay and Kerberoasting attacks.",
+            "Set LDAPServerIntegrity=2 and SupportedEncryptionTypes to AES-only via GPO.",
+            "r:HKLM\\SYSTEM\\CurrentControlSet\\Services\\NTDS\\Parameters -> LDAPServerIntegrity=2",
+            not _flag_true("legacy_krb_rc4"),
+        ),
+        "workstation": (
+            "Ensure full-disk encryption is active on corporate endpoints",
+            "Employee and admin laptops must enforce BitLocker/FileVault/LUKS encryption.",
+            "Lost or stolen unencrypted endpoints expose corporate credentials and data.",
+            "Enable BitLocker (Windows), FileVault (macOS), or LUKS (Linux) via MDM.",
+            enc_rule,
+            not (_flag_true("unencrypted") or _flag_false("encrypted")),
+        ),
+    }
+    extra = _role_extra_check.get(role)
+    if extra is not None:
+        title, desc, rationale, remediation, rule_txt, is_pass = extra
+        checks_spec.append((10007, title, desc, rationale, remediation, rule_txt, is_pass))
 
     scan_id = _stable_positive_int(f"sca:{agent_name}:{policy_id}:{ts // 60}")
     passed_cnt = 0
@@ -841,3 +1218,158 @@ def build_fim_event_from_security_event(
 
     payload = {"type": "event", "data": data}
     return f"8:syscheck:{json.dumps(payload, ensure_ascii=False)}".encode()
+
+
+def build_syscollector_delta_from_security_event(
+    event: SecurityEvent,
+    *,
+    os_profile: str = "linux",
+    virtual_ip: str = "10.30.0.10",
+    agent_name: str = "agent",
+    strip_labels: bool = True,
+) -> list[bytes]:
+    """Emit live Syscollector ``dbsync_processes`` / ``dbsync_ports`` deltas during suspicious/attack events."""
+    is_mal = bool(event.labels.get("is_malicious"))
+    if not is_mal and event.severity not in (Severity.HIGH, Severity.CRITICAL):
+        return []
+
+    _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
+    dt = event.timestamp if event.timestamp.tzinfo else event.timestamp.replace(tzinfo=timezone.utc)
+    ts = int(dt.astimezone(timezone.utc).timestamp())
+    scan_time = _format_scan_time(ts)
+    euser = safe_user if safe_user and safe_user != "anonymous" else ("SYSTEM" if "win" in (os_profile or "").lower() else "root")
+    msgs: list[bytes] = []
+
+    cmd_raw = str(safe_details.get("command_line") or "").strip()
+    proc_raw = str(safe_details.get("process_name") or "").strip()
+    if event.log_source == LogSourceType.EDR_PROCESS or cmd_raw or proc_raw:
+        pid = int(safe_details.get("pid") or (3000 + _stable_positive_int(event.event_id, 25000)))
+        ppid = int(safe_details.get("ppid") or safe_details.get("parent_pid") or 1024)
+        pname = proc_raw or (cmd_raw.split()[0] if cmd_raw else event.action or "unknown")
+        cmd = cmd_raw or pname
+        proc_data = {
+            "scan_time": scan_time,
+            "pid": str(pid),
+            "name": pname[:64],
+            "state": "R",
+            "ppid": ppid,
+            "utime": 15,
+            "stime": 5,
+            "cmd": cmd[:256],
+            "argvs": "",
+            "euser": euser,
+            "ruser": euser,
+            "suser": euser,
+            "egroup": euser,
+            "rgroup": euser,
+            "sgroup": euser,
+            "fgroup": euser,
+            "priority": 20,
+            "nice": 0,
+            "size": 16384,
+            "vm_size": 32768,
+            "resident": 8192,
+            "share": 2048,
+            "start_time": ts,
+            "pgrp": pid,
+            "session": pid,
+            "nlwp": 1,
+            "tgid": pid,
+            "tty": 0,
+            "processor": 0,
+            "checksum": _sha1_hex(f"proc-delta:{agent_name}:{event.event_id}:{pid}:{pname}"),
+        }
+        msgs.append(_dbsync_msg("processes", proc_data))
+
+    ev_blob = f"{event.event_type} {event.action} {cmd_raw}".lower()
+    net_trigger = any(tok in ev_blob for tok in ("c2", "beacon", "reverse_shell", "lateral", "bind", "backdoor", "tunnel", "ssh"))
+    dst_port_raw = safe_details.get("dst_port")
+    has_net = (
+        event.log_source in (LogSourceType.EDR_NETWORK, LogSourceType.FIREWALL, LogSourceType.SSH_AUTH)
+        or (dst_port_raw is not None and net_trigger)
+    )
+    if has_net:
+        try:
+            remote_port = int(dst_port_raw) if dst_port_raw is not None else 443
+        except (TypeError, ValueError):
+            remote_port = 443
+        is_listen = any(tok in ev_blob for tok in ("bind", "backdoor", "listen"))
+        local_port = remote_port if is_listen else (49152 + _stable_positive_int(event.event_id, 15000))
+        remote_ip = "0.0.0.0" if is_listen else str(event.dst_ip or safe_details.get("dst_ip") or "0.0.0.0")
+        port_state = "listening" if is_listen else "established"
+        port_proc = proc_raw or ("sshd" if event.log_source == LogSourceType.SSH_AUTH else "network_client")
+        port_pid = int(safe_details.get("pid") or (3000 + _stable_positive_int(event.event_id, 25000)))
+        port_data = {
+            "scan_time": scan_time,
+            "protocol": str(safe_details.get("protocol") or "tcp").lower()[:8],
+            "local_ip": virtual_ip or "10.30.0.10",
+            "local_port": local_port,
+            "remote_ip": remote_ip,
+            "remote_port": 0 if is_listen else remote_port,
+            "tx_queue": 0,
+            "rx_queue": 0,
+            "inode": 40000 + (local_port % 20000),
+            "state": port_state,
+            "pid": port_pid,
+            "process": port_proc[:64],
+            "checksum": _sha1_hex(f"port-delta:{agent_name}:{event.event_id}:{local_port}:{remote_ip}"),
+            "item_id": _sha1_hex(f"port-item:{agent_name}:{event.event_id}:{local_port}"),
+        }
+        msgs.append(_dbsync_msg("ports", port_data))
+
+    return msgs
+
+
+def build_vulnerability_baseline_events(
+    host_meta: Mapping[str, Any],
+    os_profile: str,
+    virtual_ip: str,
+    agent_name: str,
+    *,
+    now_epoch: int | None = None,
+) -> list[bytes]:
+    """Emit zero-disk-cost CVE baseline JSON frames matching Wazuh rule ``100518``."""
+    raw_vulns = host_meta.get("vulnerabilities")
+    if not isinstance(raw_vulns, (list, tuple, set)):
+        return []
+    cves = sorted(
+        {
+            str(v).strip().upper()
+            for v in raw_vulns
+            if str(v).strip().upper().startswith("CVE-")
+        }
+    )
+    if not cves:
+        return []
+    ts = int(time.time()) if now_epoch is None else int(now_epoch)
+    ts_iso = datetime.fromtimestamp(ts, tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    dst_comp = str(host_meta.get("component_id") or agent_name)
+    msgs: list[bytes] = []
+    for cve in cves:
+        mapped = CVE_PACKAGE_MAP.get(cve)
+        if mapped is not None:
+            pkg_name, pkg_ver, _vendor, _groups, desc, pkg_loc = mapped
+        else:
+            pkg_name, pkg_ver, desc, pkg_loc = "unknown-package", "unknown", f"Reported vulnerability {cve}", ""
+        sev = "critical" if cve in _CRITICAL_CVES else "high"
+        record = {
+            "timestamp": ts_iso,
+            "log_source": "vuln_scan",
+            "event_type": "cve_vulnerability_detected",
+            "action": "vuln_baseline_scan",
+            "outcome": "alert",
+            "severity": sev,
+            "cve": cve,
+            "package": pkg_name,
+            "version": pkg_ver,
+            "package_location": pkg_loc,
+            "description": desc,
+            "dst_component": dst_comp,
+            "host": agent_name,
+            "dst_ip": virtual_ip or str(host_meta.get("ip") or "10.30.0.10"),
+            "os_profile": os_profile or "linux",
+            "remediation": f"Upgrade {pkg_name} to a patched release addressing {cve}.",
+        }
+        msgs.append(f"1:/var/log/archsim/vuln_scan.json:{json.dumps(record, ensure_ascii=False)}".encode())
+    return msgs

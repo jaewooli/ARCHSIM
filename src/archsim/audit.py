@@ -375,7 +375,7 @@ def _check_component_misconfigs(
         meta.get("privileged") is True
         or meta.get("run_as_root") is True
         or meta.get("host_network") is True
-        or bool(risks & {"privileged", "run_as_root", "host_network", "host_pid"})
+        or bool(risks & {"privileged", "run_as_root", "runasroot", "host_network", "hostnetwork", "host_pid", "hostpid"})
     ):
         risky_comp_ids.add(comp.id)
         findings.append(
@@ -496,6 +496,161 @@ def _check_component_misconfigs(
                     f"storage_encrypted = true\n"
                     f"tls_enabled       = true\n"
                     f"min_tls_version   = \"TLS1_2\""
+                ),
+            )
+        )
+
+    if meta.get("wildcard_iam_policy") is True:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-IAC-001",
+                severity="critical",
+                title=f"Wildcard IAM policy (*:*) detected on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"IAM resource '{comp.id}' grants Effect=Allow with wildcard Action and Resource ('*'), "
+                    "allowing full privilege escalation across the account."
+                ),
+                remediation="Scope IAM Action and Resource statements strictly to least-privilege ARNs.",
+                mitre_techniques=["T1078.004", "T1098"],
+                evidence={"wildcard_iam_policy": True},
+                fix_snippet=(
+                    f'resource "aws_iam_policy" "{comp.id.replace("-", "_")}" {{\n'
+                    f"  policy = jsonencode({{\n"
+                    f'    Version = "2012-10-17"\n'
+                    f"    Statement = [{{\n"
+                    f'      Effect   = "Allow"\n'
+                    f'      Action   = ["s3:GetObject"]\n'
+                    f'      Resource = ["arn:aws:s3:::my-bucket/prefix/*"]\n'
+                    f"    }}]\n"
+                    f"  }})\n"
+                    f"}}"
+                ),
+            )
+        )
+
+    if (
+        meta.get("s3_encryption_disabled") is True
+        or meta.get("s3_versioning_disabled") is True
+        or meta.get("s3_public_access_block_missing") is True
+    ):
+        missing_controls = [
+            label
+            for flag, label in (
+                ("s3_encryption_disabled", "SSE encryption"),
+                ("s3_versioning_disabled", "versioning"),
+                ("s3_public_access_block_missing", "Public Access Block"),
+            )
+            if meta.get(flag) is True
+        ]
+        risky_comp_ids.add(comp.id)
+        s3_res = comp.id.replace("-", "_")
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-IAC-002",
+                severity="high",
+                title=f"S3 hardening controls missing on '{comp.id}' ({', '.join(missing_controls)})",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Object storage bucket '{comp.id}' is missing required IaC hardening control(s): "
+                    f"{', '.join(missing_controls)}."
+                ),
+                remediation="Enable SSE-KMS/AES256 encryption, bucket versioning, and all four Public Access Block flags.",
+                mitre_techniques=["T1530", "T1485"],
+                evidence={"missing_controls": missing_controls},
+                fix_snippet=(
+                    f'resource "aws_s3_bucket_server_side_encryption_configuration" "{s3_res}" {{\n'
+                    f"  bucket = aws_s3_bucket.{s3_res}.id\n"
+                    f"  rule {{ apply_server_side_encryption_by_default {{ sse_algorithm = \"AES256\" }} }}\n"
+                    f"}}\n"
+                    f'resource "aws_s3_bucket_public_access_block" "{s3_res}" {{\n'
+                    f"  bucket                  = aws_s3_bucket.{s3_res}.id\n"
+                    f"  block_public_acls       = true\n"
+                    f"  block_public_policy     = true\n"
+                    f"  ignore_public_acls      = true\n"
+                    f"  restrict_public_buckets = true\n"
+                    f"}}"
+                ),
+            )
+        )
+
+    if meta.get("dangerous_capabilities") is True or "dangerous_capabilities" in risks:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-IAC-003",
+                severity="high",
+                title=f"Dangerous Linux capabilities added on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Container workload '{comp.id}' adds elevated Linux capabilities "
+                    "(e.g. SYS_ADMIN, NET_ADMIN, ALL), risking container escape."
+                ),
+                remediation="Drop ALL capabilities and add back only strictly required minimal capabilities.",
+                mitre_techniques=["T1611"],
+                evidence={"dangerous_capabilities": True},
+                fix_snippet=(
+                    f"# Drop dangerous capabilities ({comp.id})\n"
+                    f"securityContext:\n"
+                    f"  capabilities:\n"
+                    f'    drop: ["ALL"]'
+                ),
+            )
+        )
+
+    if meta.get("missing_network_policy") is True:
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-IAC-004",
+                severity="medium",
+                title=f"Missing Kubernetes NetworkPolicy in namespace for '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Workload '{comp.id}' resides in namespace '{meta.get('namespace', 'default')}' "
+                    "which has no NetworkPolicy restricting lateral pod-to-pod traffic."
+                ),
+                remediation="Apply a default-deny ingress/egress NetworkPolicy and explicitly allow required ports.",
+                mitre_techniques=["T1021", "T1046"],
+                evidence={"namespace": meta.get("namespace", "default"), "missing_network_policy": True},
+                fix_snippet=(
+                    f"apiVersion: networking.k8s.io/v1\n"
+                    f"kind: NetworkPolicy\n"
+                    f"metadata:\n"
+                    f"  name: default-deny-{meta.get('namespace', 'default')}\n"
+                    f"  namespace: {meta.get('namespace', 'default')}\n"
+                    f"spec:\n"
+                    f"  podSelector: {{}}\n"
+                    f"  policyTypes: [Ingress, Egress]"
+                ),
+            )
+        )
+
+    if meta.get("db_unencrypted") is True:
+        risky_comp_ids.add(comp.id)
+        findings.append(
+            AuditFinding(
+                rule_id="ARCHSIM-IAC-005",
+                severity="high",
+                title=f"Database storage encryption disabled on '{comp.id}'",
+                target=comp.id,
+                category="misconfiguration",
+                description=(
+                    f"Database resource '{comp.id}' sets storage_encrypted = false, exposing backups "
+                    "and snapshots if storage credentials are compromised."
+                ),
+                remediation="Set storage_encrypted = true and attach a customer-managed KMS key.",
+                mitre_techniques=["T1005", "T1530"],
+                evidence={"db_unencrypted": True, "encrypted": meta.get("encrypted")},
+                fix_snippet=(
+                    f'resource "aws_db_instance" "{comp.id.replace("-", "_")}" {{\n'
+                    f"  storage_encrypted = true\n"
+                    f"  kms_key_id        = aws_kms_key.rds.arn\n"
+                    f"}}"
                 ),
             )
         )

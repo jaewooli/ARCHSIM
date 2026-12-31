@@ -58,11 +58,12 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
    - Linux 서버는 `Ubuntu 22.04.4 LTS`, Windows 단말은 `Microsoft Windows 11 Pro`, macOS는 `Darwin 23.5.0`으로 등록됩니다.
    - 각 에이전트에는 고유 `id` (`001`~), `name`, 가상 `ip` (`#"_agent_ip":...`)가 부여됩니다.
 2. **Threat Hunting / Events**: `agent.name`별로 실제 웹(`nginx`), 방화벽(`paloalto`), SSH(`sshd`), Windows `EventChannel` (`f:EventChannel:` XML-in-JSON, 기본 ON / `--no-native-formats` 시 `/var/log/archsim-win.json`), Linux `auditd`/`sudo`/`pam_unix`, 가상 IDS `Suricata EVE`/`Zeek JSON` 로그가 실시간으로 수집됩니다.
-   - 기본 `archsim_rules.xml` (`100500`–`100517`) 및 `archsim rules` 생성 룰은 `/var/log/archsim`뿐 아니라 `archsim-log-collector` 전달 경로(`/var/log/collector/<장비명>/...`)도 모두 매칭합니다.
+   - 기본 `archsim_rules.xml` (`100500`–`100518`) 및 `archsim rules` 생성 룰은 `/var/log/archsim`뿐 아니라 `archsim-log-collector` 전달 경로(`/var/log/collector/<장비명>/...`)도 모두 매칭합니다.
    - **Indexer 포트 안내**: `labs/wazuh/docker-compose.wazuh.yml` 및 `wazuh-docker` v4.9.2 기본 포트는 **`9200`**입니다(리버스 프록시/포트포워딩 환경에서 `19200`을 쓰는 경우 `--indexer-port 19200` 지정).
-3. **가상 에이전트 심층 모듈 (`Syscollector` · `FIM` · `SCA`, 기본 ON)**:
-   - OS 호스트 에이전트(`archsim-log-collector` 제외)는 연결 시 `d:syscollector:` DBSync 7종 테이블(OS/하드웨어/인터페이스/IP/오픈 포트/패키지+CVE 매핑/프로세스), `p:sca:` CIS 벤치마크 체크·요약(자산 설정 오류·취약점 반영), `8:syscheck:` FIM 스캔 마커를 전송합니다.
-   - 스트리밍 중 `edr_file` 또는 랜섬웨어/웹쉘/`/etc/passwd` 변조 이벤트가 발생하면 실시간 `8:syscheck:` FIM `added`/`modified`/`deleted` 이벤트(MD5/SHA1/SHA256 해시 포함)도 함께 전송됩니다.
+3. **가상 에이전트 심층 모듈 (`Syscollector` · `FIM` · `SCA` · CVE Baseline, 기본 ON)**:
+   - OS 호스트 에이전트(`archsim-log-collector` 제외)는 연결 시 `d:syscollector:` DBSync 7종 테이블(OS/하드웨어/인터페이스/IP/오픈 포트/OS별 패키지+24종 CVE 매핑/OS별 프로세스), `p:sca:` CIS 벤치마크 체크·요약(자산 설정 오류·취약점 및 역할별 `10007` 체크 반영), `8:syscheck:` FIM 스캔 마커를 전송합니다.
+   - 스트리밍 중 `edr_file`/랜섬웨어/웹쉘/`/etc/passwd` 변조 시 실시간 `8:syscheck:` FIM 이벤트가 발생하며, 악성/고위험 `edr_process`/`edr_network` 이벤트 시 실시간 **`Syscollector` 프로세스·포트 델타(`dbsync_processes`/`dbsync_ports`)**가 함께 전송됩니다.
+   - `DISABLE_VULN_DETECTION=1` 환경에서도 55GB 피드 다운로드 없이 취약점 탐지를 실습할 수 있도록 연결 시 `vuln_scan.json` CVE 베이스라인 로그(룰 **`100518`**)를 함께 전송합니다.
    - CLI `--no-agent-modules` 또는 대시보드 **Emit Agent Modules** 체크박스로 비활성화할 수 있습니다.
 4. **디스크 보호 (`DISABLE_VULN_DETECTION`)**:
    - `labs/wazuh/start-wazuh-lab.sh`는 로컬 실습 디스크 폭증(~55GB RocksDB CVE 피드 스파이크)을 막기 위해 기본적으로 `DISABLE_VULN_DETECTION=1`로 `<vulnerability-detection>`을 끕니다.

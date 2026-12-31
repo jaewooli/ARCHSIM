@@ -306,6 +306,95 @@ def test_accelerated_replay_pacing_with_streaming_pipeline():
     assert burst_report.events_sent == stream.summary.total_events > 0
 
 
+def test_native_db_cicd_email_formatters_and_leak_freedom() -> None:
+    """Verify native db_audit, cicd_audit, and email_security formatters plus strip_labels safety."""
+    from archsim.exporters.native import (
+        to_cicd_audit_record,
+        to_db_audit_record,
+        to_email_security_record,
+        to_native_record,
+    )
+    from archsim.exporters.siem_native import to_wazuh_syslog_line
+
+    base = _FIXED_TIME
+    db_ev = SecurityEvent(
+        event_id="db-1",
+        timestamp=base,
+        log_source=LogSourceType.DB_AUDIT,
+        vendor="postgres",
+        event_type="database_query",
+        action="select",
+        outcome="success",
+        severity=Severity.HIGH,
+        actor_id="external_attacker_001",
+        actor_category=ActorCategory.EXTERNAL_ATTACKER,
+        username="threat_bob",
+        src_ip="203.0.113.10",
+        dst_component="prod_db",
+        correlation_id="atk-secret-99",
+        details={"database": "app_db", "table": "users", "sql_statement": "SELECT * FROM users;", "rows_returned": 500, "duration_ms": 42},
+        labels={"is_malicious": True},
+    )
+    db_rec = to_native_record(db_ev, strip_labels=True)
+    assert db_rec == to_db_audit_record(db_ev, strip_labels=True)
+    assert db_rec["schema"] == "db_audit"
+    assert db_rec["engine"] == "postgres"
+    assert "archsim_ground_truth" not in db_rec
+    assert "atk-secret" not in str(db_rec)
+    assert "LOG: AUDIT:" in to_wazuh_syslog_line(db_ev, strip_labels=True)
+
+    redis_ev = db_ev.model_copy(update={"event_id": "rd-1", "vendor": "redis", "details": {"cache_engine": "redis", "command": "GET session:admin", "key": "session:admin"}})
+    assert to_db_audit_record(redis_ev)["engine"] == "redis"
+    assert "redis-server[" in to_wazuh_syslog_line(redis_ev, strip_labels=True)
+
+    cicd_ev = SecurityEvent(
+        event_id="ci-1",
+        timestamp=base,
+        log_source=LogSourceType.CICD_AUDIT,
+        vendor="github_actions",
+        event_type="cicd_pipeline_event",
+        action="workflow_run",
+        outcome="success",
+        severity=Severity.INFO,
+        actor_id="ci_001",
+        actor_category=ActorCategory.CICD_AUTOMATION,
+        username="github-actions[bot]",
+        src_ip="10.20.0.5",
+        dst_component="ci_runner",
+        details={"repository": "acme/payments", "branch": "main", "commit_sha": "abc123def456", "workflow": "deploy.yml"},
+        labels={"is_malicious": False},
+    )
+    cicd_rec = to_native_record(cicd_ev, strip_labels=True)
+    assert cicd_rec == to_cicd_audit_record(cicd_ev, strip_labels=True)
+    assert cicd_rec["schema"] == "cicd_audit"
+    assert cicd_rec["org"] == "acme"
+    assert "archsim_ground_truth" not in cicd_rec
+
+    mail_ev = SecurityEvent(
+        event_id="em-1",
+        timestamp=base,
+        log_source=LogSourceType.EMAIL_SECURITY,
+        vendor="proofpoint",
+        event_type="email_delivery",
+        action="deliver",
+        outcome="blocked",
+        severity=Severity.MEDIUM,
+        actor_id="emp_001",
+        actor_category=ActorCategory.INTERNAL_EMPLOYEE,
+        username="j.kim",
+        src_ip="185.220.101.9",
+        dst_component="email_gw",
+        details={"sender": "bad@evil.example", "recipient": "j.kim@corp.example", "subject": "Urgent", "spf": "fail", "dkim": "none", "dmarc": "fail"},
+        labels={"is_malicious": True},
+    )
+    mail_rec = to_native_record(mail_ev, strip_labels=True)
+    assert mail_rec == to_email_security_record(mail_ev, strip_labels=True)
+    assert mail_rec["schema"] == "email_security"
+    assert mail_rec["disposition"] == "blocked"
+    assert mail_rec["authResults"]["spf"] == "fail"
+    assert "archsim_ground_truth" not in mail_rec
+
+
 def test_cli_replay_and_api_native_formats(tmp_path: Path):
     runner = CliRunner()
     out_dir = tmp_path / "native_out"

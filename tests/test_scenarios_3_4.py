@@ -277,3 +277,12 @@ def test_zero_exception_blind_probing_across_all_scenarios_on_minimal_topologies
             ):
                 assert any(e.labels.get("is_blind_probe") for e in malicious)
                 assert all(e.outcome == "failure" for e in malicious)
+
+
+def test_twenty_builtin_scenarios_have_detection_signatures() -> None:
+    """Gap 1 invariant: 20 built-in scenarios and every single one has Wazuh/Sigma signatures."""
+    from archsim.rules_gen import _BUILTIN_SIGNATURES
+
+    assert len(ATTACK_SCENARIOS) == 20
+    missing = set(ATTACK_SCENARIOS.keys()) - set(_BUILTIN_SIGNATURES.keys())
+    assert not missing, f"Scenarios missing _BUILTIN_SIGNATURES: {sorted(missing)}"

@@ -35,7 +35,7 @@ if [ -z "$MGR_CONTAINER" ]; then
 fi
 sleep 12
 
-# Install base rules (100500-100517) + coexisting generated rules (z_ prefix loads after 100500)
+# Install base rules (100500-100518) + coexisting generated rules (z_ prefix loads after 100500)
 TMP_GEN="$(mktemp)"
 trap 'rm -f "$TMP_GEN"' EXIT
 "$ROOT_DIR/.venv/bin/archsim" rules "$ARCH_FILE" --format wazuh --parent-rule-id 100500 --out "$TMP_GEN" --no-llm

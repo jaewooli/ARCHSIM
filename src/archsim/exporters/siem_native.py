@@ -307,6 +307,15 @@ def to_wazuh_syslog_line(event: SecurityEvent, strip_labels: bool = False) -> st
             240,
         )
         return f"<86>{bsd_ts} {host} {proc}[{pid}]: user={safe_user} action={event.action} outcome={event.outcome} detail={detail_msg}"
+    if event.log_source == LogSourceType.DB_AUDIT:
+        pid = 2000 + (int(hashlib.sha256(event.event_id.encode()).hexdigest()[:4], 16) % 20000)
+        if str(safe_details.get("cache_engine") or "").lower() == "redis" or "redis" in (event.vendor or "").lower():
+            cmd = _clean_line(safe_details.get("command") or safe_details.get("redis_command") or event.action.upper(), 160)
+            key = _clean_line(safe_details.get("key") or "", 120)
+            return f"<134>{bsd_ts} {host} redis-server[{pid}]: AUDIT user={safe_user} client={event.src_ip} cmd={cmd} key={key} outcome={event.outcome}"
+        db_name = _clean_line(safe_details.get("database") or "app_db", 64)
+        stmt = _clean_line(safe_details.get("sql_statement") or event.action.upper(), 240).replace('"', "'")
+        return f'<134>{bsd_ts} {host} postgres[{pid}]: LOG: AUDIT: user={safe_user},db={db_name},client={event.src_ip},statement="{stmt}"'
     return json.dumps(to_wazuh_record(event, strip_labels=strip_labels), ensure_ascii=False)
 
 

@@ -153,6 +153,13 @@ test('i18n.js provides Bundle C keys in both en and ko', () => {
     'scope.clear_queue',
     'graph.planned_path',
     'graph.role.planned',
+    'live.aar_gen',
+    'live.aar_dl',
+    'live.aar_history_title',
+    'live.aar_history_empty',
+    'live.aar_view',
+    'live.aar_delete',
+    'live.adaptive_evasion',
   ]) {
     assert.ok(I18N.en[key], `Missing en i18n key: ${key}`);
     assert.ok(I18N.ko[key], `Missing ko i18n key: ${key}`);
@@ -313,4 +320,39 @@ test('llm_modal.js switches modes and applies provider presets', () => {
   modal.applyApiProviderPreset('gemini');
   assert.ok($('llm-api-base-url').value.includes('generativelanguage.googleapis.com'));
   assert.ok($('llm-api-model').value.includes('gemini'));
+});
+
+test('live_lab.js populates queued custom scenarios into #live-inject-scenario', () => {
+  const { context, windowObj, $ } = makeSandbox();
+  loadScript(context, 'js/live_lab.js');
+  const state = {
+    lang: 'en',
+    customScenarioId: 'sc_primary',
+    customScenarioYaml: 'scenarios:\n  - id: sc_primary\n',
+    queuedCustomScenarios: [
+      { id: 'sc_queued_1', yaml: 'scenarios:\n  - id: sc_queued_1\n' },
+      { id: 'sc_primary', yaml: 'scenarios:\n  - id: sc_primary\n' },
+    ],
+    catalog: {
+      attack_scenarios: {
+        firewall_vpn_exploit_lateral: { name: 'VPN Exploit' },
+      },
+    },
+  };
+  const liveLab = windowObj.createArchSimLiveLab({
+    state,
+    $,
+    t: (k) => k,
+    escapeHtml,
+    apiJson: async () => ({}),
+    buildScalePayload: () => ({}),
+    switchView: () => {},
+  });
+  liveLab.syncScenarioOptions();
+  const html = $('live-inject-scenario').innerHTML;
+  assert.ok(html.includes('value="sc_primary"'));
+  assert.ok(html.includes('value="sc_queued_1"'));
+  assert.ok(html.includes('value="firewall_vpn_exploit_lateral"'));
+  // Deduplicated primary scenario
+  assert.equal((html.match(/value="sc_primary"/g) || []).length, 1);
 });

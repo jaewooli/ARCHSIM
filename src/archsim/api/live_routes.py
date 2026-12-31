@@ -90,6 +90,7 @@ class LiveStartRequest(BaseModel):
     export_format: ExportFormat = "wazuh"
 
     strip_labels: bool = True
+    adaptive_evasion: bool = False
     speed: float = Field(default=1.0, ge=0.25, le=20.0)
     tick_seconds: float = Field(default=1.0, ge=0.2, le=5.0)
     events_per_agent_per_min: float | None = Field(default=None, ge=0.0, le=1200.0)
@@ -431,6 +432,7 @@ def api_live_start(req: LiveStartRequest) -> dict[str, Any]:
                 use_llm=req.use_llm,
                 allow_fallback=not req.strict_llm,
                 custom_scenarios=custom_map,
+                adaptive_evasion=req.adaptive_evasion,
             )
         except Exception:
             try:
@@ -612,6 +614,22 @@ def api_live_drill_start(req: LiveDrillStartRequest) -> dict[str, Any]:
 def api_live_drill_stop() -> dict[str, Any]:
     """Stop any active Purple-Team drill and cancel remaining scheduled steps."""
     return {"ok": True, "drill": LIVE_MANAGER.stop_drill()}
+
+
+class LiveAarRequest(BaseModel):
+    """Generate a scored After-Action Report for the current live drill/session."""
+
+    lang: str = Field(default="en", max_length=8)
+
+
+@router.post("/api/v1/live/aar")
+def api_live_generate_aar(req: LiveAarRequest) -> dict[str, Any]:
+    """Generate a graded AAR scorecard and Markdown report from session injections."""
+    try:
+        aar = LIVE_MANAGER.generate_aar(lang=req.lang)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    return {"ok": True, **aar}
 
 
 @router.get("/api/v1/live/answer-key")

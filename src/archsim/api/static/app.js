@@ -1837,15 +1837,52 @@
   }
 
   let activeHardenedCutNodes = new Set();
+  let lastAttackTreeRef = null;
+  let latestWhatIfResult = null;
+  let whatIfRequestSeq = 0;
 
-  function renderAttackTreeBox(tree) {
+  async function refreshWhatIfFromServer(tree) {
+    if (activeHardenedCutNodes.size === 0) {
+      latestWhatIfResult = null;
+      return;
+    }
+    const reqSeq = ++whatIfRequestSeq;
+    const requestedNodes = Array.from(activeHardenedCutNodes).sort();
+    try {
+      const payload = {
+        architecture: state.architecture || null,
+        content: state.architecture ? null : ($('arch-input') ? $('arch-input').value.trim() : null),
+        format: $('input-format') ? $('input-format').value : 'auto',
+        objective: (tree && tree.root_goal) || undefined,
+        hardened_components: requestedNodes,
+        lang: state.lang || 'en',
+      };
+      const res = await apiJson('/api/v1/threat-model/what-if', {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      });
+      if (reqSeq !== whatIfRequestSeq || !res || !res.what_if) return;
+      latestWhatIfResult = res.what_if;
+      renderAttackTreeBox(tree, { skipServerSync: true });
+    } catch (_) {
+      // Keep optimistic client-side calculation on offline/transient error
+    }
+  }
+
+  function renderAttackTreeBox(tree, opts) {
     const box = $('sc-attack-tree-box');
     const meta = $('sc-attack-tree-meta');
     if (!box) return;
     if (!tree || !Array.isArray(tree.branches) || tree.branches.length === 0) {
       if (meta) meta.textContent = '';
+      latestWhatIfResult = null;
+      lastAttackTreeRef = null;
       box.innerHTML = `<p class="muted" style="font-size:12px;">${escapeHtml(t('tm.empty'))}</p>`;
       return;
+    }
+    if (tree !== lastAttackTreeRef && !(opts && opts.skipServerSync)) {
+      lastAttackTreeRef = tree;
+      latestWhatIfResult = null;
     }
     const isKo = state.lang === 'ko';
     const validCuts = new Set((tree.minimal_cut_sets || []).map((c) => c.component_id));
@@ -1854,10 +1891,21 @@
       meta.textContent = `${tree.root_goal} · OR ${tree.branch_count} branches`;
     }
 
-    const totalBr = tree.branches.length;
+    const activeKey = Array.from(activeHardenedCutNodes).sort().join('|');
+    const serverKey = (latestWhatIfResult && Array.isArray(latestWhatIfResult.hardened_components))
+      ? [...latestWhatIfResult.hardened_components].sort().join('|')
+      : null;
+    const useServer = Boolean(latestWhatIfResult && activeHardenedCutNodes.size > 0 && serverKey === activeKey);
+
+    const totalBr = useServer ? latestWhatIfResult.total_branches : tree.branches.length;
     const mitigatedSet = new Set();
     const d3Applied = new Map();
-    if (activeHardenedCutNodes.size > 0) {
+    if (useServer) {
+      (latestWhatIfResult.mitigated_branch_ids || []).forEach((id) => mitigatedSet.add(id));
+      (latestWhatIfResult.applied_d3fend_controls || []).forEach((d3) => {
+        if (d3 && d3.id) d3Applied.set(d3.id, d3.name || d3.id);
+      });
+    } else if (activeHardenedCutNodes.size > 0) {
       tree.branches.forEach((b) => {
         const hops = b.hops || [];
         if (hops.some((h) => activeHardenedCutNodes.has(h))) {
@@ -1870,8 +1918,10 @@
         }
       });
     }
-    const residualPct = totalBr > 0 ? Math.round((100 * (totalBr - mitigatedSet.size)) / totalBr) : 0;
-    const reductionPct = 100 - residualPct;
+    const residualPct = useServer
+      ? latestWhatIfResult.residual_risk_pct
+      : (totalBr > 0 ? Math.round((100 * (totalBr - mitigatedSet.size)) / totalBr) : 0);
+    const reductionPct = useServer ? latestWhatIfResult.risk_reduction_pct : (100 - residualPct);
 
     const cuts = Array.isArray(tree.minimal_cut_sets) ? tree.minimal_cut_sets : [];
     const cutHtml = cuts.length > 0
@@ -1930,14 +1980,16 @@
         if (!cid) return;
         if (activeHardenedCutNodes.has(cid)) activeHardenedCutNodes.delete(cid);
         else activeHardenedCutNodes.add(cid);
-        renderAttackTreeBox(tree);
+        renderAttackTreeBox(tree, { skipServerSync: true });
+        refreshWhatIfFromServer(tree);
       });
     });
     const applyOptBtn = box.querySelector('[data-apply-opt-cut]');
     if (applyOptBtn && optCut && Array.isArray(optCut.components)) {
       applyOptBtn.addEventListener('click', () => {
         activeHardenedCutNodes = new Set(optCut.components);
-        renderAttackTreeBox(tree);
+        renderAttackTreeBox(tree, { skipServerSync: true });
+        refreshWhatIfFromServer(tree);
       });
     }
     box.querySelectorAll('[data-tree-branch]').forEach((btn) => {

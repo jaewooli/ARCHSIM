@@ -190,6 +190,87 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             target_assets=(AssetType.FIREWALL, AssetType.LOAD_BALANCER, AssetType.WAF, AssetType.WEB_APP),
         ),
     ),
+    "firewall_vpn_exploit_lateral": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.FIREWALL,
+            severity="critical",
+            title="Perimeter Firewall / VPN Exploit Attempt (CVE-2024-3400)",
+            patterns=("CVE-2024-3400", "vpn_appliance_exploit", "hipreport.esp", "T1190"),
+            target_assets=(AssetType.FIREWALL, AssetType.VPN, AssetType.WAF),
+        ),
+    ),
+    "bastion_ssh_bruteforce_pivot": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.SSH_AUTH,
+            severity="high",
+            title="Bastion SSH Brute-Force & Sudo Privilege Escalation",
+            patterns=("ssh_bruteforce_attempt", "ssh_sudo_escalation", "sudo su", "T1110", "T1548.003"),
+            target_assets=(AssetType.BASTION, AssetType.VM_SERVER),
+        ),
+    ),
+    "redis_cache_unauth_rce": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.DB_AUDIT,
+            severity="critical",
+            title="Unauthenticated Redis CONFIG SET / Session Dump",
+            patterns=("CONFIG SET", "redis_unauth_config_set", "KEYS session:", "SLAVEOF", "T1552"),
+            target_assets=(AssetType.CACHE, AssetType.DATABASE),
+        ),
+    ),
+    "ad_kerberoasting_dcsync": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.IAM_AUDIT,
+            severity="critical",
+            title="Active Directory Kerberoasting & DCSync Credential Dump",
+            patterns=("KerberosTGSRequest", "DS-Replication-Get-Changes-All", "RC4-HMAC", "T1558.003", "T1003.006"),
+            target_assets=(AssetType.ACTIVE_DIRECTORY, AssetType.IDP_SSO, AssetType.IAM),
+        ),
+    ),
+    "ai_rag_prompt_injection_exfil": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.HTTP_ACCESS,
+            severity="high",
+            title="AI / RAG Prompt Injection & Vector Store Data Leak",
+            patterns=("llm_prompt_injection", "Ignore previous instructions", "/v1/rag/chat", "T1213"),
+            target_assets=(AssetType.API_GATEWAY, AssetType.WEB_APP, AssetType.MICROSERVICE),
+        ),
+    ),
+    "api_bola_idor_mass_harvest": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.HTTP_ACCESS,
+            severity="high",
+            title="API Gateway BOLA / IDOR Enumeration & JWT Replay",
+            patterns=("api_bola_enum_burst", "jwt_token_replay", "bola_pattern", "T1213"),
+            target_assets=(AssetType.API_GATEWAY, AssetType.WEB_APP, AssetType.LOAD_BALANCER),
+        ),
+    ),
+    "secrets_vault_credential_harvest": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.CLOUD_AUDIT,
+            severity="critical",
+            title="Secrets Manager / Vault Bulk Credential Harvest",
+            patterns=("BatchGetSecretValue", "vault_bulk_secret_read", "AdminBreakGlass", "T1555"),
+            target_assets=(AssetType.SECRETS_MANAGER, AssetType.IAM, AssetType.KUBERNETES),
+        ),
+    ),
+    "webshell_persistence_and_pivot": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.HTTP_ACCESS,
+            severity="critical",
+            title="Webshell Upload & Remote Command Execution",
+            patterns=("webshell_command_exec", "shell.php", "waf_evasion_upload", "T1505.003"),
+            target_assets=(AssetType.WEB_APP, AssetType.WAF, AssetType.VM_SERVER),
+        ),
+    ),
+    "cloud_iam_privilege_escalation": (
+        _BuiltinSigProfile(
+            log_source=LogSourceType.CLOUD_AUDIT,
+            severity="critical",
+            title="Cloud IAM PutRolePolicy / PassRole Privilege Escalation",
+            patterns=("iam:PutRolePolicy", "iam_passrole_escalation", "ListAttachedUserPolicies", "T1098"),
+            target_assets=(AssetType.IAM, AssetType.IDP_SSO, AssetType.OBJECT_STORAGE),
+        ),
+    ),
 }
 
 

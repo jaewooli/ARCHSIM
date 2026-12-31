@@ -272,8 +272,108 @@ def to_crowdstrike_record(event: SecurityEvent, strip_labels: bool = False) -> d
     return _attach_ground_truth(record, event, strip_labels)
 
 
+def to_db_audit_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
+    """Convert a SecurityEvent to a PostgreSQL/MySQL/Redis database audit record."""
+    dt = _to_utc(event.timestamp)
+    _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
+    is_cache = str(safe_details.get("cache_engine") or "").lower() == "redis" or "redis" in (event.vendor or "").lower()
+    engine = "redis" if is_cache else ("mysql" if "mysql" in (event.vendor or "").lower() else "postgres")
+    record: dict[str, Any] = {
+        "schema": "db_audit",
+        "engine": engine,
+        "timestamp": dt.isoformat().replace("+00:00", "Z"),
+        "event_id": event.event_id,
+        "database": str(safe_details.get("database") or ("redis-0" if is_cache else "app_db")),
+        "user": safe_user,
+        "client_ip": event.src_ip,
+        "host": event.hostname or event.dst_component,
+        "application_name": str(safe_details.get("application_name") or event.vendor or engine),
+        "action": event.action,
+        "status": "OK" if event.outcome == "success" else event.outcome.upper(),
+        "duration_ms": int(safe_details.get("duration_ms") or 0),
+    }
+    if is_cache:
+        record["command"] = str(safe_details.get("command") or safe_details.get("redis_command") or event.action.upper())
+        if safe_details.get("key") is not None:
+            record["key"] = str(safe_details["key"])
+    else:
+        record["statement"] = str(safe_details.get("sql_statement") or event.action.upper())
+        if safe_details.get("table") is not None:
+            record["object_name"] = str(safe_details["table"])
+        if safe_details.get("rows_returned") is not None:
+            record["rows_affected"] = int(safe_details["rows_returned"])
+    if safe_corr:
+        record["correlation_id"] = safe_corr
+    return _attach_ground_truth(record, event, strip_labels)
+
+
+def to_cicd_audit_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
+    """Convert a SecurityEvent to a GitHub Actions / GitLab Enterprise CI/CD audit JSON record."""
+    dt = _to_utc(event.timestamp)
+    _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
+    repo = str(safe_details.get("repository") or "org/core-service")
+    org = repo.split("/", 1)[0] if "/" in repo else "org"
+    record: dict[str, Any] = {
+        "schema": "cicd_audit",
+        "@timestamp": int(dt.timestamp() * 1000),
+        "timestamp": dt.isoformat().replace("+00:00", "Z"),
+        "document_id": event.event_id,
+        "action": f"workflows.{event.action}" if "." not in event.action else event.action,
+        "actor": safe_user,
+        "actor_ip": event.src_ip,
+        "org": org,
+        "repo": repo,
+        "branch": str(safe_details.get("branch") or "main"),
+        "commit_sha": str(safe_details.get("commit_sha") or ""),
+        "workflow": str(safe_details.get("workflow") or safe_details.get("pipeline_name") or "ci-cd.yml"),
+        "runner": str(safe_details.get("runner") or "ubuntu-latest"),
+        "outcome": event.outcome,
+        "target_component": event.dst_component,
+    }
+    if safe_corr:
+        record["correlation_id"] = safe_corr
+    return _attach_ground_truth(record, event, strip_labels)
+
+
+def to_email_security_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
+    """Convert a SecurityEvent to a Proofpoint / M365 Defender Email Security gateway record."""
+    dt = _to_utc(event.timestamp)
+    _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
+    disposition = (
+        "blocked"
+        if event.outcome == "blocked"
+        else ("quarantined" if event.outcome in ("failure", "alert") else "delivered")
+    )
+    record: dict[str, Any] = {
+        "schema": "email_security",
+        "GUID": event.event_id,
+        "messageTime": dt.isoformat().replace("+00:00", "Z"),
+        "sender": str(safe_details.get("sender") or "unknown@external.example"),
+        "recipient": [str(safe_details.get("recipient") or f"{safe_user}@corp.example")],
+        "subject": str(safe_details.get("subject") or "Notification"),
+        "senderIP": event.src_ip,
+        "disposition": disposition,
+        "authResults": {
+            "spf": str(safe_details.get("spf") or "none"),
+            "dkim": str(safe_details.get("dkim") or "none"),
+            "dmarc": str(safe_details.get("dmarc") or "none"),
+        },
+        "attachment": safe_details.get("attachment"),
+        "threatsInfoMap": list(safe_details.get("threats") or []),
+    }
+    if safe_corr:
+        record["correlationId"] = safe_corr
+    return _attach_ground_truth(record, event, strip_labels)
+
+
 def to_native_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
-    """Route a SecurityEvent to its vendor-native format (CloudTrail/Okta/CrowdStrike), else OCSF."""
+    """Route a SecurityEvent to its vendor-native format (CloudTrail/Okta/CrowdStrike/DB/CICD/Email), else OCSF."""
     if event.log_source in (
         LogSourceType.CLOUD_AUDIT,
         LogSourceType.IAM_AUDIT,
@@ -295,4 +395,10 @@ def to_native_record(event: SecurityEvent, strip_labels: bool = False) -> dict[s
         LogSourceType.DNS_QUERY,
     ):
         return to_crowdstrike_record(event, strip_labels=strip_labels)
+    if event.log_source == LogSourceType.DB_AUDIT:
+        return to_db_audit_record(event, strip_labels=strip_labels)
+    if event.log_source == LogSourceType.CICD_AUDIT:
+        return to_cicd_audit_record(event, strip_labels=strip_labels)
+    if event.log_source == LogSourceType.EMAIL_SECURITY:
+        return to_email_security_record(event, strip_labels=strip_labels)
     return to_ocsf_record(event, strip_labels=strip_labels)

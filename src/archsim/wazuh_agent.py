@@ -50,7 +50,9 @@ from archsim.wazuh_modules import (
     build_fim_event_from_security_event,
     build_fim_scan_messages,
     build_sca_messages,
+    build_syscollector_delta_from_security_event,
     build_syscollector_messages,
+    build_vulnerability_baseline_events,
 )
 
 WAZUH_AES_IV = b"FEDCBA0987654321"
@@ -1295,7 +1297,9 @@ class WazuhAgentFleetSink(TelemetrySink):
         self._total_os_hosts_available: int = 0
         self._os_host_count: int = 0
         self._syscollector_synced_agents: int = 0
+        self._syscollector_deltas_sent: int = 0
         self._sca_synced_agents: int = 0
+        self._vuln_alerts_sent: int = 0
         self._fim_events_sent: int = 0
         self._native_eventchannel_sent: int = 0
         self._linux_audit_sent: int = 0
@@ -1469,7 +1473,7 @@ class WazuhAgentFleetSink(TelemetrySink):
 
             def _connect_one(
                 item: tuple[dict[str, Any], str, str, WazuhAgentCredentials, str],
-            ) -> tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool]:
+            ) -> tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool, int]:
                 host_meta, raw_name, clean_name, creds, role_label = item
                 agent = VirtualWazuhAgent(
                     creds,
@@ -1482,6 +1486,7 @@ class WazuhAgentFleetSink(TelemetrySink):
                 )
                 sc_ok = False
                 sca_ok = False
+                vuln_sent = 0
                 try:
                     agent.connect_and_startup()
                     if enrolled_new and self.protocol == "tcp":
@@ -1518,13 +1523,24 @@ class WazuhAgentFleetSink(TelemetrySink):
                                 agent.send_module_message(fim_msg)
                         except Exception:
                             pass
+                        try:
+                            for v_msg in build_vulnerability_baseline_events(
+                                host_meta,
+                                creds.os_profile,
+                                creds.virtual_ip,
+                                creds.name,
+                            ):
+                                agent.send_module_message(v_msg)
+                                vuln_sent += 1
+                        except Exception:
+                            pass
                 except Exception:
                     agent.shutdown()
                     raise
-                return host_meta, raw_name, clean_name, role_label, agent, sc_ok, sca_ok
+                return host_meta, raw_name, clean_name, role_label, agent, sc_ok, sca_ok, vuln_sent
 
             connected_results: list[
-                tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool] | None
+                tuple[dict[str, Any], str, str, str, VirtualWazuhAgent, bool, bool, int] | None
             ] = [None] * len(prepared)
             if prepared:
                 workers2 = min(12, len(prepared))
@@ -1553,15 +1569,17 @@ class WazuhAgentFleetSink(TelemetrySink):
             os_enrolled_count = 0
             sc_synced_count = 0
             sca_synced_count = 0
+            vuln_sent_count = 0
             ordered_agents: list[VirtualWazuhAgent] = []
             for conn_item in connected_results:
                 if conn_item is None:
                     continue
-                host_meta, raw_name, clean_name, item_role, agent, sc_ok, sca_ok = conn_item
+                host_meta, raw_name, clean_name, item_role, agent, sc_ok, sca_ok, v_sent = conn_item
                 if sc_ok:
                     sc_synced_count += 1
                 if sca_ok:
                     sca_synced_count += 1
+                vuln_sent_count += v_sent
                 ordered_agents.append(agent)
                 agent_roles[clean_name] = item_role
                 ip_parts = (agent.creds.virtual_ip or "").split(".")
@@ -1625,7 +1643,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             self._total_os_hosts_available = len(os_hosts)
             self._os_host_count = os_enrolled_count
             self._syscollector_synced_agents = sc_synced_count
+            self._syscollector_deltas_sent = 0
             self._sca_synced_agents = sca_synced_count
+            self._vuln_alerts_sent = vuln_sent_count
             self._fim_events_sent = 0
             self._native_eventchannel_sent = 0
             self._linux_audit_sent = 0
@@ -1702,7 +1722,7 @@ class WazuhAgentFleetSink(TelemetrySink):
         total_bytes = 0
         failed = 0
         errors: list[str] = []
-        grouped: dict[int, tuple[VirtualWazuhAgent, list[bytes], int, int, int, int, int]] = {}
+        grouped: dict[int, tuple[VirtualWazuhAgent, list[bytes], int, int, int, int, int, int]] = {}
         with self._lock:
             roles_snap = dict(self._agent_roles)
             col_agent = self._by_key.get(self._collector_agent_name) if self._collector_agent_name else None
@@ -1727,8 +1747,8 @@ class WazuhAgentFleetSink(TelemetrySink):
             )
             key = id(agent)
             if key not in grouped:
-                grouped[key] = (agent, [], 0, 0, 0, 0, 0)
-            ag_ref, msgs_list, ev_cnt, fim_cnt, ec_cnt, aud_cnt, ids_cnt = grouped[key]
+                grouped[key] = (agent, [], 0, 0, 0, 0, 0, 0)
+            ag_ref, msgs_list, ev_cnt, fim_cnt, sc_d_cnt, ec_cnt, aud_cnt, ids_cnt = grouped[key]
             msgs_list.append(msg)
             ev_cnt += 1
             if msg.startswith(b"f:EventChannel:"):
@@ -1747,27 +1767,39 @@ class WazuhAgentFleetSink(TelemetrySink):
                 if fim_msg is not None:
                     msgs_list.append(fim_msg)
                     fim_cnt += 1
-            grouped[key] = (ag_ref, msgs_list, ev_cnt, fim_cnt, ec_cnt, aud_cnt, ids_cnt)
+                sc_deltas_batch = build_syscollector_delta_from_security_event(
+                    ev,
+                    os_profile=agent.creds.os_profile,
+                    virtual_ip=agent.creds.virtual_ip,
+                    agent_name=agent.creds.name,
+                    strip_labels=self.strip_labels,
+                )
+                if sc_deltas_batch:
+                    msgs_list.extend(sc_deltas_batch)
+                    sc_d_cnt += len(sc_deltas_batch)
+            grouped[key] = (ag_ref, msgs_list, ev_cnt, fim_cnt, sc_d_cnt, ec_cnt, aud_cnt, ids_cnt)
 
             if self.enable_ids_sensor and fallback_ids_agent is not None:
                 ids_msgs = format_ids_messages_for_event(ev, strip_labels=self.strip_labels)
                 if ids_msgs:
                     ikey = id(fallback_ids_agent)
                     if ikey not in grouped:
-                        grouped[ikey] = (fallback_ids_agent, [], 0, 0, 0, 0, 0)
-                    i_ag, i_msgs, i_ev, i_fim, i_ec, i_aud, i_ids = grouped[ikey]
+                        grouped[ikey] = (fallback_ids_agent, [], 0, 0, 0, 0, 0, 0)
+                    i_ag, i_msgs, i_ev, i_fim, i_scd, i_ec, i_aud, i_ids = grouped[ikey]
                     i_msgs.extend(ids_msgs)
                     i_ids += len(ids_msgs)
-                    grouped[ikey] = (i_ag, i_msgs, i_ev, i_fim, i_ec, i_aud, i_ids)
+                    grouped[ikey] = (i_ag, i_msgs, i_ev, i_fim, i_scd, i_ec, i_aud, i_ids)
 
         fim_sent_delta = 0
+        sc_delta_sent = 0
         ec_sent_delta = 0
         aud_sent_delta = 0
         ids_sent_delta = 0
-        for agent, msgs_list, ev_cnt, fim_cnt, ec_cnt, aud_cnt, ids_cnt in grouped.values():
+        for agent, msgs_list, ev_cnt, fim_cnt, sc_d_cnt, ec_cnt, aud_cnt, ids_cnt in grouped.values():
             try:
                 total_bytes += agent.send_messages_batch(msgs_list)
                 fim_sent_delta += fim_cnt
+                sc_delta_sent += sc_d_cnt
                 ec_sent_delta += ec_cnt
                 aud_sent_delta += aud_cnt
                 ids_sent_delta += ids_cnt
@@ -1776,9 +1808,10 @@ class WazuhAgentFleetSink(TelemetrySink):
                 if len(errors) < 5:
                     errors.append(str(exc))
 
-        if fim_sent_delta or ec_sent_delta or aud_sent_delta or ids_sent_delta:
+        if fim_sent_delta or sc_delta_sent or ec_sent_delta or aud_sent_delta or ids_sent_delta:
             with self._lock:
                 self._fim_events_sent += fim_sent_delta
+                self._syscollector_deltas_sent += sc_delta_sent
                 self._native_eventchannel_sent += ec_sent_delta
                 self._linux_audit_sent += aud_sent_delta
                 self._ids_events_sent += ids_sent_delta
@@ -1823,7 +1856,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             total_os_avail = self._total_os_hosts_available
             os_count = self._os_host_count
             sc_synced = self._syscollector_synced_agents
+            sc_deltas = self._syscollector_deltas_sent
             sca_synced = self._sca_synced_agents
+            vuln_sent = self._vuln_alerts_sent
             fim_sent = self._fim_events_sent
             ec_sent = self._native_eventchannel_sent
             aud_sent = self._linux_audit_sent
@@ -1855,7 +1890,9 @@ class WazuhAgentFleetSink(TelemetrySink):
             "total_os_hosts_available": total_os_avail,
             "agent_modules_enabled": self.enable_agent_modules,
             "syscollector_synced_agents": sc_synced,
+            "syscollector_deltas_sent": sc_deltas,
             "sca_synced_agents": sca_synced,
+            "vuln_alerts_sent": vuln_sent,
             "fim_events_sent": fim_sent,
             "native_formats_enabled": self.enable_native_formats,
             "ids_sensor_enabled": self.enable_ids_sensor,

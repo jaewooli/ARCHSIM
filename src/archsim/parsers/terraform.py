@@ -867,6 +867,114 @@ def _resolve_plan_ref_targets(
     return results
 
 
+def _policy_has_wildcard(raw_policy: Any) -> bool:
+    """Return True if an IAM policy JSON string/dict grants Allow with wildcard Action & Resource."""
+    if not raw_policy:
+        return False
+    doc: Any = raw_policy
+    if isinstance(raw_policy, str):
+        stripped = raw_policy.strip()
+        if not stripped.startswith("{"):
+            return bool(
+                re.search(r"""['"]?Effect['"]?\s*[:=]\s*['"]Allow['"]""", stripped, re.I)
+                and re.search(r"""['"]?Action['"]?\s*[:=]\s*(?:\[\s*)?['"]\*(?::\*)?['"]""", stripped)
+                and re.search(r"""['"]?Resource['"]?\s*[:=]\s*(?:\[\s*)?['"]\*['"]""", stripped)
+            )
+        try:
+            doc = json.loads(stripped)
+        except json.JSONDecodeError:
+            return False
+    if not isinstance(doc, dict):
+        return False
+    stmts = doc.get("Statement")
+    if isinstance(stmts, dict):
+        stmts = [stmts]
+    if not isinstance(stmts, list):
+        return False
+    for stmt in stmts:
+        if not isinstance(stmt, dict):
+            continue
+        if str(stmt.get("Effect") or "").lower() != "allow":
+            continue
+        actions = stmt.get("Action")
+        act_list = actions if isinstance(actions, list) else ([actions] if actions is not None else [])
+        resources = stmt.get("Resource")
+        res_list = resources if isinstance(resources, list) else ([resources] if resources is not None else [])
+        has_wild_act = any(str(a).strip() in ("*", "*:*") for a in act_list)
+        has_wild_res = any(str(r).strip() == "*" for r in res_list)
+        if has_wild_act and has_wild_res:
+            return True
+    return False
+
+
+def _extract_tf_security_metadata(rtype: str, cfg: dict[str, Any]) -> dict[str, Any]:
+    """Extract IaC security posture flags from a Terraform resource block."""
+    sec: dict[str, Any] = {}
+    if rtype in ("aws_iam_policy", "aws_iam_role_policy"):
+        if _policy_has_wildcard(cfg.get("policy")):
+            sec["wildcard_iam_policy"] = True
+    elif rtype == "aws_iam_role":
+        inline = cfg.get("inline_policy")
+        inline_list = inline if isinstance(inline, list) else ([inline] if isinstance(inline, dict) else [])
+        if any(isinstance(p, dict) and _policy_has_wildcard(p.get("policy")) for p in inline_list):
+            sec["wildcard_iam_policy"] = True
+        if _policy_has_wildcard(cfg.get("assume_role_policy")):
+            sec["wildcard_assume_role_policy"] = True
+    elif rtype == "aws_s3_bucket":
+        acl = str(cfg.get("acl") or "").lower()
+        if acl in ("public-read", "public-read-write"):
+            sec["acl"] = acl
+            sec["public_access"] = True
+        if cfg.get("server_side_encryption_configuration"):
+            sec["_has_inline_sse"] = True
+        ver = cfg.get("versioning")
+        ver_blocks = ver if isinstance(ver, list) else ([ver] if isinstance(ver, dict) else [])
+        if any(isinstance(v, dict) and v.get("enabled") is True for v in ver_blocks):
+            sec["_has_inline_versioning"] = True
+    elif rtype in (
+        "aws_db_instance",
+        "aws_rds_cluster",
+        "azurerm_mssql_database",
+        "azurerm_postgresql_flexible_server",
+        "google_sql_database_instance",
+    ):
+        if cfg.get("storage_encrypted") is False or cfg.get("encrypted") is False:
+            sec["encrypted"] = False
+            sec["db_unencrypted"] = True
+        if cfg.get("publicly_accessible") is True:
+            sec["publicly_accessible"] = True
+    elif rtype in ("aws_instance", "aws_launch_template"):
+        mo = cfg.get("metadata_options")
+        mo_blocks = mo if isinstance(mo, list) else ([mo] if isinstance(mo, dict) else [])
+        for blk in mo_blocks:
+            if isinstance(blk, dict) and str(blk.get("http_tokens") or "").lower() == "optional":
+                sec["http_tokens"] = "optional"
+                sec["imds_v1"] = True
+                break
+    return sec
+
+
+def _s3_block_all_public(cfg: dict[str, Any]) -> bool:
+    return all(
+        cfg.get(k) is True
+        for k in (
+            "block_public_acls",
+            "block_public_policy",
+            "ignore_public_acls",
+            "restrict_public_buckets",
+        )
+    )
+
+
+def _s3_versioning_enabled(cfg: dict[str, Any]) -> bool:
+    vc = cfg.get("versioning_configuration")
+    vc_blocks = vc if isinstance(vc, list) else ([vc] if isinstance(vc, dict) else [])
+    for blk in vc_blocks:
+        if isinstance(blk, dict) and str(blk.get("status") or "").lower() == "enabled":
+            return True
+    return False
+
+
 def parse_terraform_plan_json(data: dict[str, Any], name: str = "Terraform Plan") -> ArchitectureSpec:
     """Parse `terraform show -json` Plan JSON or State JSON into an ArchitectureSpec."""
     raw_resources: list[tuple[dict[str, Any], str]] = []
@@ -939,6 +1047,11 @@ def parse_terraform_plan_json(data: dict[str, Any], name: str = "Terraform Plan"
                 display_name = val
                 break
 
+        comp_meta = {"terraform_type": rtype, "terraform_name": rname, "terraform_address": address}
+        sec_meta = _extract_tf_security_metadata(rtype, values)
+        for k, v in sec_meta.items():
+            if not k.startswith("_"):
+                comp_meta[k] = v
         comp = InfraComponent(
             id=comp_id,
             name=f"{display_name or rname} ({rtype})",
@@ -947,7 +1060,7 @@ def parse_terraform_plan_json(data: dict[str, Any], name: str = "Terraform Plan"
             vendor=vendor,
             exposure=exposure,
             tags=tags,
-            metadata={"terraform_type": rtype, "terraform_name": rname, "terraform_address": address},
+            metadata=comp_meta,
         )
         components.append(comp)
         addr_to_id[address] = comp.id
@@ -1157,6 +1270,10 @@ def _parse_config_unit(
             edges.append(InfraEdge(source=src, target=dst, protocol="iac_ref"))
 
     sg_ports_by_ref: dict[str, list[int]] = {}
+    s3_sse_refs: list[str] = []
+    s3_ver_refs: list[tuple[str, bool]] = []
+    s3_pab_refs: list[tuple[str, bool]] = []
+    iam_role_policy_refs: list[str] = []
 
     def _extract_sg_ports(rtype: str, cfg: dict[str, Any]) -> list[int]:
         ports: set[int] = set()
@@ -1214,6 +1331,14 @@ def _parse_config_unit(
                     extracted_ports = _extract_sg_ports(str(rtype), cfg)
                     if extracted_ports:
                         sg_ports_by_ref[f"{rtype}.{rname}"] = extracted_ports
+                elif str(rtype) == "aws_s3_bucket_server_side_encryption_configuration":
+                    s3_sse_refs.append(_extract_json_ref_text(raw_cfg))
+                elif str(rtype) == "aws_s3_bucket_versioning":
+                    s3_ver_refs.append((_extract_json_ref_text(raw_cfg), _s3_versioning_enabled(cfg)))
+                elif str(rtype) == "aws_s3_bucket_public_access_block":
+                    s3_pab_refs.append((_extract_json_ref_text(raw_cfg), _s3_block_all_public(cfg)))
+                elif str(rtype) == "aws_iam_role_policy" and _policy_has_wildcard(cfg.get("policy")):
+                    iam_role_policy_refs.append(_extract_json_ref_text(raw_cfg))
 
                 mapping = _resolve_asset_mapping(str(rtype), str(rname))
                 if not mapping:
@@ -1237,6 +1362,8 @@ def _parse_config_unit(
                         display_name = val
                         break
 
+                comp_meta: dict[str, Any] = {"terraform_type": str(rtype), "terraform_name": str(rname)}
+                comp_meta.update(_extract_tf_security_metadata(str(rtype), cfg))
                 comp = InfraComponent(
                     id=comp_id,
                     name=f"{display_name or rname} ({rtype})",
@@ -1245,7 +1372,7 @@ def _parse_config_unit(
                     vendor=vendor,
                     exposure=exposure,
                     tags=tags,
-                    metadata={"terraform_type": str(rtype), "terraform_name": str(rname)},
+                    metadata=comp_meta,
                 )
                 components.append(comp)
                 _add_tf_ref(ref_map, f"{rtype}.{rname}", comp.id)
@@ -1365,6 +1492,28 @@ def _parse_config_unit(
         for edge in edges:
             if edge.target in comp_sg_ports:
                 edge.allowed_ports = sorted(set(edge.allowed_ports) | set(comp_sg_ports[edge.target]))
+
+    # Post-pass: reconcile S3 encryption/versioning/public-access-block & IAM inline role policies
+    for comp in components:
+        tf_type = str(comp.metadata.get("terraform_type") or "")
+        tf_name = str(comp.metadata.get("terraform_name") or "")
+        tf_ref = f"{tf_type}.{tf_name}"
+        if tf_type == "aws_s3_bucket":
+            has_inline_sse = bool(comp.metadata.pop("_has_inline_sse", False))
+            has_inline_ver = bool(comp.metadata.pop("_has_inline_versioning", False))
+            has_aux_sse = any(_body_references_tf_ref(body, tf_ref) for body in s3_sse_refs)
+            if not has_inline_sse and not has_aux_sse:
+                comp.metadata["s3_encryption_disabled"] = True
+                comp.metadata["encrypted"] = False
+            has_aux_ver = any(enabled and _body_references_tf_ref(body, tf_ref) for body, enabled in s3_ver_refs)
+            if not has_inline_ver and not has_aux_ver:
+                comp.metadata["s3_versioning_disabled"] = True
+            has_aux_pab = any(blocked and _body_references_tf_ref(body, tf_ref) for body, blocked in s3_pab_refs)
+            if not has_aux_pab:
+                comp.metadata["s3_public_access_block_missing"] = True
+        elif tf_type == "aws_iam_role":
+            if any(_body_references_tf_ref(body, tf_ref) for body in iam_role_policy_refs):
+                comp.metadata["wildcard_iam_policy"] = True
 
     return components, edges, warnings, envs
 

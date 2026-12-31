@@ -37,6 +37,7 @@ from archsim.models import (
     VolumeProfile,
 )
 from archsim.simulator import _apply_defense_outcome, _prepare_simulation_context
+from archsim.simulator.adaptive import apply_adaptive_evasion
 from archsim.simulator.baseline import generate_baseline_event, select_weighted_log_source
 from archsim.simulator.cross_hop import expand_downstream_hops, expand_threat_ingress_hops
 from archsim.simulator.gray_area import diurnal_hour_weight, iter_gray_area_events
@@ -215,6 +216,8 @@ class InjectedAttackRecord(BaseModel):
     timeline: list[dict[str, Any]] = Field(default_factory=list)
     reinjected_from: str | None = None
     from_drill: bool = False
+    evasion_attempted: bool = False
+    evasion_count: int = 0
 
 
 class ScheduledDrillStep(BaseModel):
@@ -390,7 +393,12 @@ def _generate_endpoint_bg_event(
             action = "logoff"
             details = {**base_details, "event_id": 4634, "logon_type": 3, "auth_protocol": "Kerberos", "channel": "Security"}
         elif pick == 2:
-            win_pool = [p[1] for p in (dom_ctx.benign_win_processes if dom_ctx else [])] + ["svchost.exe", "WmiPrvSE.exe", "MsMpEng.exe", "chrome.exe"]
+            if actor.category == ActorCategory.SECURITY_AGENT:
+                win_pool = ["falcon-sensor.exe", "osqueryd.exe", "trivy.exe", "MsMpEng.exe"]
+            elif actor.category == ActorCategory.PRIVILEGED_ADMIN:
+                win_pool = ["pwsh.exe", "kubectl.exe", "ssh.exe", "mmc.exe"]
+            else:
+                win_pool = [p[1] for p in (dom_ctx.benign_win_processes if dom_ctx else [])] + ["OUTLOOK.EXE", "EXCEL.EXE", "Teams.exe", "chrome.exe"]
             proc = rng.choice(win_pool)
             src = LogSourceType.EDR_PROCESS
             event_type = "windows_process_create"
@@ -443,9 +451,14 @@ def _generate_endpoint_bg_event(
     else:
         pick = seq % 3
         if pick == 0:
-            unix_base = ["launchd", "osqueryd"] if "mac" in os_low else ["systemd", "cron", "osqueryd"]
-            if dom_ctx and dom_ctx.benign_unix_processes:
-                unix_base = [p[1] for p in dom_ctx.benign_unix_processes[:6]] + unix_base
+            if actor.category == ActorCategory.SECURITY_AGENT:
+                unix_base = ["falcon-sensor", "osqueryd", "trivy", "cspm-scanner"]
+            elif actor.category == ActorCategory.PRIVILEGED_ADMIN:
+                unix_base = ["kubectl", "ssh", "ansible", "sudo", "docker"]
+            else:
+                unix_base = ["launchd", "Slack", "osqueryd"] if "mac" in os_low else ["systemd", "cron", "osqueryd"]
+                if dom_ctx and dom_ctx.benign_unix_processes:
+                    unix_base = [p[1] for p in dom_ctx.benign_unix_processes[:6]] + unix_base
             proc = rng.choice(unix_base)
             src = LogSourceType.EDR_PROCESS
             event_type = "endpoint_daemon_process"
@@ -544,6 +557,8 @@ class LiveSessionManager:
         self._rng: random.Random = random.Random(42)
         self._actors: list[MockActor] = []
         self._benign_actors: list[MockActor] = []
+        self._benign_by_category: dict[ActorCategory, list[MockActor]] = {}
+        self._benign_cat_cursor: int = 0
         self._virtual_hosts: list[dict[str, Any]] = []
         self._siem_servers: list[dict[str, Any]] = []
         self._custom_scenarios: dict[str, CustomAttackScenario] = {}
@@ -587,6 +602,7 @@ class LiveSessionManager:
         self._max_duration_minutes: float = 0.0
         self._auto_stop_mono: float | None = None
         self._auto_stopped: bool = False
+        self._adaptive_evasion: bool = False
 
     def start(
         self,
@@ -605,6 +621,7 @@ class LiveSessionManager:
         use_llm: bool = True,
         allow_fallback: bool = True,
         custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
+        adaptive_evasion: bool = False,
     ) -> dict[str, Any]:
         """Start (or replace) the continuous `now`-anchored live telemetry stream."""
         if speed <= 0:
@@ -634,6 +651,7 @@ class LiveSessionManager:
                 lang=lang,
                 telemetry_plan=telemetry_plan,
                 custom_scenarios=custom_scenarios,
+                adaptive_evasion=adaptive_evasion,
             )
 
     def _start_locked(
@@ -653,6 +671,7 @@ class LiveSessionManager:
         lang: str,
         telemetry_plan: TelemetryPlan | None,
         custom_scenarios: Mapping[str, CustomAttackScenario] | None,
+        adaptive_evasion: bool = False,
     ) -> dict[str, Any]:
         self.stop()
 
@@ -767,6 +786,11 @@ class LiveSessionManager:
             self._rng = rng
             self._actors = list(pred.actors)
             self._benign_actors = benign
+            by_cat: dict[ActorCategory, list[MockActor]] = {}
+            for _ba in benign:
+                by_cat.setdefault(_ba.category, []).append(_ba)
+            self._benign_by_category = by_cat
+            self._benign_cat_cursor = 0
             self._virtual_hosts = virtual_hosts
             self._siem_servers = siem_servers
             self._custom_scenarios = dict(custom_scenarios) if custom_scenarios else {}
@@ -818,6 +842,7 @@ class LiveSessionManager:
                 else None
             )
             self._auto_stopped = False
+            self._adaptive_evasion = bool(adaptive_evasion)
 
             self._thread = threading.Thread(
                 target=self._run_loop,
@@ -874,6 +899,15 @@ class LiveSessionManager:
             except Exception:
                 pass
         return max(1, len(self._virtual_hosts) or len(self._benign_actors))
+
+    def _pick_benign_actor_locked(self, rng: random.Random) -> MockActor:
+        """Stratified round-robin across benign ActorCategory buckets so rare actors stay visible."""
+        if self._benign_by_category:
+            cats = list(self._benign_by_category.keys())
+            chosen_cat = cats[self._benign_cat_cursor % len(cats)]
+            self._benign_cat_cursor += 1
+            return rng.choice(self._benign_by_category[chosen_cat])
+        return rng.choice(self._benign_actors)
 
     def _compute_tick_counts(self, now: datetime) -> tuple[int, int]:
         cfg = self._cfg
@@ -974,6 +1008,58 @@ class LiveSessionManager:
                     )
                     if mitigated:
                         ar_act = str(processed_ev.details.get("active_response_action") or "mitigated")
+                        if (
+                            self._adaptive_evasion
+                            and not rec.evasion_attempted
+                            and ar_act == "block_ip"
+                        ):
+                            rem_items = [item for item in self._attack_queue if item[2] == inj_id]
+                            if rem_items:
+                                self._attack_queue = [item for item in self._attack_queue if item[2] != inj_id]
+                                heapq.heapify(self._attack_queue)
+                                rem_evs = [item[3] for item in sorted(rem_items, key=lambda x: (x[0], x[1]))]
+                                evade_actor = next(
+                                    (a for a in self._actors if a.actor_id == processed_ev.actor_id),
+                                    None,
+                                )
+                                if evade_actor is None:
+                                    evade_actor = MockActor(
+                                        actor_id=processed_ev.actor_id,
+                                        category=processed_ev.actor_category,
+                                        nature=ActorNature.THREAT,
+                                        display_name=f"Injected Actor ({rec.scenario_id})",
+                                        username=processed_ev.username,
+                                        role="threat_actor",
+                                        source_ip=processed_ev.src_ip,
+                                        geo_country="XX",
+                                        behavior=BehaviorProfile(),
+                                        is_threat=True,
+                                        assigned_scenario=rec.scenario_id,
+                                    )
+                                adapted = apply_adaptive_evasion(
+                                    [processed_ev],
+                                    [processed_ev, *rem_evs],
+                                    evade_actor,
+                                    ctx,
+                                    rng,
+                                    blocked_idx=0,
+                                    control=ar_act,
+                                    evasion_prob=1.0,
+                                )
+                                new_steps = adapted[1:]
+                                if new_steps:
+                                    rec.evasion_attempted = True
+                                    rec.evasion_count += 1
+                                    rec.total_steps = rec.delivered_steps + len(new_steps)
+                                    for st_idx, st_ev in enumerate(new_steps):
+                                        if st_ev.src_ip and st_ev.src_ip not in rec.attacker_ips:
+                                            rec.attacker_ips.append(st_ev.src_ip)
+                                        self._queue_seq += 1
+                                        heapq.heappush(
+                                            self._attack_queue,
+                                            (now_mono + 1.0 + st_idx * 1.5, self._queue_seq, inj_id, st_ev),
+                                        )
+                                    continue
                         remaining = max(0, rec.total_steps - rec.delivered_steps)
                         rec.blocked_steps = min(rec.total_steps, rec.blocked_steps + 1 + remaining)
                         if rec.contained_at is None:
@@ -1057,7 +1143,7 @@ class LiveSessionManager:
             for _ in range(direct_count):
                 if not self._benign_actors:
                     break
-                actor = rng.choice(self._benign_actors)
+                actor = self._pick_benign_actor_locked(rng)
                 sources = actor.log_sources or fallback_sources
                 src = select_weighted_log_source(rng, actor, sources)
                 self._baseline_seq += 1
@@ -1432,7 +1518,12 @@ class LiveSessionManager:
                     or (action_type == "isolate_host" and host_match)
                 ):
                     matched_ids.append(iid)
-                    if inj.status == "running":
+                    defer_for_evasion = (
+                        action_type == "block_ip"
+                        and self._adaptive_evasion
+                        and not inj.evasion_attempted
+                    )
+                    if inj.status == "running" and not defer_for_evasion:
                         remaining = max(0, inj.total_steps - inj.delivered_steps)
                         inj.blocked_steps = min(inj.total_steps, inj.blocked_steps + remaining)
                         inj.status = "contained_by_soar"
@@ -1619,6 +1710,7 @@ class LiveSessionManager:
                 "speed": self._speed,
                 "tick_seconds": self._tick_seconds,
                 "strip_labels": self._strip_labels,
+                "adaptive_evasion": self._adaptive_evasion,
                 "started_at": self._started_at.isoformat().replace("+00:00", "Z") if self._started_at else None,
                 "last_tick_at": self._last_tick_at,
                 "events_sent": self._events_sent,
@@ -1687,6 +1779,126 @@ class LiveSessionManager:
                 "source": self._plan.source,
                 "summary": summarize_telemetry_plan(self._plan),
                 "telemetry_plan": self._plan.model_dump(mode="json"),
+            }
+
+    def generate_aar(self, *, lang: str = "en") -> dict[str, Any]:
+        """Compute a graded After-Action Report (AAR) and Markdown summary for session injections."""
+        with self._lock:
+            records = [self._injections[iid] for iid in self._injection_order]
+            if not records:
+                raise ValueError("No attack injections recorded in this session yet.")
+
+            total_inj = len(records)
+            contained = [r for r in records if r.status == "contained_by_soar"]
+            contained_cnt = len(contained)
+
+            mttr_samples: list[float] = []
+            for r in contained:
+                if r.injected_at and r.contained_at:
+                    try:
+                        t0 = datetime.fromisoformat(r.injected_at.replace("Z", "+00:00"))
+                        t1 = datetime.fromisoformat(r.contained_at.replace("Z", "+00:00"))
+                        mttr_samples.append(max(0.0, (t1 - t0).total_seconds()))
+                    except ValueError:
+                        pass
+            mttr_seconds: float | None = (
+                round(sum(mttr_samples) / len(mttr_samples), 1) if mttr_samples else None
+            )
+
+            interception_ratios = [
+                (r.blocked_steps / max(1, r.total_steps)) * 100.0 for r in records
+            ]
+            early_interception_pct = round(sum(interception_ratios) / len(interception_ratios), 1)
+
+            false_positives = sum(
+                1 for act in self._action_history if not act.get("matched_injection_ids")
+            )
+
+            containment_pts = 55.0 * (contained_cnt / total_inj)
+            intercept_pts = 0.25 * early_interception_pct
+            if mttr_seconds is None:
+                speed_pts = 0.0
+            elif mttr_seconds <= 30.0:
+                speed_pts = 20.0
+            elif mttr_seconds >= 300.0:
+                speed_pts = 0.0
+            else:
+                speed_pts = 20.0 * (1.0 - (mttr_seconds - 30.0) / 270.0)
+            score = round(max(0.0, min(100.0, containment_pts + intercept_pts + speed_pts - false_positives * 8.0)), 1)
+
+            if score >= 95.0:
+                grade = "S"
+            elif score >= 85.0:
+                grade = "A"
+            elif score >= 70.0:
+                grade = "B"
+            elif score >= 55.0:
+                grade = "C"
+            elif score >= 40.0:
+                grade = "D"
+            else:
+                grade = "F"
+
+            mission_id = self._drill_id or f"live-{uuid.uuid4().hex[:8]}"
+            is_ko = str(lang or "").lower().startswith("ko")
+            mission_title = (
+                f"블라인드 드릴 AAR ({total_inj}개 시나리오)"
+                if is_ko
+                else f"Blind Drill AAR ({total_inj} scenario{'s' if total_inj != 1 else ''})"
+            )
+            arch_name = self._architecture_name or "Live Session"
+            now_iso = datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+            mttr_label = f"{mttr_seconds:.1f}s" if mttr_seconds is not None else "N/A"
+
+            lines: list[str] = [
+                f"# {mission_title}",
+                "",
+                f"- **Architecture**: {arch_name}",
+                f"- **Generated At**: {now_iso}",
+                f"- **Grade / Score**: **{grade}** ({score}/100)",
+                f"- **Contained**: {contained_cnt}/{total_inj}",
+                f"- **Average MTTR**: {mttr_label}",
+                f"- **Early Interception**: {early_interception_pct}%",
+                f"- **False Positive Actions**: {false_positives}",
+                "",
+                "## Scenario Breakdown",
+                "",
+                "| Scenario | Status | Delivered / Blocked / Total | MITRE | Attacker IPs | Blocking Action |",
+                "| :--- | :--- | :---: | :--- | :--- | :--- |",
+            ]
+            for r in records:
+                techs = ", ".join(r.mitre_techniques[:4]) or "-"
+                ips = ", ".join(r.attacker_ips[:3]) or "-"
+                blocker = r.blocked_by_action or "-"
+                lines.append(
+                    f"| `{r.scenario_id}` | `{r.status}` | "
+                    f"{r.delivered_steps} / {r.blocked_steps} / {r.total_steps} | "
+                    f"{techs} | {ips} | `{blocker}` |"
+                )
+
+            if self._action_history:
+                lines.extend(["", "## Active Response Log", ""])
+                for act in self._action_history:
+                    matched = act.get("matched_injection_ids") or []
+                    tag = "TP" if matched else "FP"
+                    lines.append(
+                        f"- `[{tag}]` `{act.get('action_type')}` → `{act.get('target')}` "
+                        f"({act.get('reason', '')})"
+                    )
+
+            return {
+                "mission_id": mission_id,
+                "mission_title": mission_title,
+                "architecture_name": arch_name,
+                "grade": grade,
+                "score": score,
+                "mttr_seconds": mttr_seconds,
+                "contained_injections": contained_cnt,
+                "total_injections": total_inj,
+                "early_interception_pct": early_interception_pct,
+                "false_positives": false_positives,
+                "generated_at": now_iso,
+                "markdown": "\n".join(lines),
             }
 
     def answer_key(self) -> dict[str, Any]:

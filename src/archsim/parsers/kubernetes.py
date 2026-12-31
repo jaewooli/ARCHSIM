@@ -472,6 +472,14 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
             if risks:
                 comp_meta["privileged"] = "privileged" in risks
                 comp_meta["security_risks"] = risks
+                if "runAsRoot" in risks:
+                    comp_meta["run_as_root"] = True
+                if "hostNetwork" in risks:
+                    comp_meta["host_network"] = True
+                if "dangerous_capabilities" in risks:
+                    comp_meta["dangerous_capabilities"] = True
+                if "allowPrivilegeEscalation" in risks:
+                    comp_meta["allow_privilege_escalation"] = True
 
             wl_exposure: Literal["public", "internal", "restricted"] = (
                 "restricted" if asset_meta.default_exposure == "restricted" else "internal"
@@ -629,6 +637,11 @@ def parse_kubernetes_text(text: str, name: str = "Kubernetes Workload Architectu
         for edge in edges:
             if edge.target in comp_np_ports:
                 edge.allowed_ports = sorted(set(edge.allowed_ports) | set(comp_np_ports[edge.target]))
+
+    netpol_ns_set = set(netpol_namespaces)
+    for wl in workloads:
+        if wl.namespace not in netpol_ns_set:
+            wl.comp.metadata["missing_network_policy"] = True
 
     for ing in ingresses:
         routed = False

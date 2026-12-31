@@ -202,4 +202,12 @@
     <group>cicd,supply_chain,</group>
   </rule>
 
+  <!-- 100518: Zero-disk-cost CVE vulnerability baseline alert (when DISABLE_VULN_DETECTION=1) -->
+  <rule id="100518" level="10">
+    <if_sid>100500</if_sid>
+    <field name="log_source" type="pcre2">^vuln_scan$</field>
+    <description>ArchSim: Vulnerable package $(cve) ($(package) $(version)) detected on $(host).</description>
+    <group>vulnerability-detector,cve,</group>
+  </rule>
+
 </group>

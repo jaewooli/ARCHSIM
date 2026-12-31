@@ -65,6 +65,13 @@ BENIGN_PARTNER_HTTP_PATHS = (
     ("GET", "/api/v1/partner/status", 200),
 )
 
+BENIGN_EMPLOYEE_HTTP_PATHS = (
+    ("GET", "/portal/hr/dashboard", 200),
+    ("GET", "/wiki/docs/onboarding", 200),
+    ("GET", "/api/v1/profile", 200),
+    ("GET", "/mail/inbox", 200),
+)
+
 BENIGN_SERVICE_HTTP_PATHS = (
     ("GET", "/healthz", 200),
     ("GET", "/metrics", 200),
@@ -537,8 +544,10 @@ def generate_baseline_event(
                     method, path, status = rng.choice(comp_plan.http_public_paths)
             elif actor.category in (ActorCategory.SECURITY_AGENT, ActorCategory.SERVICE_ACCOUNT):
                 method, path, status = rng.choice(BENIGN_SERVICE_HTTP_PATHS)
-            elif "partner_api_sync" in typical or "webhook_deliver" in typical:
+            elif actor.category == ActorCategory.THIRD_PARTY_PARTNER or "partner_api_sync" in typical or "webhook_deliver" in typical:
                 method, path, status = rng.choice(BENIGN_PARTNER_HTTP_PATHS)
+            elif actor.category == ActorCategory.INTERNAL_EMPLOYEE and rng.random() < 0.55:
+                method, path, status = rng.choice(BENIGN_EMPLOYEE_HTTP_PATHS)
             elif "checkout" in typical and rng.random() < 0.30:
                 post_paths = [p for p in comp_plan.http_auth_paths if p[0] == "POST"]
                 method, path, status = rng.choice(post_paths) if post_paths else ("POST", "/api/v1/orders", 201)
@@ -555,6 +564,9 @@ def generate_baseline_event(
             "latency_ms": rng.randint(8, 320),
             "waf_rule_matched": None,
         }
+        if actor.category == ActorCategory.THIRD_PARTY_PARTNER:
+            details["partner_id"] = f"partner-{hashlib.sha1(actor.actor_id.encode()).hexdigest()[:6]}"
+            details["webhook_signature_valid"] = True
 
     elif source == LogSourceType.FIREWALL:
         event_type = "network_flow"
@@ -709,28 +721,47 @@ def generate_baseline_event(
             }
 
     elif source == LogSourceType.STORAGE_ACCESS:
-        op = rng.choice(("GetObject", "PutObject", "ListBucket"))
-        prefix = rng.choice(comp_plan.storage_prefixes)
+        if actor.category == ActorCategory.CICD_AUTOMATION:
+            op = rng.choice(("PutObject", "GetObject"))
+            prefix = rng.choice(("build-artifacts", "ci-cache", "releases"))
+            obj_key = f"{prefix}/build-{rng.randint(1000, 9999)}.tar.gz"
+        elif actor.category == ActorCategory.THIRD_PARTY_PARTNER:
+            op = rng.choice(("PutObject", "GetObject", "ListBucket"))
+            prefix = "partner-exchange"
+            obj_key = f"{prefix}/batch_{rng.randint(100, 999)}.csv"
+        else:
+            op = rng.choice(("GetObject", "PutObject", "ListBucket"))
+            prefix = rng.choice(comp_plan.storage_prefixes)
+            obj_key = f"{prefix}/item_{rng.randint(100, 999)}.json"
         event_type = "object_storage_access"
         action = op
         details = {
             "bucket": comp_plan.storage_bucket,
-            "object_key": f"{prefix}/item_{rng.randint(100, 999)}.json",
+            "object_key": obj_key,
             "bytes_transferred": rng.randint(1024, 512000),
         }
 
     elif source == LogSourceType.CICD_AUDIT:
         typical = set(actor.behavior.typical_actions)
         event_type = "cicd_pipeline_event"
-        if "image_push" in typical and rng.random() < 0.4:
+        if actor.category == ActorCategory.CICD_AUTOMATION:
+            action = rng.choice(("workflow_run", "artifact_upload", "container_image_push", "dependency_scan"))
+            runner = "github-actions[bot]"
+            workflow = rng.choice(("build-and-test.yml", "release-deploy.yml", "security-gate.yml"))
+        elif "image_push" in typical and rng.random() < 0.4:
             action = "container_image_push"
+            runner = actor.username
+            workflow = "container-build.yml"
         else:
             action = rng.choice(("workflow_run", "artifact_upload", "container_image_push"))
+            runner = actor.username
+            workflow = "ci-cd.yml"
         details = {
             "repository": rng.choice(domain_ctx.git_repos),
             "branch": rng.choice(("main", "release/v2.4")),
             "commit_sha": hashlib.sha1(f"{seq}:{actor.actor_id}".encode()).hexdigest()[:12],
-            "runner": actor.username,
+            "runner": runner,
+            "workflow": workflow,
         }
 
     elif source == LogSourceType.EMAIL_SECURITY:
@@ -738,10 +769,21 @@ def generate_baseline_event(
             src_ip = f"54.{rng.randint(10, 220)}.{rng.randint(1, 250)}.{rng.randint(2, 250)}"
         event_type = "email_delivery"
         action = "deliver"
+        if actor.category == ActorCategory.INTERNAL_EMPLOYEE:
+            sender = rng.choice(
+                (f"hr-team@{domain_ctx.corporate_domain}", f"it-ops@{domain_ctx.corporate_domain}", f"partner{rng.randint(1, 20)}@trusted-vendor.com")
+            )
+            subject = rng.choice(list(domain_ctx.email_subjects) + ["Weekly Team Sync Notes", "Expense Policy Update"])
+        elif actor.category == ActorCategory.THIRD_PARTY_PARTNER:
+            sender = f"billing@partner-{rng.randint(1, 15)}.example.com"
+            subject = rng.choice(("Partner API Sync Summary", "Monthly Invoice Statement", "EDI Batch Confirmation"))
+        else:
+            sender = f"partner{rng.randint(1, 40)}@trusted-vendor.com"
+            subject = rng.choice(domain_ctx.email_subjects)
         details = {
-            "sender": f"partner{rng.randint(1, 40)}@trusted-vendor.com",
+            "sender": sender,
             "recipient": actor.email or f"{actor.username}@{domain_ctx.corporate_domain}",
-            "subject": rng.choice(domain_ctx.email_subjects),
+            "subject": subject,
             "spf": "pass",
             "dkim": "pass",
             "dmarc": "pass",

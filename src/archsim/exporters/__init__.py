@@ -7,10 +7,19 @@ from typing import IO, Any, Literal
 
 from archsim.exporters.ids_native import to_suricata_eve_record, to_zeek_record
 from archsim.exporters.native import (
+    to_cicd_audit_record as to_cicd_audit_record,
+)
+from archsim.exporters.native import (
     to_cloudtrail_record,
     to_crowdstrike_record,
     to_native_record,
     to_okta_record,
+)
+from archsim.exporters.native import (
+    to_db_audit_record as to_db_audit_record,
+)
+from archsim.exporters.native import (
+    to_email_security_record as to_email_security_record,
 )
 from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.siem_native import (

@@ -425,3 +425,64 @@ def test_audit_separates_cves_from_config_advisories() -> None:
     assert by_rule[("db_a", "ARCHSIM-MISC-ADV")] == "medium"
 
 
+def test_audit_deep_iac_terraform_and_kubernetes_rules() -> None:
+    """Verify deep Terraform (IAM *:*, S3 hardening, RDS encryption) and K8s (caps, runAsRoot, NetPol) checks."""
+    from archsim.parsers.kubernetes import parse_kubernetes_text
+    from archsim.parsers.terraform import parse_terraform_text
+
+    tf_text = """
+resource "aws_iam_policy" "admin_wild" {
+  name   = "admin-wild"
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = "*"
+      Resource = "*"
+    }]
+  })
+}
+
+resource "aws_s3_bucket" "raw_logs" {
+  bucket = "corp-raw-logs"
+}
+
+resource "aws_db_instance" "orders" {
+  identifier          = "orders-db"
+  engine              = "postgres"
+  storage_encrypted   = false
+  publicly_accessible = true
+}
+"""
+    tf_spec = parse_terraform_text(tf_text, name="DeepIaCTF")
+    tf_report = run_architecture_audit(tf_spec, fail_on="high", use_llm=False)
+    tf_rids = {f.rule_id for f in tf_report.findings}
+    assert "ARCHSIM-IAC-001" in tf_rids
+    assert "ARCHSIM-IAC-002" in tf_rids
+    assert "ARCHSIM-IAC-005" in tf_rids
+
+    k8s_text = """
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: payment-api
+  namespace: payments
+spec:
+  template:
+    spec:
+      containers:
+        - name: api
+          image: ghcr.io/org/payment-api:1.0
+          securityContext:
+            runAsUser: 0
+            capabilities:
+              add: ["SYS_ADMIN"]
+"""
+    k8s_spec = parse_kubernetes_text(k8s_text, name="DeepIaCK8s")
+    k8s_report = run_architecture_audit(k8s_spec, fail_on="high", use_llm=False)
+    k8s_rids = {f.rule_id for f in k8s_report.findings}
+    assert "ARCHSIM-MISC-004" in k8s_rids
+    assert "ARCHSIM-IAC-003" in k8s_rids
+    assert "ARCHSIM-IAC-004" in k8s_rids
+
+

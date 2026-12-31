@@ -396,6 +396,64 @@ def test_api_live_drill_start_stop_and_conflict() -> None:
         client.post("/api/v1/live/stop")
 
 
+def test_live_aar_scoring_history_and_adaptive_evasion(tmp_path: Path, monkeypatch) -> None:
+    """Verify POST /api/v1/live/aar + AAR history persistence + adaptive_evasion IP rotation."""
+    monkeypatch.setenv("ARCHSIM_WORKSPACE_DIR", str(tmp_path / "ws"))
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    mgr = LiveSessionManager()
+    try:
+        mgr.start(
+            spec,
+            ScaleConfig(preset="tiny", volume_profile="compact", seed=11),
+            MemoryRingSink(maxlen=200),
+            tick_seconds=10.0,
+            adaptive_evasion=True,
+        )
+        inj = mgr.inject_attack("web_exploit_and_bruteforce", seed=99, time_scale=50.0)
+        assert inj["total_steps"] >= 2
+        orig_ip = inj["attacker_ips"][0]
+        mgr.apply_action("block_ip", orig_ip, "Block initial attacker IP")
+        # Force queued step delivery immediately to trigger adaptive evasion
+        with mgr._lock:
+            mgr._attack_queue = [(0.0, seq, iid, ev) for _, seq, iid, ev in mgr._attack_queue]
+        mgr._tick_once()
+        st = mgr.status()
+        inj_after = st["injections"][0]
+        assert inj_after["evasion_attempted"] is True
+        assert inj_after["evasion_count"] == 1
+        assert len(inj_after["attacker_ips"]) >= 2
+
+        aar = mgr.generate_aar(lang="ko")
+        assert aar["grade"] in {"S", "A", "B", "C", "D", "F"}
+        assert "블라인드 드릴 AAR" in aar["markdown"]
+    finally:
+        mgr.stop()
+
+    client = TestClient(app_mod)
+    r_save = client.post(
+        "/api/v1/workspace/aar-history",
+        json={
+            "mission_id": aar["mission_id"],
+            "mission_title": aar["mission_title"],
+            "architecture_name": aar["architecture_name"],
+            "grade": aar["grade"],
+            "score": aar["score"],
+            "mttr_seconds": aar["mttr_seconds"],
+            "contained_injections": aar["contained_injections"],
+            "total_injections": aar["total_injections"],
+            "early_interception_pct": aar["early_interception_pct"],
+            "false_positives": aar["false_positives"],
+            "markdown": aar["markdown"],
+        },
+    )
+    assert r_save.status_code == 200
+    saved_id = r_save.json()["item"]["id"]
+    r_list = client.get("/api/v1/workspace/aar-history")
+    assert r_list.status_code == 200
+    assert any(it["id"] == saved_id for it in r_list.json()["items"])
+    assert client.delete(f"/api/v1/workspace/aar-history/{saved_id}").status_code == 200
+
+
 def test_live_session_auto_stop_timer() -> None:
     import time as _time
 

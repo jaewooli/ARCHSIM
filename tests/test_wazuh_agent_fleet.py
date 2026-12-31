@@ -1265,3 +1265,122 @@ def test_enroll_agent_authd_formats_duplicate_error_cleanly(tmp_path: Path) -> N
     finally:
         srv_sock.close()
         t.join(timeout=2.0)
+
+
+def test_wazuh_gap5_os_profiles_deltas_vuln_baseline_and_rule_100518() -> None:
+    import xml.etree.ElementTree as ET
+
+    from archsim.wazuh_modules import (
+        CVE_PACKAGE_MAP,
+        build_sca_messages,
+        build_syscollector_delta_from_security_event,
+        build_syscollector_messages,
+        build_vulnerability_baseline_events,
+    )
+
+    assert len(CVE_PACKAGE_MAP) >= 24
+
+    # 1. OS-accurate macOS & Linux workstation profiles (no Windows paths!)
+    mac_msgs = build_syscollector_messages(
+        {"component_id": "ws_mac", "type": "endpoint:macos", "vulnerabilities": []},
+        "macos",
+        "10.20.1.8",
+        "MBP-01",
+        now_epoch=1700000000,
+    )
+    mac_text = b"\n".join(mac_msgs).decode("utf-8")
+    assert "explorer.exe" not in mac_text and "C:\\" not in mac_text
+    assert "launchd" in mac_text and "Safari" in mac_text
+
+    lin_msgs = build_syscollector_messages(
+        {"component_id": "ws_lin", "type": "endpoint:linux", "vulnerabilities": []},
+        "linux",
+        "10.20.1.9",
+        "UBU-01",
+        now_epoch=1700000000,
+    )
+    lin_text = b"\n".join(lin_msgs).decode("utf-8")
+    assert "explorer.exe" not in lin_text and "C:\\" not in lin_text
+    assert "falcon-sensor" in lin_text and "firefox" in lin_text
+
+    # 2. Dedicated firewall, bastion, and cache profiles + role-specific SCA check 10007
+    for role, expected_proc in (("firewall", "charon"), ("bastion", "fail2ban-server"), ("cache", "redis-server")):
+        msgs = build_syscollector_messages(
+            {"component_id": f"c_{role}", "type": role, "exposure": "internal", "vulnerabilities": []},
+            "linux",
+            "10.30.0.5",
+            f"host-{role}",
+            now_epoch=1700000000,
+        )
+        assert expected_proc in b"\n".join(msgs).decode("utf-8")
+        sca_msgs = build_sca_messages(
+            {"component_id": f"c_{role}", "type": role, "exposure": "public" if role == "cache" else "internal", "vulnerabilities": ["imds_v1", "mfa_disabled", "ssh_password_auth"]},
+            "linux",
+            f"host-{role}",
+            now_epoch=1700000000,
+        )
+        checks = [json.loads(m.decode("utf-8")[6:]) for m in sca_msgs[:-1]]
+        check_ids = {c["check"]["id"]: c["check"]["result"] for c in checks}
+        assert 10007 in check_ids
+        assert check_ids[10001] == "failed"
+        assert check_ids[10002] == "failed"
+        assert check_ids[10003] == "failed"
+
+    # 3. Live Syscollector deltas: emit on malicious/high, skip benign low, strip leaks
+    ts = dt.datetime(2026, 12, 31, 12, 0, tzinfo=dt.timezone.utc)
+    benign_ev = SecurityEvent(
+        event_id="ev-sc-ok",
+        timestamp=ts,
+        log_source=LogSourceType.EDR_PROCESS,
+        vendor="crowdstrike",
+        event_type="normal_cmd",
+        action="exec",
+        outcome="success",
+        severity=Severity.LOW,
+        actor_id="emp_1",
+        actor_category=ActorCategory.INTERNAL_EMPLOYEE,
+        username="j.kim",
+        src_ip="10.20.1.5",
+        dst_ip="10.20.1.5",
+        dst_component="ws",
+        details={"process_name": "notepad.exe"},
+    )
+    assert build_syscollector_delta_from_security_event(benign_ev) == []
+
+    atk_proc = benign_ev.model_copy(
+        update={
+            "event_id": "ev-sc-atk",
+            "event_type": "c2_reverse_shell",
+            "severity": Severity.CRITICAL,
+            "actor_id": "threat_actor_99",
+            "username": "attacker_root",
+            "log_source": LogSourceType.EDR_PROCESS,
+            "dst_ip": "198.51.100.77",
+            "details": {"process_name": "powershell.exe", "command_line": "powershell -enc AAA", "parent_pid": 888, "dst_port": 4444},
+            "labels": {"is_malicious": True},
+        }
+    )
+    deltas = build_syscollector_delta_from_security_event(atk_proc, os_profile="windows", virtual_ip="10.20.1.5", agent_name="WS-01", strip_labels=True)
+    assert len(deltas) == 2
+    delta_txt = b"\n".join(deltas).decode("utf-8")
+    assert "dbsync_processes" in delta_txt and "dbsync_ports" in delta_txt
+    assert '"ppid": 888' in delta_txt and '"remote_port": 4444' in delta_txt
+    assert not has_leak_marker(delta_txt)
+
+    # 4. Vulnerability baseline JSON frames & rule 100518 XML check
+    vuln_frames = build_vulnerability_baseline_events(
+        {"component_id": "edge_fw", "vulnerabilities": ["CVE-2024-3400", "CVE-2023-27997"], "ip": "10.0.0.2"},
+        "linux",
+        "10.0.0.2",
+        "edge_fw-01",
+        now_epoch=1700000000,
+    )
+    assert len(vuln_frames) == 2
+    v0 = json.loads(vuln_frames[0].decode("utf-8").split("vuln_scan.json:", 1)[1])
+    assert v0["log_source"] == "vuln_scan" and v0["severity"] == "critical" and v0["cve"] == "CVE-2023-27997"
+
+    rules_xml = Path(__file__).resolve().parent.parent / "labs" / "wazuh" / "archsim_rules.xml"
+    root = ET.fromstring(rules_xml.read_text(encoding="utf-8"))
+    r100518 = root.find("rule[@id='100518']")
+    assert r100518 is not None and r100518.attrib["level"] == "10"
+    assert (r100518.find("field[@name='log_source']") is not None)

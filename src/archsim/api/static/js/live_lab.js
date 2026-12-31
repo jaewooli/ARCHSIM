@@ -12,6 +12,7 @@
     let fetchedLivePlan = false;
     let lastMissionTrackerSig = '';
     let lastAarHistorySig = '';
+    let lastAarReport = null;
 
     function saveLivePrefs() {
       try {
@@ -120,13 +121,44 @@
       }
     }
 
+    function getCustomScenarioYamlList() {
+      const list = [];
+      const seen = new Set();
+      if (state.customScenarioYaml && state.customScenarioYaml.trim()) {
+        const y = state.customScenarioYaml.trim();
+        seen.add(y);
+        list.push(y);
+      }
+      if (Array.isArray(state.queuedCustomScenarios)) {
+        state.queuedCustomScenarios.forEach((it) => {
+          if (it && typeof it.yaml === 'string' && it.yaml.trim()) {
+            const y = it.yaml.trim();
+            if (!seen.has(y)) {
+              seen.add(y);
+              list.push(y);
+            }
+          }
+        });
+      }
+      return list;
+    }
+
     function syncScenarioOptions() {
       const sel = $('live-inject-scenario');
       if (!sel) return;
       const prev = sel.value;
       const opts = [];
-      if (state.customScenarioId) {
-        opts.push(`<option value="${escapeHtml(state.customScenarioId)}">[Custom] ${escapeHtml(state.customScenarioId)}</option>`);
+      const seenIds = new Set();
+      const addCustomOpt = (id) => {
+        if (!id || seenIds.has(id)) return;
+        seenIds.add(id);
+        opts.push(`<option value="${escapeHtml(id)}">[Custom] ${escapeHtml(id)}</option>`);
+      };
+      if (state.customScenarioId) addCustomOpt(state.customScenarioId);
+      if (Array.isArray(state.queuedCustomScenarios)) {
+        state.queuedCustomScenarios.forEach((it) => {
+          if (it && it.id) addCustomOpt(it.id);
+        });
       }
       const catalogSc = (state.catalog && state.catalog.attack_scenarios) || {};
       Object.entries(catalogSc).forEach(([id, sc]) => {
@@ -383,6 +415,10 @@
       if (startBtn) startBtn.disabled = running;
       if (stopBtn) stopBtn.disabled = !running;
       if (injectBtn) injectBtn.disabled = !running;
+      const aarGenBtn = $('btn-live-aar-gen');
+      if (aarGenBtn) {
+        aarGenBtn.disabled = !(st && Array.isArray(st.injections) && st.injections.length > 0);
+      }
 
       const drill = st && st.drill;
       const drillActive = Boolean(drill && drill.active);
@@ -625,6 +661,8 @@
         format: $('input-format').value,
         scale: buildScalePayload(),
         custom_scenarios_yaml: state.customScenarioYaml || null,
+        custom_scenarios_yaml_list: getCustomScenarioYamlList(),
+        adaptive_evasion: Boolean($('live-adaptive-evasion') ? $('live-adaptive-evasion').checked : false),
         use_llm: Boolean($('use-llm') ? $('use-llm').checked : true),
         lang: state.lang || 'en',
         telemetry_plan: (
@@ -760,6 +798,7 @@
             scenario_id: scenarioId,
             time_scale: timeScale,
             custom_scenarios_yaml: state.customScenarioYaml || null,
+            custom_scenarios_yaml_list: getCustomScenarioYamlList(),
           }),
         });
         showLiveMsg(true, `Injected ${resp.injection.scenario_id} (#${resp.injection.seed}, ${resp.injection.total_steps} steps)`);
@@ -1028,6 +1067,7 @@
             time_scale: timeScale,
             blind,
             custom_scenarios_yaml: state.customScenarioYaml || null,
+            custom_scenarios_yaml_list: getCustomScenarioYamlList(),
           }),
         });
         showLiveMsg(true, `Drill started (${res.drill.total_steps} scenarios, ${blind ? 'blind' : 'open'} mode).`);
@@ -1073,6 +1113,7 @@
             content,
             format: $('input-format').value,
             custom_scenarios_yaml: state.customScenarioYaml || null,
+            custom_scenarios_yaml_list: getCustomScenarioYamlList(),
             rule_format: 'both',
             parent_rule_id: $('live-rules-coexist').checked ? 100500 : null,
           }),
@@ -1107,6 +1148,126 @@
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+    }
+
+    function renderAarReport(report) {
+      lastAarReport = report || null;
+      const sumEl = $('live-aar-summary');
+      const preEl = $('live-aar-preview');
+      const dlBtn = $('btn-live-aar-dl');
+      if (dlBtn) dlBtn.disabled = !(report && report.markdown);
+      if (!report) {
+        if (sumEl) { sumEl.classList.add('hidden'); sumEl.innerHTML = ''; }
+        if (preEl) { preEl.classList.add('hidden'); preEl.textContent = ''; }
+        return;
+      }
+      if (sumEl) {
+        const mttrTxt = report.mttr_seconds !== null && report.mttr_seconds !== undefined
+          ? `${report.mttr_seconds}s`
+          : 'N/A';
+        sumEl.classList.remove('hidden');
+        sumEl.innerHTML = [
+          `<span class="pill mono" style="font-weight:700;">Grade ${escapeHtml(report.grade)} (${escapeHtml(report.score)}/100)</span>`,
+          `<span class="pill mono">Contained ${escapeHtml(report.contained_injections)}/${escapeHtml(report.total_injections)}</span>`,
+          `<span class="pill mono">MTTR ${escapeHtml(mttrTxt)}</span>`,
+          `<span class="pill mono">Intercept ${escapeHtml(report.early_interception_pct)}%</span>`,
+          `<span class="pill mono">FP ${escapeHtml(report.false_positives)}</span>`,
+        ].join('');
+      }
+      if (preEl) {
+        preEl.classList.remove('hidden');
+        preEl.textContent = report.markdown || '';
+      }
+    }
+
+    async function loadAarHistory() {
+      const wrap = $('live-aar-history');
+      if (!wrap) return;
+      try {
+        const res = await apiJson('/api/v1/workspace/aar-history');
+        const items = (res && Array.isArray(res.items)) ? res.items : [];
+        const sig = JSON.stringify([state.lang, items]);
+        if (sig === lastAarHistorySig) return;
+        lastAarHistorySig = sig;
+        if (items.length === 0) {
+          wrap.innerHTML = `<div class="muted" style="font-size:11.5px;">${escapeHtml(t('live.aar_history_empty'))}</div>`;
+          return;
+        }
+        wrap.innerHTML = items.slice(0, 15).map((it) => {
+          const ts = String(it.saved_at || it.generated_at || '').slice(0, 19).replace('T', ' ');
+          return (
+            `<div class="live-item-row">` +
+              `<div class="live-item-meta" style="font-size:11.5px;">` +
+                `<span class="badge mono" style="font-weight:700;">${escapeHtml(it.grade)}</span> ` +
+                `<strong>${escapeHtml(it.mission_title)}</strong> ` +
+                `<span class="mono muted">${escapeHtml(it.score)}/100 · ${escapeHtml(it.contained_injections)}/${escapeHtml(it.total_injections)} · ${escapeHtml(ts)}</span>` +
+              `</div>` +
+              `<div style="display:flex;gap:4px;">` +
+                `<button type="button" class="btn btn-secondary btn-mini" data-aar-view="${escapeHtml(it.id)}">${escapeHtml(t('live.aar_view'))}</button>` +
+                `<button type="button" class="btn btn-secondary btn-mini" data-aar-del="${escapeHtml(it.id)}">${escapeHtml(t('live.aar_delete'))}</button>` +
+              `</div>` +
+            `</div>`
+          );
+        }).join('');
+        wrap.querySelectorAll('button[data-aar-view]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-aar-view');
+            const found = items.find((x) => x.id === id);
+            if (found) renderAarReport(found);
+          });
+        });
+        wrap.querySelectorAll('button[data-aar-del]').forEach((btn) => {
+          btn.addEventListener('click', async () => {
+            const id = btn.getAttribute('data-aar-del');
+            if (!id) return;
+            try {
+              await apiJson(`/api/v1/workspace/aar-history/${encodeURIComponent(id)}`, { method: 'DELETE' });
+              lastAarHistorySig = '';
+              await loadAarHistory();
+            } catch (err) {
+              showLiveMsg(false, err.message || String(err));
+            }
+          });
+        });
+      } catch (_) {
+        // Ignore transient history fetch errors
+      }
+    }
+
+    async function generateLiveAar() {
+      const btn = $('btn-live-aar-gen');
+      if (btn) btn.disabled = true;
+      try {
+        const aar = await apiJson('/api/v1/live/aar', {
+          method: 'POST',
+          body: JSON.stringify({ lang: state.lang || 'en' }),
+        });
+        renderAarReport(aar);
+        await apiJson('/api/v1/workspace/aar-history', {
+          method: 'POST',
+          body: JSON.stringify({
+            mission_id: aar.mission_id,
+            mission_title: aar.mission_title,
+            architecture_name: aar.architecture_name,
+            grade: aar.grade,
+            score: aar.score,
+            mttr_seconds: aar.mttr_seconds,
+            contained_injections: aar.contained_injections,
+            total_injections: aar.total_injections,
+            early_interception_pct: aar.early_interception_pct,
+            false_positives: aar.false_positives,
+            generated_at: aar.generated_at,
+            markdown: aar.markdown,
+          }),
+        });
+        lastAarHistorySig = '';
+        await loadAarHistory();
+        showLiveMsg(true, `AAR generated: Grade ${aar.grade} (${aar.score}/100)`);
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = !(lastStatus && Array.isArray(lastStatus.injections) && lastStatus.injections.length > 0);
+      }
     }
 
     function wireLiveLab() {
@@ -1159,6 +1320,17 @@
       $('btn-live-inject').addEventListener('click', injectLiveAttack);
       $('btn-live-drill-start').addEventListener('click', startLiveDrill);
       $('btn-live-drill-stop').addEventListener('click', stopLiveDrill);
+      if ($('btn-live-aar-gen')) {
+        $('btn-live-aar-gen').addEventListener('click', generateLiveAar);
+      }
+      if ($('btn-live-aar-dl')) {
+        $('btn-live-aar-dl').addEventListener('click', () => {
+          if (lastAarReport && lastAarReport.markdown) {
+            const fname = `archsim_aar_${lastAarReport.mission_id || 'drill'}.md`;
+            downloadTextFile(fname, lastAarReport.markdown, 'text/markdown');
+          }
+        });
+      }
       $('btn-live-ar-apply').addEventListener('click', applyActiveResponse);
       $('btn-live-answer-key').addEventListener('click', loadAnswerKey);
       $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);
@@ -1395,6 +1567,7 @@
       syncSinkFields();
       syncScenarioOptions();
       loadSiemDeploymentPlan();
+      loadAarHistory();
       pollLiveStatus().then(() => {
         if (lastStatus && lastStatus.running) startPolling();
       });
