@@ -123,8 +123,11 @@ flowchart LR
 python -m venv .venv
 .venv/bin/pip install -e ".[dev]"
 
-# Launch Interactive Web Dashboard + REST API at http://127.0.0.1:8000/
-.venv/bin/archsim serve --port 8000
+# Launch Interactive Web Dashboard + REST API at http://127.0.0.1:8000/ (add --open to auto-open browser)
+.venv/bin/archsim serve --port 8000 --open
+
+# Or generate an offline OCSF telemetry dataset in one command (output -> ./archsim_output)
+.venv/bin/archsim generate examples/enterprise_saas.yaml --format ocsf --no-llm
 ```
 
 > **Windows (PowerShell):** Replace `.venv/bin/archsim` with `.\.venv\Scripts\archsim.exe`.

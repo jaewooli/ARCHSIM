@@ -3388,12 +3388,34 @@
         .join('');
 
       const chipGrid = $('scenario-chips');
+      const catTagMap = {
+        external_attacker: 'EXT',
+        compromised_endpoint: 'END',
+        insider_threat: 'INS',
+        compromised_service: 'SVC',
+      };
+      const shortScenarioLabel = (scId, sc) => {
+        const rawName = (sc && sc.name) ? String(sc.name) : scId;
+        const trimmed = rawName.length > 34 ? `${rawName.slice(0, 32)}…` : rawName;
+        const tag = catTagMap[sc && sc.actor_category] || 'ATK';
+        return `[${tag}] ${trimmed}`;
+      };
       chipGrid.innerHTML = Object.entries(catalog.attack_scenarios || {})
-        .map(
-          ([scId, sc]) =>
-            `<button type="button" class="scenario-chip" data-sc-id="${escapeHtml(scId)}" title="${escapeHtml(sc.description)}">${escapeHtml(scId)}</button>`
-        )
+        .map(([scId, sc]) => {
+          const searchBlob = `${scId} ${(sc && sc.name) || ''} ${(sc && sc.description) || ''} ${(sc && sc.actor_category) || ''}`.toLowerCase();
+          return `<button type="button" class="scenario-chip" data-sc-id="${escapeHtml(scId)}" data-sc-search="${escapeHtml(searchBlob)}" title="${escapeHtml(`${scId} — ${(sc && sc.description) || ''}`)}">${escapeHtml(shortScenarioLabel(scId, sc))}</button>`;
+        })
         .join('');
+      const scSearch = $('scenario-search');
+      if (scSearch) {
+        scSearch.addEventListener('input', () => {
+          const q = scSearch.value.trim().toLowerCase();
+          chipGrid.querySelectorAll('.scenario-chip').forEach((btn) => {
+            const hay = btn.getAttribute('data-sc-search') || '';
+            btn.classList.toggle('hidden', Boolean(q) && !hay.includes(q));
+          });
+        });
+      }
       chipGrid.querySelectorAll('.scenario-chip').forEach((btn) => {
         btn.addEventListener('click', () => {
           const id = btn.getAttribute('data-sc-id');
@@ -3418,6 +3440,38 @@
       if (!restoredDraft && state.examples.length > 0) {
         $('input-format').value = state.examples[0].format;
         $('arch-input').value = state.examples[0].content;
+      }
+      const onboardBanner = $('first-run-banner');
+      if (onboardBanner) {
+        let dismissed = false;
+        try {
+          dismissed = localStorage.getItem('archsim.onboard_dismissed') === '1';
+        } catch (_) {
+        }
+        if (!restoredDraft && !dismissed) {
+          onboardBanner.classList.remove('hidden');
+        }
+        if ($('btn-onboard-scope')) {
+          $('btn-onboard-scope').addEventListener('click', () => switchView('scope'));
+        }
+        if ($('btn-onboard-ai')) {
+          $('btn-onboard-ai').addEventListener('click', () => {
+            switchView('scope');
+            if ($('topo-gen-panel')) $('topo-gen-panel').classList.remove('hidden');
+          });
+        }
+        if ($('btn-onboard-live')) {
+          $('btn-onboard-live').addEventListener('click', () => switchView('live'));
+        }
+        if ($('btn-onboard-dismiss')) {
+          $('btn-onboard-dismiss').addEventListener('click', () => {
+            onboardBanner.classList.add('hidden');
+            try {
+              localStorage.setItem('archsim.onboard_dismissed', '1');
+            } catch (_) {
+            }
+          });
+        }
       }
       renderWorkspaceSelectors();
       if (state.customScenarioYaml) {

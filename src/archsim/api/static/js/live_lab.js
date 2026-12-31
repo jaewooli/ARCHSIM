@@ -1334,6 +1334,26 @@
       $('btn-live-ar-apply').addEventListener('click', applyActiveResponse);
       $('btn-live-answer-key').addEventListener('click', loadAnswerKey);
       $('btn-live-wa-test').addEventListener('click', testWazuhAgentConnection);
+      if ($('btn-live-wa-copy-cmd')) {
+        $('btn-live-wa-copy-cmd').addEventListener('click', async () => {
+          const cmd = 'bash labs/wazuh/start-wazuh-lab.sh';
+          try {
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+              await navigator.clipboard.writeText(cmd);
+            } else {
+              const ta = document.createElement('textarea');
+              ta.value = cmd;
+              document.body.appendChild(ta);
+              ta.select();
+              document.execCommand('copy');
+              document.body.removeChild(ta);
+            }
+            showLiveMsg(true, t('live.wa_cmd_copied'));
+          } catch (err) {
+            showLiveMsg(false, err.message || String(err));
+          }
+        });
+      }
       $('btn-live-wa-storage').addEventListener('click', checkWazuhStorage);
       $('btn-live-wa-purge-logs').addEventListener('click', purgeWazuhLogsOnly);
       $('btn-live-wa-reset-agents').addEventListener('click', resetWazuhAgentsToOne);

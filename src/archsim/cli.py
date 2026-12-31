@@ -259,36 +259,38 @@ def cmd_predict(
 @app.command("generate")
 def cmd_generate(
     source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
-    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
-    input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
-    scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
-    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
-    multiplier: float = typer.Option(1.0, "--multiplier", "-m", help="Scale multiplier."),
-    threat_ratio: float = typer.Option(0.08, "--threat-ratio", help="Fraction of threat/compromised actors."),
-    scenario: list[str] = typer.Option([], "--scenario", help="Specific MITRE attack scenario IDs."),
-    custom_scenario: list[Path] = typer.Option([], "--custom-scenario", help="Path to custom YAML attack scenario DSL file (repeatable)."),
-    scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt to compile into a custom attack scenario DSL."),
-    override: list[str] = typer.Option([], "--override", help="Override category count, e.g. internal_employee=50."),
-    duration: int = typer.Option(60, "--duration", "-d", help="Simulation time window in minutes."),
-    events_per_actor: float = typer.Option(6.0, "--events-per-actor", help="Average baseline events per actor."),
-    volume: VolumeProfile = typer.Option(
-        VolumeProfile.COMPACT,
-        "--volume",
-        help="Log volume profile: compact | realistic (Wazuh/SIEM-scale host noise) | high_noise.",
-    ),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description.", rich_help_panel="Basic"),
+    input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format.", rich_help_panel="Basic"),
+    scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise", rich_help_panel="Basic"),
     export_fmt: ExportFormat = typer.Option(
         "ndjson",
         "--format",
         "-f",
         help="json|ndjson|ocsf|syslog|cef|wazuh|windows_event|nginx|firewall|suricata|zeek|cloudtrail|okta|crowdstrike|native",
+        rich_help_panel="Basic",
     ),
-    strip_labels: bool = typer.Option(False, "--strip-labels", help="Omit ground-truth malicious/MITRE labels from exported logs."),
-    chunk_size: int = typer.Option(10000, "--chunk-size", min=100, help="Max events buffered in RAM before external merge spill."),
-    unsorted: bool = typer.Option(False, "--unsorted", help="Stream events directly in O(1) RAM without chronological sorting."),
-    use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM for natural language parsing."),
-    strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail instead of falling back to rule-based parser if LLM fails or is unconfigured."),
-    seed: int = typer.Option(42, "--seed", help="Random seed."),
-    out_dir: Path = typer.Option(Path("./archsim_output"), "--out", "-o", help="Output directory for generated dataset."),
+    out_dir: Path = typer.Option(Path("./archsim_output"), "--out", "-o", help="Output directory for generated dataset.", rich_help_panel="Basic"),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count.", rich_help_panel="Simulation & Scale"),
+    multiplier: float = typer.Option(1.0, "--multiplier", "-m", help="Scale multiplier.", rich_help_panel="Simulation & Scale"),
+    threat_ratio: float = typer.Option(0.08, "--threat-ratio", help="Fraction of threat/compromised actors.", rich_help_panel="Simulation & Scale"),
+    scenario: list[str] = typer.Option([], "--scenario", help="Specific MITRE attack scenario IDs.", rich_help_panel="Scenarios"),
+    custom_scenario: list[Path] = typer.Option([], "--custom-scenario", help="Path to custom YAML attack scenario DSL file (repeatable).", rich_help_panel="Scenarios"),
+    scenario_prompt: str | None = typer.Option(None, "--scenario-prompt", help="Natural-language prompt to compile into a custom attack scenario DSL.", rich_help_panel="Scenarios"),
+    override: list[str] = typer.Option([], "--override", help="Override category count, e.g. internal_employee=50.", rich_help_panel="Simulation & Scale"),
+    duration: int = typer.Option(60, "--duration", "-d", help="Simulation time window in minutes.", rich_help_panel="Simulation & Scale"),
+    events_per_actor: float = typer.Option(6.0, "--events-per-actor", help="Average baseline events per actor.", rich_help_panel="Simulation & Scale"),
+    volume: VolumeProfile = typer.Option(
+        VolumeProfile.COMPACT,
+        "--volume",
+        help="Log volume profile: compact | realistic (Wazuh/SIEM-scale host noise) | high_noise.",
+        rich_help_panel="Simulation & Scale",
+    ),
+    strip_labels: bool = typer.Option(False, "--strip-labels", help="Omit ground-truth malicious/MITRE labels from exported logs.", rich_help_panel="LLM / Advanced"),
+    chunk_size: int = typer.Option(10000, "--chunk-size", min=100, help="Max events buffered in RAM before external merge spill.", rich_help_panel="LLM / Advanced"),
+    unsorted: bool = typer.Option(False, "--unsorted", help="Stream events directly in O(1) RAM without chronological sorting.", rich_help_panel="LLM / Advanced"),
+    use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM for natural language parsing.", rich_help_panel="LLM / Advanced"),
+    strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail instead of falling back to rule-based parser if LLM fails or is unconfigured.", rich_help_panel="LLM / Advanced"),
+    seed: int = typer.Option(42, "--seed", help="Random seed.", rich_help_panel="LLM / Advanced"),
 ) -> None:
     """Run full pipeline: parse -> predict mock actors -> stream telemetry -> export logs."""
     spec = _load_spec(source, text, input_fmt, use_llm=use_llm, allow_fallback=not strict_llm)
@@ -586,18 +588,25 @@ def cmd_replay(
 
 
 @app.command("catalog")
-def cmd_catalog() -> None:
+def cmd_catalog(
+    ids_only: bool = typer.Option(False, "--ids-only", help="Print only built-in scenario IDs (one per line) for easy copy-paste."),
+) -> None:
     """Display available scale presets and MITRE ATT&CK threat scenarios."""
+    if ids_only:
+        for sc_id in ATTACK_SCENARIOS:
+            typer.echo(sc_id)
+        return
+
     preset_table = Table(title="Scale Presets")
-    preset_table.add_column("Preset", style="cyan")
+    preset_table.add_column("Preset", style="cyan", no_wrap=True)
     preset_table.add_column("Default Total Actors", justify="right", style="bold")
     for p, cnt in SCALE_PRESET_TOTALS.items():
         preset_table.add_row(p.value, str(cnt))
     console.print(preset_table)
 
-    sc_table = Table(title="Built-in MITRE ATT&CK Threat Scenarios")
-    sc_table.add_column("Scenario ID", style="cyan")
-    sc_table.add_column("Actor Category", style="yellow")
+    sc_table = Table(title=f"Built-in MITRE ATT&CK Threat Scenarios ({len(ATTACK_SCENARIOS)})")
+    sc_table.add_column("Scenario ID", style="cyan", no_wrap=True)
+    sc_table.add_column("Actor Category", style="yellow", no_wrap=True)
     sc_table.add_column("MITRE Techniques", style="red")
     sc_table.add_column("Description")
     for sc in ATTACK_SCENARIOS.values():
@@ -608,76 +617,86 @@ def cmd_catalog() -> None:
 @app.command("live")
 def cmd_live(
     source: str | None = typer.Argument(None, help="Architecture file/dir path or inline text."),
-    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description."),
-    input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format."),
+    text: str | None = typer.Option(None, "--text", "-t", help="Inline architecture description.", rich_help_panel="Basic"),
+    input_fmt: InputFormat = typer.Option("auto", "--input-format", help="Input format.", rich_help_panel="Basic"),
     sink: Literal["preview-only", "syslog-udp", "syslog-tcp", "splunk-hec", "opensearch", "wazuh-agent"] = typer.Option(
         "preview-only",
         "--sink",
         help="preview-only|syslog-udp|syslog-tcp|splunk-hec|opensearch|wazuh-agent",
+        rich_help_panel="SIEM / Sink",
     ),
     target: str | None = typer.Option(
         None,
         "--target",
         help="Destination host:port or HTTP(S) URL (defaults to 127.0.0.1:1514 for wazuh-agent, 127.0.0.1:514 otherwise).",
+        rich_help_panel="SIEM / Sink",
     ),
-    auth_port: int = typer.Option(1515, "--auth-port", help="Wazuh authd enrollment port (for --sink wazuh-agent)."),
+    auth_port: int = typer.Option(1515, "--auth-port", help="Wazuh authd enrollment port (for --sink wazuh-agent).", rich_help_panel="Wazuh Agent"),
     enrollment_password: str | None = typer.Option(
         None,
         "--enrollment-password",
         help="Optional Wazuh authd.pass enrollment password (for --sink wazuh-agent).",
+        rich_help_panel="Wazuh Agent",
     ),
-    agent_groups: str = typer.Option("archsim", "--agent-groups", help="Wazuh agent group(s) (for --sink wazuh-agent)."),
-    max_agents: int = typer.Option(150, "--max-agents", min=0, max=500, help="Max virtual Wazuh agents to enroll (0=auto-all up to 500)."),
+    agent_groups: str = typer.Option("archsim", "--agent-groups", help="Wazuh agent group(s) (for --sink wazuh-agent).", rich_help_panel="Wazuh Agent"),
+    max_agents: int = typer.Option(150, "--max-agents", min=0, max=500, help="Max virtual Wazuh agents to enroll (0=auto-all up to 500).", rich_help_panel="Wazuh Agent"),
     agent_scope: Literal["os_hosts", "all_assets"] = typer.Option(
         "os_hosts",
         "--agent-scope",
         help="Wazuh collection mode: os_hosts (realistic: OS hosts + 1 collector) | all_assets (enroll network/cloud devices too).",
+        rich_help_panel="Wazuh Agent",
     ),
-    agent_version: str = typer.Option("v4.9.2", "--agent-version", help="Reported Wazuh agent version."),
+    agent_version: str = typer.Option("v4.9.2", "--agent-version", help="Reported Wazuh agent version.", rich_help_panel="Wazuh Agent"),
     agent_modules: bool = typer.Option(
         True,
         "--agent-modules/--no-agent-modules",
         help="Emit Wazuh agent deep modules (Syscollector inventory, FIM, SCA) for OS hosts.",
+        rich_help_panel="Wazuh Agent",
     ),
     native_formats: bool = typer.Option(
         True,
         "--native-formats/--no-native-formats",
         help="Emit native Windows EventChannel XML-in-JSON and Linux auditd/sudo/PAM logs for Wazuh built-in rules.",
+        rich_help_panel="Wazuh Agent",
     ),
     ids_sensor: bool = typer.Option(
         True,
         "--ids-sensor/--no-ids-sensor",
         help="Emit paired Suricata EVE JSON and Zeek JSON virtual network IDS telemetry.",
+        rich_help_panel="Wazuh Agent",
     ),
-    reset_agents: bool = typer.Option(False, "--reset-agents", help="Delete all existing Wazuh agents and restart manager so IDs reset to 001."),
-    api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port (for --reset-agents)."),
-    api_username: str = typer.Option("wazuh-wui", "--api-username", help="Wazuh Manager API username."),
-    api_password: str | None = typer.Option(None, "--api-password", help="Wazuh Manager API password (for --reset-agents)."),
-    purge_logs: bool = typer.Option(False, "--purge-logs", help="Delete existing wazuh-alerts/monitoring/statistics/archives indices before starting."),
-    indexer_port: int = typer.Option(9200, "--indexer-port", help="Wazuh Indexer port (for --purge-logs)."),
-    indexer_username: str = typer.Option("admin", "--indexer-username", help="Wazuh Indexer username."),
-    indexer_password: str | None = typer.Option(None, "--indexer-password", help="Wazuh Indexer password (for --purge-logs)."),
+    reset_agents: bool = typer.Option(False, "--reset-agents", help="Delete all existing Wazuh agents and restart manager so IDs reset to 001.", rich_help_panel="Wazuh Agent"),
+    api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port (for --reset-agents).", rich_help_panel="Wazuh Agent"),
+    api_username: str = typer.Option("wazuh-wui", "--api-username", help="Wazuh Manager API username.", rich_help_panel="Wazuh Agent"),
+    api_password: str | None = typer.Option(None, "--api-password", help="Wazuh Manager API password (for --reset-agents).", rich_help_panel="Wazuh Agent"),
+    purge_logs: bool = typer.Option(False, "--purge-logs", help="Delete existing wazuh-alerts/monitoring/statistics/archives indices before starting.", rich_help_panel="Wazuh Agent"),
+    indexer_port: int = typer.Option(9200, "--indexer-port", help="Wazuh Indexer port (for --purge-logs).", rich_help_panel="Wazuh Agent"),
+    indexer_username: str = typer.Option("admin", "--indexer-username", help="Wazuh Indexer username.", rich_help_panel="Wazuh Agent"),
+    indexer_password: str | None = typer.Option(None, "--indexer-password", help="Wazuh Indexer password (for --purge-logs).", rich_help_panel="Wazuh Agent"),
     export_fmt: ExportFormat | None = typer.Option(
         None,
         "--format",
         "-f",
         help="Payload format (defaults to 'wazuh' for syslog sinks, 'ocsf' for HTTP sinks).",
+        rich_help_panel="SIEM / Sink",
     ),
-    scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise"),
-    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count."),
+    scale: ScalePreset = typer.Option(ScalePreset.TINY, "--scale", "-s", help="tiny|startup|small|medium|enterprise", rich_help_panel="Basic"),
+    total_actors: int | None = typer.Option(None, "--total-actors", "-n", help="Exact total mock actor count.", rich_help_panel="Basic"),
     volume: VolumeProfile = typer.Option(
         VolumeProfile.REALISTIC,
         "--volume",
         help="Log volume profile: compact | realistic | high_noise.",
+        rich_help_panel="Basic",
     ),
-    speed: float = typer.Option(1.0, "--speed", help="Pacing speed multiplier."),
-    tick_seconds: float = typer.Option(1.0, "--tick-seconds", help="Interval between live ticks in seconds."),
+    speed: float = typer.Option(1.0, "--speed", help="Pacing speed multiplier.", rich_help_panel="Basic"),
+    tick_seconds: float = typer.Option(1.0, "--tick-seconds", help="Interval between live ticks in seconds.", rich_help_panel="LLM / Advanced"),
     events_per_agent_min: float | None = typer.Option(
         None,
         "--events-per-agent-min",
         min=0.0,
         max=1200.0,
         help="Target logs per minute per active agent (0/omitted = auto by --volume).",
+        rich_help_panel="LLM / Advanced",
     ),
     max_events_per_tick: int = typer.Option(
         1500,
@@ -685,34 +704,38 @@ def cmd_live(
         min=10,
         max=5000,
         help="Safety cap for generated events per tick.",
+        rich_help_panel="LLM / Advanced",
     ),
-    duration_seconds: float = typer.Option(0.0, "--duration-seconds", help="Stop after N seconds (0 = run until Ctrl+C)."),
+    duration_seconds: float = typer.Option(0.0, "--duration-seconds", help="Stop after N seconds (0 = run until Ctrl+C).", rich_help_panel="Basic"),
     strip_labels: bool = typer.Option(
         True,
         "--strip-labels/--keep-labels",
         help="Strip ground-truth labels before sending to SIEM (default: strip).",
+        rich_help_panel="LLM / Advanced",
     ),
-    inject_scenario: str | None = typer.Option(None, "--inject-scenario", help="Optional attack scenario to inject during the run."),
-    inject_delay: float = typer.Option(2.0, "--inject-delay", help="Seconds to wait before injecting --inject-scenario."),
-    token: str | None = typer.Option(None, "--token", help="Splunk HEC token or OpenSearch API key."),
-    username: str | None = typer.Option(None, "--username", help="OpenSearch Basic auth username."),
-    password: str | None = typer.Option(None, "--password", help="OpenSearch Basic auth password."),
-    index: str = typer.Option("archsim-live", "--index", help="Target index name for Splunk/OpenSearch."),
-    sourcetype: str = typer.Option("archsim:live", "--sourcetype", help="Splunk HEC sourcetype."),
-    insecure: bool = typer.Option(False, "--insecure", help="Disable TLS certificate verification."),
+    inject_scenario: str | None = typer.Option(None, "--inject-scenario", help="Optional attack scenario to inject during the run.", rich_help_panel="Basic"),
+    inject_delay: float = typer.Option(2.0, "--inject-delay", help="Seconds to wait before injecting --inject-scenario.", rich_help_panel="Basic"),
+    token: str | None = typer.Option(None, "--token", help="Splunk HEC token or OpenSearch API key.", rich_help_panel="SIEM / Sink"),
+    username: str | None = typer.Option(None, "--username", help="OpenSearch Basic auth username.", rich_help_panel="SIEM / Sink"),
+    password: str | None = typer.Option(None, "--password", help="OpenSearch Basic auth password.", rich_help_panel="SIEM / Sink"),
+    index: str = typer.Option("archsim-live", "--index", help="Target index name for Splunk/OpenSearch.", rich_help_panel="SIEM / Sink"),
+    sourcetype: str = typer.Option("archsim:live", "--sourcetype", help="Splunk HEC sourcetype.", rich_help_panel="SIEM / Sink"),
+    insecure: bool = typer.Option(False, "--insecure", help="Disable TLS certificate verification.", rich_help_panel="SIEM / Sink"),
     telemetry_plan_in: Path | None = typer.Option(
         None,
         "--telemetry-plan-in",
         help="Path to a saved TelemetryPlan JSON file (reuses LLM log traffic candidates).",
+        rich_help_panel="LLM / Advanced",
     ),
     telemetry_plan_out: Path | None = typer.Option(
         None,
         "--telemetry-plan-out",
         help="Write the active TelemetryPlan JSON (LLM log traffic candidates) to this file.",
+        rich_help_panel="LLM / Advanced",
     ),
-    use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM to generate log traffic candidates (default: on, with fallback)."),
-    strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail if LLM fails or is unconfigured."),
-    seed: int = typer.Option(42, "--seed", help="Random seed."),
+    use_llm: bool = typer.Option(True, "--llm/--no-llm", help="Use configured LLM to generate log traffic candidates (default: on, with fallback).", rich_help_panel="LLM / Advanced"),
+    strict_llm: bool = typer.Option(False, "--strict-llm", help="Fail if LLM fails or is unconfigured.", rich_help_panel="LLM / Advanced"),
+    seed: int = typer.Option(42, "--seed", help="Random seed.", rich_help_panel="LLM / Advanced"),
 ) -> None:
     """Continuously stream now-anchored multi-host security telemetry for live SIEM/SOAR practice."""
     import time
@@ -1040,12 +1063,21 @@ def cmd_rules(
 def cmd_serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host."),
     port: int = typer.Option(8000, "--port", "-p", help="Bind port."),
+    open_browser: bool = typer.Option(False, "--open", help="Automatically open the web dashboard in your default browser."),
 ) -> None:
     """Launch the archsim FastAPI REST server."""
+    url = f"http://{host}:{port}/"
     console.print(
         f"[bold green]Starting archsim server[/bold green] | "
-        f"Dashboard: http://{host}:{port}/ | API Docs: http://{host}:{port}/docs"
+        f"Dashboard: {url} | API Docs: {url}docs"
     )
+    if open_browser:
+        import threading
+        import webbrowser
+
+        t = threading.Timer(1.0, webbrowser.open, args=(url,))
+        t.daemon = True
+        t.start()
     uvicorn.run("archsim.api.app:app", host=host, port=port, reload=False)
 
 

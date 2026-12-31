@@ -181,6 +181,20 @@
 
       <main class="content-area">
         <section id="view-dashboard" class="view-pane active">
+          <section id="first-run-banner" class="card hidden" style="margin-bottom:12px;border-color:var(--accent);background:var(--accent-soft, rgba(37,99,235,0.06));">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+              <div>
+                <strong style="font-size:13px;" data-i18n="onboard.title">Welcome to ARCHSIM — Sample Architecture Loaded</strong>
+                <div class="muted" style="font-size:12px;margin-top:2px;" data-i18n="onboard.desc">You are viewing an automatic sample run (Enterprise SaaS). Pick a quick action to start with your own infrastructure:</div>
+              </div>
+              <div class="btn-group" style="flex-wrap:wrap;">
+                <button id="btn-onboard-scope" class="btn btn-mini btn-secondary" type="button" data-i18n="onboard.btn_scope">1. Edit Topology / IaC</button>
+                <button id="btn-onboard-ai" class="btn btn-mini btn-ai" type="button" data-i18n="onboard.btn_ai">&#10024; Create with AI</button>
+                <button id="btn-onboard-live" class="btn btn-mini btn-primary" type="button" data-i18n="onboard.btn_live">Open Wazuh Live Lab</button>
+                <button id="btn-onboard-dismiss" class="btn-icon" type="button" aria-label="Dismiss welcome banner">&times;</button>
+              </div>
+            </div>
+          </section>
           <section id="dash-workflow-strip" class="workflow-strip" aria-label="Quick workflow guide">
             <div id="wf-step-topo" class="wf-card">
               <div class="wf-card-top">
@@ -434,26 +448,27 @@
               </div>
               <div id="live-wazuh-agent-fields" class="grid-2 hidden" style="margin-top:8px;">
                 <div style="grid-column: 1 / -1;">
-                  <label class="field-label" for="live-wa-host">Wazuh Manager Host / IP</label>
+                  <label class="field-label" for="live-wa-host" data-i18n="live.field_wa_host">Wazuh Manager Host / IP</label>
                   <input id="live-wa-host" class="input mono" type="text" value="127.0.0.1">
                 </div>
                 <div style="grid-column: 1 / -1; display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                  <button id="btn-live-wa-test" class="btn btn-secondary btn-mini" type="button">Test 1515/1514 Connection</button>
-                  <span class="muted" style="font-size:11px;">Verifies authd (1515 TLS) &amp; remoted (1514 TCP) before starting.</span>
+                  <button id="btn-live-wa-test" class="btn btn-secondary btn-mini" type="button" data-i18n="live.wa_test_btn">Test 1515/1514 Connection</button>
+                  <button id="btn-live-wa-copy-cmd" class="btn btn-secondary btn-mini" type="button" data-i18n="live.wa_copy_cmd">Copy Lab Start Cmd</button>
+                  <span class="muted mono" style="font-size:11px;" data-i18n="live.wa_quickstart_hint">Docker lab: bash labs/wazuh/start-wazuh-lab.sh</span>
                 </div>
                 <details class="ux-accordion" style="grid-column: 1 / -1;">
                   <summary data-i18n="live.wa_adv_title">Agent Fleet &amp; Module Options (Ports · Scope · Modules)</summary>
                   <div class="grid-2" style="margin-top:8px;">
                     <div>
-                      <label class="field-label" for="live-wa-port">Remoted Port (1514)</label>
+                      <label class="field-label" for="live-wa-port" data-i18n="live.field_wa_port">Remoted Port (1514)</label>
                       <input id="live-wa-port" class="input mono" type="number" min="1" max="65535" value="1514">
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-auth-port">Authd Port (1515)</label>
+                      <label class="field-label" for="live-wa-auth-port" data-i18n="live.field_wa_auth_port">Authd Port (1515)</label>
                       <input id="live-wa-auth-port" class="input mono" type="number" min="1" max="65535" value="1515">
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-password">Enrollment Password (optional)</label>
+                      <label class="field-label" for="live-wa-password" data-i18n="live.field_wa_password">Enrollment Password (optional)</label>
                       <input id="live-wa-password" class="input" type="password" autocomplete="off">
                     </div>
                     <div>
@@ -468,7 +483,7 @@
                       </select>
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-groups">Agent Group</label>
+                      <label class="field-label" for="live-wa-groups" data-i18n="live.field_wa_groups">Agent Group</label>
                       <input id="live-wa-groups" class="input mono" type="text" value="archsim">
                     </div>
                     <label class="checkbox-label" style="grid-column: 1 / -1; margin-top:2px;">
@@ -493,27 +508,27 @@
                   <summary style="cursor:pointer; font-size:12px; font-weight:600;" data-i18n="live.wa_cleanup_title">Wazuh Reset (#001) &amp; Log Storage Cleanup</summary>
                   <div class="grid-2" style="margin-top:8px;">
                     <div>
-                      <label class="field-label" for="live-wa-api-port">Manager API Port (55000)</label>
+                      <label class="field-label" for="live-wa-api-port" data-i18n="live.field_wa_api_port">Manager API Port (55000)</label>
                       <input id="live-wa-api-port" class="input mono" type="number" min="1" max="65535" value="55000">
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-api-user">Manager API User</label>
+                      <label class="field-label" for="live-wa-api-user" data-i18n="live.field_wa_api_user">Manager API User</label>
                       <input id="live-wa-api-user" class="input mono" type="text" value="wazuh-wui">
                     </div>
                     <div style="grid-column: 1 / -1;">
-                      <label class="field-label" for="live-wa-api-pass">Manager API Password (for #001 reset)</label>
+                      <label class="field-label" for="live-wa-api-pass" data-i18n="live.field_wa_api_pass">Manager API Password (for #001 reset)</label>
                       <input id="live-wa-api-pass" class="input" type="password" autocomplete="off">
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-idx-port">Indexer Port (9200 / 19200)</label>
+                      <label class="field-label" for="live-wa-idx-port" data-i18n="live.field_wa_idx_port">Indexer Port (9200 / 19200)</label>
                       <input id="live-wa-idx-port" class="input mono" type="number" min="1" max="65535" value="9200">
                     </div>
                     <div>
-                      <label class="field-label" for="live-wa-idx-user">Indexer User</label>
+                      <label class="field-label" for="live-wa-idx-user" data-i18n="live.field_wa_idx_user">Indexer User</label>
                       <input id="live-wa-idx-user" class="input mono" type="text" value="admin">
                     </div>
                     <div style="grid-column: 1 / -1;">
-                      <label class="field-label" for="live-wa-idx-pass">Indexer Password (for storage / log purge)</label>
+                      <label class="field-label" for="live-wa-idx-pass" data-i18n="live.field_wa_idx_pass">Indexer Password (for storage / log purge)</label>
                       <input id="live-wa-idx-pass" class="input" type="password" autocomplete="off">
                     </div>
                   </div>
@@ -527,15 +542,15 @@
               </div>
               <div id="live-syslog-fields" class="grid-2 hidden" style="margin-top:8px;">
                 <div>
-                  <label class="field-label" for="live-host">SIEM Host / IP</label>
+                  <label class="field-label" for="live-host" data-i18n="live.field_siem_host">SIEM Host / IP</label>
                   <input id="live-host" class="input mono" type="text" value="127.0.0.1">
                 </div>
                 <div>
-                  <label class="field-label" for="live-port">Port</label>
+                  <label class="field-label" for="live-port" data-i18n="live.field_port">Port</label>
                   <input id="live-port" class="input mono" type="number" min="1" max="65535" value="514">
                 </div>
                 <div>
-                  <label class="field-label" for="live-wire-format">Wire Format</label>
+                  <label class="field-label" for="live-wire-format" data-i18n="live.field_wire_fmt">Wire Format</label>
                   <select id="live-wire-format" class="input">
                     <option value="wazuh_raw" selected>Wazuh Decoder Native</option>
                     <option value="syslog">RFC 5424 Syslog</option>
@@ -549,19 +564,19 @@
               </div>
               <div id="live-http-fields" class="grid-2 hidden" style="margin-top:8px;">
                 <div>
-                  <label class="field-label" for="live-url">Endpoint URL</label>
+                  <label class="field-label" for="live-url" data-i18n="live.field_endpoint_url">Endpoint URL</label>
                   <input id="live-url" class="input mono" type="text" autocomplete="off">
                 </div>
                 <div>
-                  <label class="field-label" for="live-index">Target Index</label>
+                  <label class="field-label" for="live-index" data-i18n="live.field_target_index">Target Index</label>
                   <input id="live-index" class="input mono" type="text" value="archsim-live">
                 </div>
                 <div>
-                  <label class="field-label" for="live-token">Token / API Key</label>
+                  <label class="field-label" for="live-token" data-i18n="live.field_token">Token / API Key</label>
                   <input id="live-token" class="input" type="password" autocomplete="off">
                 </div>
                 <div>
-                  <label class="field-label" for="live-export-format">Payload Schema</label>
+                  <label class="field-label" for="live-export-format" data-i18n="live.field_payload_schema">Payload Schema</label>
                   <select id="live-export-format" class="input">
                     <option value="wazuh" selected>Wazuh Manager JSON</option>
                     <option value="ocsf">OCSF v1.1</option>
@@ -976,11 +991,11 @@
             <div class="card-header" style="flex-wrap:wrap;gap:8px;">
               <h2 data-i18n="audit.findings_title">Security Findings &amp; IaC Fix Suggestions</h2>
               <div id="audit-sev-filter" style="display:flex;gap:4px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-secondary btn-mini active" data-sev="all">All</button>
-                <button type="button" class="btn btn-secondary btn-mini" data-sev="critical">Critical</button>
-                <button type="button" class="btn btn-secondary btn-mini" data-sev="high">High</button>
-                <button type="button" class="btn btn-secondary btn-mini" data-sev="medium">Medium</button>
-                <button type="button" class="btn btn-secondary btn-mini" data-sev="low">Low</button>
+                <button type="button" class="btn btn-secondary btn-mini active" data-sev="all" data-i18n="audit.sev_all">All</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="critical" data-i18n="sev.critical">Critical</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="high" data-i18n="sev.high">High</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="medium" data-i18n="sev.medium">Medium</button>
+                <button type="button" class="btn btn-secondary btn-mini" data-sev="low" data-i18n="sev.low">Low</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -1052,30 +1067,33 @@
                     <option value="ai_rag_platform" data-i18n="topo.bp_ai_rag">Blueprint: AI / RAG LLM Platform</option>
                   </select>
                 </div>
-                <div class="grid-3" style="margin-bottom:8px;">
-                  <select id="topo-gen-cloud" class="input" aria-label="Cloud or hosting environment">
-                    <option value="auto" data-i18n="topo.cloud_auto">Env: Auto</option>
-                    <option value="aws">AWS Cloud</option>
-                    <option value="gcp">GCP Cloud</option>
-                    <option value="azure">Microsoft Azure</option>
-                    <option value="onprem" data-i18n="topo.cloud_onprem">On-Premises (IDC)</option>
-                    <option value="hybrid">Hybrid (Cloud + On-Prem)</option>
-                  </select>
-                  <select id="topo-gen-detail" class="input" aria-label="Topology detail level">
-                    <option value="simple" data-i18n="topo.detail_simple">Detail: Concise (5–8 core assets)</option>
-                    <option value="standard" selected data-i18n="topo.detail_standard">Detail: Standard (9–14 assets)</option>
-                    <option value="detailed" data-i18n="topo.detail_detailed">Detail: Detailed (15–22 incl. Sec/Ops)</option>
-                  </select>
-                  <select id="topo-gen-posture" class="input" aria-label="Security posture vulnerability seeding">
-                    <option value="realistic" selected data-i18n="topo.posture_realistic">Posture: Realistic (1 subtle gap)</option>
-                    <option value="hardened" data-i18n="topo.posture_hardened">Posture: Hardened (MFA/IMDSv2)</option>
-                    <option value="vulnerable_lab" data-i18n="topo.posture_vuln">Posture: Vulnerable Lab (Chainable CVEs)</option>
-                  </select>
-                </div>
-                <div class="grid-2" style="margin-bottom:8px;">
-                  <input id="topo-gen-solutions" class="input" type="text" data-i18n-placeholder="topo.solutions_ph" placeholder="Solutions (e.g., Wazuh, CrowdStrike, Okta, Cloudflare WAF, PostgreSQL)">
-                  <input id="topo-gen-business" class="input" type="text" data-i18n-placeholder="topo.business_ph" placeholder="Business context (e.g., retail POS & tax settlement, hospital EMR)">
-                </div>
+                <details class="ux-accordion" style="margin-bottom:8px;">
+                  <summary data-i18n="scope.adv_gen_opts">Advanced Topology Options (Cloud · Detail · Posture · Solutions)</summary>
+                  <div class="grid-3" style="margin-top:8px;margin-bottom:8px;">
+                    <select id="topo-gen-cloud" class="input" aria-label="Cloud or hosting environment">
+                      <option value="auto" data-i18n="topo.cloud_auto">Env: Auto</option>
+                      <option value="aws">AWS Cloud</option>
+                      <option value="gcp">GCP Cloud</option>
+                      <option value="azure">Microsoft Azure</option>
+                      <option value="onprem" data-i18n="topo.cloud_onprem">On-Premises (IDC)</option>
+                      <option value="hybrid">Hybrid (Cloud + On-Prem)</option>
+                    </select>
+                    <select id="topo-gen-detail" class="input" aria-label="Topology detail level">
+                      <option value="simple" data-i18n="topo.detail_simple">Detail: Concise (5–8 core assets)</option>
+                      <option value="standard" selected data-i18n="topo.detail_standard">Detail: Standard (9–14 assets)</option>
+                      <option value="detailed" data-i18n="topo.detail_detailed">Detail: Detailed (15–22 incl. Sec/Ops)</option>
+                    </select>
+                    <select id="topo-gen-posture" class="input" aria-label="Security posture vulnerability seeding">
+                      <option value="realistic" selected data-i18n="topo.posture_realistic">Posture: Realistic (1 subtle gap)</option>
+                      <option value="hardened" data-i18n="topo.posture_hardened">Posture: Hardened (MFA/IMDSv2)</option>
+                      <option value="vulnerable_lab" data-i18n="topo.posture_vuln">Posture: Vulnerable Lab (Chainable CVEs)</option>
+                    </select>
+                  </div>
+                  <div class="grid-2">
+                    <input id="topo-gen-solutions" class="input" type="text" data-i18n-placeholder="topo.solutions_ph" placeholder="Solutions (e.g., Wazuh, CrowdStrike, Okta, Cloudflare WAF, PostgreSQL)">
+                    <input id="topo-gen-business" class="input" type="text" data-i18n-placeholder="topo.business_ph" placeholder="Business context (e.g., retail POS & tax settlement, hospital EMR)">
+                  </div>
+                </details>
                 <textarea id="topo-gen-prompt" class="code-textarea topo-gen-input" rows="4" data-i18n-placeholder="scope.gen_ph" placeholder="e.g. AWS fintech payment platform with WAF, ALB, EKS cluster, PostgreSQL RDS, S3, Okta SSO, VPN, CrowdStrike EDR, and Splunk SIEM."></textarea>
                 <div class="topo-gen-footer">
                   <span id="topo-gen-status" class="muted mono topo-gen-status"></span>
@@ -1287,53 +1305,56 @@
                     </div>
                   </details>
                   <input id="sc-gen-name" class="input" type="text" style="margin-bottom:8px;" data-i18n-placeholder="ws.sc_name_ph" placeholder="Scenario name (optional, e.g. API SSRF to S3 Exfil)">
-                  <div class="grid-2" style="margin-bottom:8px;">
-                    <select id="sc-gen-threat-group" class="input" aria-label="Threat group APT profile">
-                      <option value="auto" data-i18n="sc.tg_auto">Threat Group: Auto</option>
-                      <option value="scattered_spider" data-i18n="sc.tg_scattered">Scattered Spider (SSO MFA → IAM → S3)</option>
-                      <option value="teamtnt" data-i18n="sc.tg_teamtnt">TeamTNT (K8s RCE → IRSA → CloudTrail)</option>
-                      <option value="lockbit" data-i18n="sc.tg_lockbit">LockBit (VPN → EDR → AD/DB Ransom)</option>
-                      <option value="lazarus" data-i18n="sc.tg_lazarus">Lazarus (Phish → CI/CD → K8s)</option>
+                  <details class="ux-accordion" style="margin-bottom:8px;">
+                    <summary data-i18n="sc.adv_gen_opts">Advanced Scenario Options (APT Group · Mode · Path · Stealth)</summary>
+                    <div class="grid-2" style="margin-top:8px;margin-bottom:8px;">
+                      <select id="sc-gen-threat-group" class="input" aria-label="Threat group APT profile">
+                        <option value="auto" data-i18n="sc.tg_auto">Threat Group: Auto</option>
+                        <option value="scattered_spider" data-i18n="sc.tg_scattered">Scattered Spider (SSO MFA → IAM → S3)</option>
+                        <option value="teamtnt" data-i18n="sc.tg_teamtnt">TeamTNT (K8s RCE → IRSA → CloudTrail)</option>
+                        <option value="lockbit" data-i18n="sc.tg_lockbit">LockBit (VPN → EDR → AD/DB Ransom)</option>
+                        <option value="lazarus" data-i18n="sc.tg_lazarus">Lazarus (Phish → CI/CD → K8s)</option>
+                      </select>
+                      <select id="sc-gen-mode" class="input" aria-label="Execution mode">
+                        <option value="kill_chain" selected data-i18n="sc.mode_chain">Mode: Full Kill-Chain (Fact-Chain)</option>
+                        <option value="atomic" data-i18n="sc.mode_atomic">Mode: Atomic Single-TTP (Wazuh Test)</option>
+                      </select>
+                    </div>
+                    <select id="sc-gen-attack-path" class="input" style="margin-bottom:8px;" aria-label="Target attack path">
+                      <option value="" data-i18n="sc.path_auto">Target Attack Path: Auto (from prompt / threat group)</option>
                     </select>
-                    <select id="sc-gen-mode" class="input" aria-label="Execution mode">
-                      <option value="kill_chain" selected data-i18n="sc.mode_chain">Mode: Full Kill-Chain (Fact-Chain)</option>
-                      <option value="atomic" data-i18n="sc.mode_atomic">Mode: Atomic Single-TTP (Wazuh Test)</option>
+                    <select id="sc-gen-quality" class="input" style="margin-bottom:8px;" aria-label="Scenario generation speed and quality mode">
+                      <option value="balanced" selected data-i18n="sc.qual_balanced">Speed: Balanced (Parallel Best-of-2 + Judge)</option>
+                      <option value="deep" data-i18n="sc.qual_deep">Speed: Deep (Parallel Best-of-3 + Judge + Refine)</option>
                     </select>
-                  </div>
-                  <select id="sc-gen-attack-path" class="input" style="margin-bottom:8px;" aria-label="Target attack path">
-                    <option value="" data-i18n="sc.path_auto">Target Attack Path: Auto (from prompt / threat group)</option>
-                  </select>
-                  <select id="sc-gen-quality" class="input" style="margin-bottom:8px;" aria-label="Scenario generation speed and quality mode">
-                    <option value="balanced" selected data-i18n="sc.qual_balanced">Speed: Balanced (Parallel Best-of-2 + Judge)</option>
-                    <option value="deep" data-i18n="sc.qual_deep">Speed: Deep (Parallel Best-of-3 + Judge + Refine)</option>
-                  </select>
-                  <div class="grid-2" style="margin-bottom:8px;">
-                    <select id="sc-gen-attacker" class="input" aria-label="Attacker profile">
-                      <option value="auto" data-i18n="sc.atk_auto">Attacker: Auto</option>
-                      <option value="external_attacker" data-i18n="sc.atk_external">External Attacker (Internet)</option>
-                      <option value="compromised_endpoint" data-i18n="sc.atk_endpoint">Compromised Endpoint (Phishing/Malware)</option>
-                      <option value="insider_threat" data-i18n="sc.atk_insider">Insider Threat (Legit Account Abuse)</option>
-                      <option value="compromised_service" data-i18n="sc.atk_service">Compromised Workload / CI-CD</option>
-                    </select>
-                    <select id="sc-gen-goal" class="input" aria-label="Attack objective">
-                      <option value="auto" data-i18n="sc.goal_auto">Goal: Auto</option>
-                      <option value="data_exfiltration" data-i18n="sc.goal_exfil">Sensitive Data Exfiltration</option>
-                      <option value="ransomware_impact" data-i18n="sc.goal_ransomware">Ransomware Encryption / Disruption</option>
-                      <option value="credential_takeover" data-i18n="sc.goal_cred">Credential Takeover &amp; Persistence</option>
-                      <option value="supply_chain_pivot" data-i18n="sc.goal_supply">CI/CD Supply Chain &amp; Container Pivot</option>
-                      <option value="stealth_recon" data-i18n="sc.goal_recon">Stealth Recon &amp; Collection</option>
-                    </select>
-                    <select id="sc-gen-detail" class="input" aria-label="Scenario detail level">
-                      <option value="concise" data-i18n="sc.detail_concise">Depth: Concise (3–4 steps)</option>
-                      <option value="standard" selected data-i18n="sc.detail_standard">Depth: Standard Kill-Chain (5–6 steps)</option>
-                      <option value="deep" data-i18n="sc.detail_deep">Depth: Deep Forensics (7–9 steps)</option>
-                    </select>
-                    <select id="sc-gen-stealth" class="input" aria-label="Attack stealth level">
-                      <option value="balanced" selected data-i18n="sc.stealth_balanced">Style: Balanced (Standard)</option>
-                      <option value="stealth" data-i18n="sc.stealth_stealth">Style: Stealth (Low-and-Slow)</option>
-                      <option value="noisy" data-i18n="sc.stealth_noisy">Style: Noisy (Scanning/Brute-force)</option>
-                    </select>
-                  </div>
+                    <div class="grid-2">
+                      <select id="sc-gen-attacker" class="input" aria-label="Attacker profile">
+                        <option value="auto" data-i18n="sc.atk_auto">Attacker: Auto</option>
+                        <option value="external_attacker" data-i18n="sc.atk_external">External Attacker (Internet)</option>
+                        <option value="compromised_endpoint" data-i18n="sc.atk_endpoint">Compromised Endpoint (Phishing/Malware)</option>
+                        <option value="insider_threat" data-i18n="sc.atk_insider">Insider Threat (Legit Account Abuse)</option>
+                        <option value="compromised_service" data-i18n="sc.atk_service">Compromised Workload / CI-CD</option>
+                      </select>
+                      <select id="sc-gen-goal" class="input" aria-label="Attack objective">
+                        <option value="auto" data-i18n="sc.goal_auto">Goal: Auto</option>
+                        <option value="data_exfiltration" data-i18n="sc.goal_exfil">Sensitive Data Exfiltration</option>
+                        <option value="ransomware_impact" data-i18n="sc.goal_ransomware">Ransomware Encryption / Disruption</option>
+                        <option value="credential_takeover" data-i18n="sc.goal_cred">Credential Takeover &amp; Persistence</option>
+                        <option value="supply_chain_pivot" data-i18n="sc.goal_supply">CI/CD Supply Chain &amp; Container Pivot</option>
+                        <option value="stealth_recon" data-i18n="sc.goal_recon">Stealth Recon &amp; Collection</option>
+                      </select>
+                      <select id="sc-gen-detail" class="input" aria-label="Scenario detail level">
+                        <option value="concise" data-i18n="sc.detail_concise">Depth: Concise (3–4 steps)</option>
+                        <option value="standard" selected data-i18n="sc.detail_standard">Depth: Standard Kill-Chain (5–6 steps)</option>
+                        <option value="deep" data-i18n="sc.detail_deep">Depth: Deep Forensics (7–9 steps)</option>
+                      </select>
+                      <select id="sc-gen-stealth" class="input" aria-label="Attack stealth level">
+                        <option value="balanced" selected data-i18n="sc.stealth_balanced">Style: Balanced (Standard)</option>
+                        <option value="stealth" data-i18n="sc.stealth_stealth">Style: Stealth (Low-and-Slow)</option>
+                        <option value="noisy" data-i18n="sc.stealth_noisy">Style: Noisy (Scanning/Brute-force)</option>
+                      </select>
+                    </div>
+                  </details>
                   <textarea id="sc-gen-prompt" class="code-textarea topo-gen-input" rows="3" data-i18n-placeholder="scope.sc_gen_ph" placeholder="e.g. External attacker exploits API Gateway SSRF to steal IAM role credentials and exfiltrate data from S3."></textarea>
                   <div class="topo-gen-footer">
                     <span id="sc-gen-status" class="muted mono topo-gen-status"></span>
@@ -1390,6 +1411,7 @@
                   <button id="btn-del-saved-sc" class="btn btn-mini btn-secondary" type="button" data-i18n="ws.delete_btn" disabled>Delete</button>
                 </div>
                 <p class="hint" data-i18n="scope.scenario_hint">Leave all unselected for automatic topology-aware scenario assignment, or pin specific attack chains.</p>
+                <input id="scenario-search" class="input input-sm" type="search" style="margin-bottom:8px;" data-i18n-placeholder="scope.scenario_search_ph" placeholder="Filter 20 built-in scenarios (e.g. redis, rag, ssh, ad, s3)…">
                 <div id="scenario-chips" class="chip-grid"></div>
               </section>
             </div>
