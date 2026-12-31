@@ -10,7 +10,7 @@ import networkx as nx
 from pydantic import BaseModel, Field
 
 from archsim.catalog import ASSET_CATALOG
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     LINUX_ONLY_MARKERS,
     MACOS_ONLY_MARKERS,
     UNIX_ONLY_MARKERS,

@@ -35,7 +35,7 @@ def compute_component_fleet_counts(
     with actor count; HA infrastructure pairs cap at 2 (Active-Standby / Primary-Replica);
     single control planes and managed cloud/SaaS services stay at 1.
     """
-    from archsim.wazuh_agent import MANAGED_AGENTLESS_VENDORS
+    from archsim.siem.wazuh_agent import MANAGED_AGENTLESS_VENDORS
 
     actors = max(1, total_actors)
     ws_count = max(1, sum(1 for c in spec.components if c.type == AssetType.WORKSTATION))

@@ -7,13 +7,13 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from archsim.guardrails import (
+from archsim.llm.client import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.guardrails import (
     ANON_FORBIDDEN_PATH_TOKENS,
     UNIX_ONLY_MARKERS,
     WIN_ONLY_MARKERS,
     has_leak_marker,
 )
-from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import ActorCategory, ArchitectureSpec, LogSourceType, MockActor
 
 _EPISODE_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{1,47}$")

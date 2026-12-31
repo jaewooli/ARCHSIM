@@ -14,8 +14,8 @@ from archsim.api.app import _DASHBOARD_EXAMPLES, app
 from archsim.cli import app as cli_app
 from archsim.exporters import event_to_record, export_events
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
-from archsim.guardrails import has_leak_marker, sanitize_actor_identity
-from archsim.llm import LLMConfig
+from archsim.llm.client import LLMConfig
+from archsim.llm.guardrails import has_leak_marker, sanitize_actor_identity
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
@@ -26,9 +26,9 @@ from archsim.models import (
     Severity,
 )
 from archsim.parsers import detect_format, parse_architecture_text
+from archsim.siem.sinks import OpenSearchSink, SinkError, SplunkHECSink, SyslogSink
 from archsim.simulator import simulate_telemetry, stream_telemetry
 from archsim.simulator.dsl import build_fallback_custom_scenario
-from archsim.sinks import OpenSearchSink, SinkError, SplunkHECSink, SyslogSink
 
 
 def test_models_and_guardrails_regressions():

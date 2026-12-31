@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from archsim.exporters.syslog_cef import to_syslog_line
-from archsim.llm import LLMConfig
+from archsim.llm.client import LLMConfig
 from archsim.models import ActorCategory, LogSourceType, NetworkZone, ScaleConfig, ScalePreset
 from archsim.parsers import parse_architecture_text
 from archsim.parsers.base import ZONE_SUBNET_PREFIX

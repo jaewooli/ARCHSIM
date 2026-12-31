@@ -16,8 +16,8 @@ from archsim.models import (
     SecurityEvent,
 )
 from archsim.parsers.base import ZONE_SUBNET_PREFIX
+from archsim.siem.wazuh_agent import classify_wazuh_collection_role
 from archsim.simulator.context import _build_instance_pools, compute_component_fleet_counts
-from archsim.wazuh_agent import classify_wazuh_collection_role
 
 ASSET_ROLE_BY_TYPE: dict[AssetType, str] = {
     AssetType.WAF: "network",

@@ -6,9 +6,9 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, Field
 
-from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.client import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import ArchitectureSpec, LogSourceType, NetworkZone, SimulationSummary
-from archsim.verifier import VerificationReport
+from archsim.security.verifier import VerificationReport
 
 if TYPE_CHECKING:
     from archsim.simulator.dsl import CustomAttackScenario

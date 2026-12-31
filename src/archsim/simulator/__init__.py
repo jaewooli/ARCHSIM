@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from archsim.llm import LLMClient
+from archsim.llm.client import LLMClient
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
@@ -47,7 +47,7 @@ from archsim.simulator.world_state import (
 )
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
     from archsim.simulator.dsl import CustomAttackScenario
 
 _ACTIVITY_MULT: dict[str, float] = {"low": 0.6, "medium": 1.0, "high": 1.6, "burst": 1.2}
@@ -180,7 +180,7 @@ def _prepare_simulation_context(
     allow_fallback: bool,
     custom_scenarios: Mapping[str, CustomAttackScenario] | None,
 ) -> tuple[ScaleConfig, TelemetryPlan, PredictionResult, random.Random, TopologyContext, datetime, int, datetime]:
-    from archsim.llm_content import generate_telemetry_plan
+    from archsim.llm.content import generate_telemetry_plan
     from archsim.predictor import predict_actors
 
     cfg = scale or (prediction.scale_config if prediction else ScaleConfig())

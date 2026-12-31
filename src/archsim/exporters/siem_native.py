@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 from typing import Any
 
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     sanitize_actor_category,
     sanitize_actor_identity,
     sanitize_correlation_id,

@@ -14,7 +14,7 @@ from archsim.exporters.ids_native import (
     to_zeek_record,
 )
 from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
-from archsim.wazuh_agent import format_event_for_wazuh_agent, format_ids_messages_for_event
+from archsim.siem.wazuh_agent import format_event_for_wazuh_agent, format_ids_messages_for_event
 
 
 def _sample_event(**overrides: object) -> SecurityEvent:
@@ -296,8 +296,8 @@ def test_parsers_wrap_syntax_errors_and_ssrf_guard() -> None:
     from archsim.api.app import app
     from archsim.exporters.siem_native import to_windows_event_record
     from archsim.parsers import parse_architecture_text
-    from archsim.sinks import SinkError, SyslogSink
-    from archsim.wazuh_agent import _extract_execd_command_and_ip, _validate_manager_host
+    from archsim.siem.sinks import SinkError, SyslogSink
+    from archsim.siem.wazuh_agent import _extract_execd_command_and_ip, _validate_manager_host
 
     for fmt, bad in (
         ("auto", 'resource "aws_instance" "x" { broken = '),
@@ -365,7 +365,7 @@ def test_os_accurate_native_routing_and_wazuh_rules_xml() -> None:
     import xml.etree.ElementTree as ET
     from pathlib import Path
 
-    from archsim.wazuh_agent import format_event_for_wazuh_agent
+    from archsim.siem.wazuh_agent import format_event_for_wazuh_agent
 
     proc_ev = _sample_event(
         log_source=LogSourceType.EDR_PROCESS,

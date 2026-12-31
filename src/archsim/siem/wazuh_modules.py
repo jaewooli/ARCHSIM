@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Any
 
-from archsim.guardrails import sanitize_actor_identity, sanitize_event_details
+from archsim.llm.guardrails import sanitize_actor_identity, sanitize_event_details
 from archsim.models import LogSourceType, SecurityEvent, Severity
 
 CVE_PACKAGE_MAP: dict[str, tuple[str, str, str, str, str, str]] = {

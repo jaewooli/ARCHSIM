@@ -8,7 +8,7 @@ from typing import Any
 from xml.sax.saxutils import escape as xml_escape
 
 from archsim.exporters.siem_native import to_windows_event_record
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     sanitize_actor_identity,
     sanitize_correlation_id,
     sanitize_event_details,

@@ -326,9 +326,9 @@ def test_best_of_n_scenario_and_simulation_scoring():
     assert all(0.0 <= m["raw_ratio"] <= 1.0 and m["explanation"] for m in d_sim["score"]["metrics"])
 
     from archsim.parsers import parse_architecture_text
-    from archsim.scoring import apply_llm_judge_to_scores, score_scenario_candidate
+    from archsim.security.scoring import apply_llm_judge_to_scores, score_scenario_candidate
+    from archsim.security.verifier import VerificationIssue, VerificationReport
     from archsim.simulator.dsl import build_fallback_custom_scenario
-    from archsim.verifier import VerificationIssue, VerificationReport
 
     spec = parse_architecture_text(ent["content"], fmt=ent["format"], use_llm=False)
     sc = build_fallback_custom_scenario("web api exploit", spec)

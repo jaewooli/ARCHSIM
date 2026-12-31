@@ -13,8 +13,8 @@ from archsim.models import (
     NetworkZone,
 )
 from archsim.parsers import parse_architecture_text
+from archsim.security.threat_model import analyze_topology_threat_model, build_attack_tree
 from archsim.simulator.dsl import _build_llm_scenario_context
-from archsim.threat_model import analyze_topology_threat_model, build_attack_tree
 
 
 def _load_enterprise() -> ArchitectureSpec:
@@ -130,9 +130,9 @@ def test_threat_model_api_and_topology_scenario_payloads() -> None:
 
 def test_blast_radius_depth_and_burst_scoring() -> None:
     from archsim.models import SimulationSummary
-    from archsim.scoring import score_simulation_candidate
-    from archsim.threat_model import map_technique_to_d3fend
-    from archsim.verifier import VerificationReport
+    from archsim.security.scoring import score_simulation_candidate
+    from archsim.security.threat_model import map_technique_to_d3fend
+    from archsim.security.verifier import VerificationReport
 
     assert any(d["id"] == "D3-CS" for d in map_technique_to_d3fend("T1552.005"))
 
@@ -186,7 +186,7 @@ def test_parallel_best_of_n_and_fast_mode() -> None:
     import threading
     import time
 
-    from archsim.llm import LLMConfig, OpenAICompatibleLLMClient
+    from archsim.llm.client import LLMConfig, OpenAICompatibleLLMClient
     from archsim.simulator.dsl import generate_scenarios_best_of_n
 
     ent = _load_enterprise()
@@ -378,9 +378,9 @@ def test_parallel_best_of_n_and_fast_mode() -> None:
 
 def test_s_inv_cred_and_100_rubric_score() -> None:
     from archsim.models import LogSourceType
-    from archsim.scoring import score_scenario_candidate
+    from archsim.security.scoring import score_scenario_candidate
+    from archsim.security.verifier import verify_custom_scenario
     from archsim.simulator.dsl import CustomAttackScenario, CustomScenarioStep
-    from archsim.verifier import verify_custom_scenario
 
     ent = _load_enterprise()
 
@@ -578,16 +578,16 @@ def test_internal_src_ip_normalization_judge_log_sources_and_rubric_refine() -> 
     import ipaddress
     import json
 
-    from archsim.llm import LLMConfig, OpenAICompatibleLLMClient
+    from archsim.llm.client import LLMConfig, OpenAICompatibleLLMClient
     from archsim.models import ActorCategory, LogSourceType
-    from archsim.scoring import apply_llm_judge_to_scores, score_scenario_candidate
+    from archsim.security.scoring import apply_llm_judge_to_scores, score_scenario_candidate
+    from archsim.security.verifier import verify_custom_scenario
     from archsim.simulator.dsl import (
         CustomAttackScenario,
         CustomScenarioStep,
         _infer_missing_movement_fields,
         generate_scenarios_best_of_n,
     )
-    from archsim.verifier import verify_custom_scenario
 
     ent = _load_enterprise()
     eks_ip = next(c.ip_address for c in ent.components if c.id == "prod_eks")
@@ -796,20 +796,20 @@ def test_internal_src_ip_normalization_judge_log_sources_and_rubric_refine() -> 
 def test_audit_fixes_sim_keys_s_inv_cred_opt_cut_stix_and_judge_parity() -> None:
     import json
 
-    from archsim.llm import LLMConfig, OpenAICompatibleLLMClient
+    from archsim.llm.client import LLMConfig, OpenAICompatibleLLMClient
     from archsim.models import LogSourceType, SimulationSummary
-    from archsim.scoring import score_simulation_candidate
+    from archsim.security.scoring import score_simulation_candidate
+    from archsim.security.threat_model import (
+        _compute_blast_radius_and_depth,
+        analyze_scenario_threat_frameworks,
+        simulate_attack_defense_what_if,
+    )
+    from archsim.security.verifier import VerificationReport, verify_custom_scenario
     from archsim.simulator.dsl import (
         CustomAttackScenario,
         CustomScenarioStep,
         generate_scenarios_best_of_n,
     )
-    from archsim.threat_model import (
-        _compute_blast_radius_and_depth,
-        analyze_scenario_threat_frameworks,
-        simulate_attack_defense_what_if,
-    )
-    from archsim.verifier import VerificationReport, verify_custom_scenario
 
     ent = _load_enterprise()
     ok_rep = VerificationReport(passed=True, checks_total=6, checks_passed=6, errors=[], warnings=[])
@@ -1014,9 +1014,9 @@ def test_audit_fixes_sim_keys_s_inv_cred_opt_cut_stix_and_judge_parity() -> None
 
 def test_raw_vs_healed_triage_scoring() -> None:
     from archsim.models import LogSourceType
-    from archsim.scoring import score_scenario_candidate
+    from archsim.security.scoring import score_scenario_candidate
+    from archsim.security.verifier import verify_custom_scenario
     from archsim.simulator.dsl import CustomAttackScenario, CustomScenarioStep, _infer_missing_movement_fields
-    from archsim.verifier import verify_custom_scenario
 
     ent = _load_enterprise()
     raw_steps = [
@@ -1161,8 +1161,8 @@ def test_new_blueprints_and_nl_identity_trust_inference() -> None:
         apply_cloud_and_solutions_overrides,
         apply_topology_generation_options,
     )
-    from archsim.threat_model import analyze_topology_threat_model
-    from archsim.verifier import verify_topology
+    from archsim.security.threat_model import analyze_topology_threat_model
+    from archsim.security.verifier import verify_topology
 
     for bp_key in ("healthcare_emr_hybrid", "ecommerce_high_traffic"):
         assert bp_key in TOPOLOGY_BLUEPRINTS
@@ -1199,8 +1199,8 @@ def test_attack_path_asset_specific_ttps_and_selectable_candidates() -> None:
     from fastapi.testclient import TestClient
 
     from archsim.parsers.natural_language import _parse_natural_language_rules, apply_topology_generation_options
+    from archsim.security.verifier import verify_custom_scenario
     from archsim.simulator.dsl import build_attack_path_scenario
-    from archsim.verifier import verify_custom_scenario
 
     spec = apply_topology_generation_options(
         _parse_natural_language_rules("saas"),
@@ -1246,9 +1246,9 @@ def test_attack_path_asset_specific_ttps_and_selectable_candidates() -> None:
 
 def test_bundle_ab_threat_model_and_graph_paths() -> None:
     from archsim.models import LogSourceType
+    from archsim.security.threat_model import analyze_topology_threat_model, map_technique_to_d3fend
     from archsim.simulator.context import TopologyContext
     from archsim.simulator.threats.graph_path import find_attack_paths
-    from archsim.threat_model import analyze_topology_threat_model, map_technique_to_d3fend
 
     # 1. SIEM-only topology must not receive Zero-Trust PDP credit
     siem_only = ArchitectureSpec(

@@ -8,7 +8,7 @@ import re
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING
 
-from archsim.guardrails import ANON_FORBIDDEN_PATH_TOKENS
+from archsim.llm.guardrails import ANON_FORBIDDEN_PATH_TOKENS
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
@@ -26,7 +26,7 @@ from archsim.simulator.episodes import (
 )
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
 
 _WIN_EXE_PATH_RE = re.compile(r"^([A-Za-z]:\\.+?\.(?:exe|bat|cmd|ps1|msi|com))(?:\s|$)", re.IGNORECASE)
 _MAC_APP_PATH_RE = re.compile(

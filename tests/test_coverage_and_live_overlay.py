@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from archsim.llm import LLMConfig, LLMError
+from archsim.llm.client import LLMConfig, LLMError
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
@@ -328,7 +328,7 @@ def test_api_app_generate_review_stream_and_live_overlay(monkeypatch: pytest.Mon
         def complete_json(self, _sys: str, _usr: str) -> dict[str, Any]:
             return {"score": "not-a-number", "verdict": "warn", "summary": "ok", "issues": []}
 
-    monkeypatch.setattr("archsim.llm.OpenAICompatibleLLMClient", _FakeReviewClient)
+    monkeypatch.setattr("archsim.llm.client.OpenAICompatibleLLMClient", _FakeReviewClient)
     topo_yaml = "name: RevTest\ncomponents:\n  - id: waf\n    type: waf\n  - id: app\n    type: web_app\nedges:\n  - source: waf\n    target: app\n"
     r_rev = client.post("/api/v1/topology/review", json={"content": topo_yaml, "format": "topology", "use_llm": True})
     assert r_rev.status_code == 200 and r_rev.json()["score"] == 70

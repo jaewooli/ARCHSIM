@@ -9,22 +9,16 @@ import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from archsim.audit import (
-    FailOnLevel,
-    format_audit_markdown,
-    format_audit_sarif,
-    run_architecture_audit,
-)
 from archsim.catalog import ASSET_CATALOG
 from archsim.exporters import ExportFormat, event_to_record, export_events, export_extension
 from archsim.exporters.siem_native import to_wazuh_syslog_line
-from archsim.guardrails import (
+from archsim.llm.client import LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.guardrails import (
     LINUX_ONLY_MARKERS,
     MACOS_ONLY_MARKERS,
     UNIX_ONLY_MARKERS,
     WIN_ONLY_MARKERS,
 )
-from archsim.llm import LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
@@ -43,21 +37,27 @@ from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.natural_language import apply_security_posture
 from archsim.parsers.topology import parse_topology_dict
-from archsim.rules_gen import RuleFormat, evaluate_scenario_detection_coverage, generate_detection_rules
-from archsim.scoring import score_scenario_candidate
+from archsim.security.audit import (
+    FailOnLevel,
+    format_audit_markdown,
+    format_audit_sarif,
+    run_architecture_audit,
+)
+from archsim.security.rules_gen import RuleFormat, evaluate_scenario_detection_coverage, generate_detection_rules
+from archsim.security.scoring import score_scenario_candidate
+from archsim.security.threat_model import analyze_scenario_threat_frameworks, analyze_topology_threat_model
+from archsim.security.verifier import (
+    extract_excluded_asset_types,
+    repair_topology_deterministic,
+    verify_custom_scenario,
+    verify_topology,
+)
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     CustomScenarioStep,
     _infer_missing_movement_fields,
     load_custom_scenarios_yaml,
-)
-from archsim.threat_model import analyze_scenario_threat_frameworks, analyze_topology_threat_model
-from archsim.verifier import (
-    extract_excluded_asset_types,
-    repair_topology_deterministic,
-    verify_custom_scenario,
-    verify_topology,
 )
 
 router = APIRouter(prefix="/api/v1", tags=["refine-preview"])

@@ -5,17 +5,17 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from archsim.api.app import app
-from archsim.cti_analyzer import analyze_cti_text
-from archsim.guardrails import has_leak_marker
+from archsim.llm.guardrails import has_leak_marker
 from archsim.models import ActorCategory, LogSourceType, Severity
 from archsim.parsers import parse_architecture_text
-from archsim.rules_gen import evaluate_scenario_detection_coverage
+from archsim.security.cti_analyzer import analyze_cti_text
+from archsim.security.rules_gen import evaluate_scenario_detection_coverage
+from archsim.security.verifier import verify_custom_scenario
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     CustomScenarioStep,
     _infer_missing_movement_fields,
 )
-from archsim.verifier import verify_custom_scenario
 
 
 def _load_enterprise_spec():
@@ -175,9 +175,9 @@ def test_detection_coverage_and_compile_payload() -> None:
 def test_cti_helpers_and_edge_cases() -> None:
     import pytest
 
-    from archsim.cti_analyzer import _infer_threat_group, _sanitize_no_leak_text
-    from archsim.llm import LLMConfig, LLMError, OpenAICompatibleLLMClient
+    from archsim.llm.client import LLMConfig, LLMError, OpenAICompatibleLLMClient
     from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdge, NetworkZone
+    from archsim.security.cti_analyzer import _infer_threat_group, _sanitize_no_leak_text
 
     # _sanitize_no_leak_text
     assert _sanitize_no_leak_text("The attacker and attackers moved", "fb") == "The adversary and adversaries moved"
@@ -286,7 +286,7 @@ def test_cti_helpers_and_edge_cases() -> None:
 
 
 def test_bundle_ab_cti_word_boundaries_rules_and_coverage() -> None:
-    from archsim.rules_gen import generate_detection_rules
+    from archsim.security.rules_gen import generate_detection_rules
 
     spec = _load_enterprise_spec()
     # Generic English words must not trigger sts/rds/ecr/aks false positives

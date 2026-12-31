@@ -21,7 +21,7 @@ from archsim.simulator.context import InstanceEndpoint, TopologyContext
 from archsim.simulator.gray_area import sample_diurnal_timestamp
 
 if TYPE_CHECKING:
-    from archsim.llm_content import DomainContext, TelemetryPlan
+    from archsim.llm.content import DomainContext, TelemetryPlan
 
 _BASE_EPH_BY_ASSET: dict[AssetType, int] = {
     AssetType.FIREWALL: 180,
@@ -367,7 +367,7 @@ def iter_infra_background_events(
     if mult <= 0.0 or not spec.components:
         return
 
-    from archsim.llm_content import DomainContext
+    from archsim.llm.content import DomainContext
 
     domain = telemetry_plan.domain if telemetry_plan is not None else DomainContext()
     hours = max(0.25, cfg.duration_minutes / 60.0)

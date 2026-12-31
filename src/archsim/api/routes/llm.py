@@ -14,7 +14,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field, SecretStr
 
 from archsim import __version__
-from archsim.llm import LLMConfig, LLMError, set_runtime_llm_config
+from archsim.llm.client import LLMConfig, LLMError, set_runtime_llm_config
 
 router = APIRouter(tags=["llm"])
 _LLM_CFG_LOCK = threading.Lock()

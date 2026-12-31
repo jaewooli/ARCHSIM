@@ -10,14 +10,14 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     sanitize_actor_category,
     sanitize_actor_identity,
     sanitize_correlation_id,
     sanitize_event_details,
 )
 from archsim.models import LogSourceType, SecurityEvent
-from archsim.sinks import TelemetrySink
+from archsim.siem.sinks import TelemetrySink
 
 ActiveResponseActionType = Literal["block_ip", "isolate_host", "lock_user"]
 _VALID_AR_ACTIONS = frozenset({"block_ip", "isolate_host", "lock_user"})

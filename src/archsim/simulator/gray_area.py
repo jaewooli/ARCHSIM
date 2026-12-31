@@ -21,7 +21,7 @@ from archsim.models import (
 from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
 
 _DIURNAL_WEIGHTS: tuple[float, ...] = (
     0.30, 0.25, 0.22, 0.22, 0.25, 0.35,

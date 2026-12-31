@@ -18,7 +18,7 @@ from archsim.models import (
 from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
-    from archsim.llm_content import ComponentTelemetrySpec, DomainContext, TelemetryPlan
+    from archsim.llm.content import ComponentTelemetrySpec, DomainContext, TelemetryPlan
 
 BENIGN_WIN_OFFICE_PROCS = (
     ("explorer.exe", "chrome.exe", r"C:\Program Files\Google\Chrome\Application\chrome.exe --profile-directory=Default"),
@@ -287,7 +287,7 @@ def generate_baseline_event(
     telemetry_plan: TelemetryPlan | None = None,
     allow_auth_paths: bool = True,
 ) -> SecurityEvent:
-    from archsim.llm_content import ComponentTelemetrySpec, DomainContext
+    from archsim.llm.content import ComponentTelemetrySpec, DomainContext
 
     topo = ctx or TopologyContext(spec)
     domain_ctx = telemetry_plan.domain if telemetry_plan is not None else DomainContext()

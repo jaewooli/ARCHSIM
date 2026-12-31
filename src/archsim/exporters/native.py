@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from archsim.exporters.ocsf import to_ocsf_record
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     has_leak_marker,
     sanitize_actor_identity,
     sanitize_correlation_id,

@@ -6,16 +6,16 @@ from typing import Any, Literal
 from pydantic import BaseModel, Field
 
 from archsim import __version__
-from archsim.llm import LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.client import LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import (
     ArchitectureSpec,
     AssetType,
     InfraComponent,
     NetworkZone,
 )
+from archsim.security.verifier import VerificationReport, verify_topology
 from archsim.simulator.context import TopologyContext
 from archsim.simulator.threats.graph_path import find_attack_paths, resolve_edge_port
-from archsim.verifier import VerificationReport, verify_topology
 
 AuditSeverity = Literal["critical", "high", "medium", "low", "info"]
 FailOnLevel = Literal["critical", "high", "medium", "low", "none"]

@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from archsim.exporters import export_events
-from archsim.guardrails import has_leak_marker
+from archsim.llm.guardrails import has_leak_marker
 from archsim.models import ScaleConfig, ScalePreset, VolumeProfile
 from archsim.parsers import parse_architecture_path
 from archsim.simulator import simulate_telemetry

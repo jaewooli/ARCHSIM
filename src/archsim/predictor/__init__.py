@@ -4,8 +4,8 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import TYPE_CHECKING
 
-from archsim.llm import LLMClient
-from archsim.llm_content import DomainContext, build_fallback_telemetry_plan, generate_telemetry_plan
+from archsim.llm.client import LLMClient
+from archsim.llm.content import DomainContext, build_fallback_telemetry_plan, generate_telemetry_plan
 from archsim.models import ArchitectureSpec, PredictionResult, ScaleConfig
 from archsim.predictor.factory import materialize_actors
 from archsim.predictor.rules import predict_cohorts

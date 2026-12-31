@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from archsim.catalog import ASSET_CATALOG
-from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.client import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import (
     ArchitectureSpec,
     AssetType,
@@ -17,7 +17,7 @@ from archsim.models import (
 )
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.topology import _coerce_asset_type, parse_topology_dict
-from archsim.verifier import (
+from archsim.security.verifier import (
     FORBIDDEN_EDGE_TYPE_PAIRS,
     VerificationReport,
     extract_excluded_asset_types,
@@ -912,7 +912,7 @@ def _audit_topology_quality(spec: ArchitectureSpec) -> list[str]:
         if not re.search(r"(?<![a-z0-9])(?:legacy|separate|vm|ec2)(?![a-z0-9])|레거시|별도", desc_blob.lower()):
             gaps.append("Overlapping standalone 'web_app' alongside 'kubernetes' without legacy/separate rationale.")
 
-    from archsim.threat_model import analyze_topology_threat_model
+    from archsim.security.threat_model import analyze_topology_threat_model
 
     tm = analyze_topology_threat_model(spec)
     if tm["unmediated_crossings_count"] > 0:

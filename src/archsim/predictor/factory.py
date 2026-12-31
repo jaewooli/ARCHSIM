@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from archsim.simulator.dsl import CustomAttackScenario
 
 from archsim.catalog import ATTACK_SCENARIOS
-from archsim.llm_content import DomainContext
+from archsim.llm.content import DomainContext
 from archsim.models import (
     ActorCategory,
     ActorCohortPrediction,

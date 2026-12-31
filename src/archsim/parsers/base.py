@@ -94,7 +94,7 @@ def _assign_component_fqdn(comp: InfraComponent, default_env: str, used_fqdns: s
 
 def enrich_component(component: InfraComponent) -> InfraComponent:
     """Ensure a component has sane default log sources, vendor, and internal architecture metadata."""
-    from archsim.wazuh_agent import MANAGED_AGENTLESS_VENDORS
+    from archsim.siem.wazuh_agent import MANAGED_AGENTLESS_VENDORS
 
     meta = ASSET_CATALOG.get(component.type)
     if meta:

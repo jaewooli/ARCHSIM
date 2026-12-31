@@ -5,7 +5,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from archsim.api.app import app
-from archsim.api.refine_routes import _compute_topology_diff, _serialize_architecture_yaml
+from archsim.api.routes.refine import _compute_topology_diff, _serialize_architecture_yaml
 from archsim.models import (
     ArchitectureSpec,
     AssetType,
@@ -206,7 +206,7 @@ def test_round2_exact_target_pinning_and_lateral_src_ip_chaining() -> None:
 def test_round3_iam_to_data_trust_blueprint_and_aliases() -> None:
     from archsim.parsers.natural_language import TOPOLOGY_BLUEPRINTS
     from archsim.parsers.topology import _coerce_asset_type
-    from archsim.verifier import repair_topology_deterministic
+    from archsim.security.verifier import repair_topology_deterministic
 
     assert _coerce_asset_type("entra_id") == AssetType.IDP_SSO
     assert _coerce_asset_type("wazuh") == AssetType.SIEM
@@ -236,14 +236,14 @@ def test_round3_iam_to_data_trust_blueprint_and_aliases() -> None:
 
 def test_round4_rubric_warning_penalty_and_title_guard() -> None:
     from archsim.models import ActorCategory, LogSourceType, Severity
-    from archsim.scoring import score_scenario_candidate
+    from archsim.security.scoring import score_scenario_candidate
+    from archsim.security.verifier import VerificationIssue, VerificationReport
     from archsim.simulator.dsl import (
         CustomAttackScenario,
         CustomScenarioStep,
         _sanitize_llm_scenario_payload,
         build_fallback_custom_scenario,
     )
-    from archsim.verifier import VerificationIssue, VerificationReport
 
     spec = _load_enterprise()
     sc = CustomAttackScenario(

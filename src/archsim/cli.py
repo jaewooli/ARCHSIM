@@ -14,27 +14,21 @@ from pydantic import ValidationError
 from rich.console import Console
 from rich.table import Table
 
-from archsim.api.llm_routes import load_persisted_llm_config
-from archsim.audit import (
+from archsim.api.routes.llm import load_persisted_llm_config
+from archsim.catalog import ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
+from archsim.exporters import ExportFormat, export_extension, write_events_stream
+from archsim.llm.client import LLMError
+from archsim.models import ActorCategory, ArchitectureSpec, ScaleConfig, ScalePreset, VolumeProfile
+from archsim.parsers import InputFormat, parse_architecture_path, parse_architecture_text
+from archsim.predictor import predict_actors
+from archsim.security.audit import (
     FailOnLevel,
     format_audit_markdown,
     format_audit_sarif,
     run_architecture_audit,
 )
-from archsim.catalog import ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
-from archsim.exporters import ExportFormat, export_extension, write_events_stream
-from archsim.llm import LLMError
-from archsim.models import ActorCategory, ArchitectureSpec, ScaleConfig, ScalePreset, VolumeProfile
-from archsim.parsers import InputFormat, parse_architecture_path, parse_architecture_text
-from archsim.predictor import predict_actors
-from archsim.rules_gen import RuleFormat, generate_detection_rules
-from archsim.simulator import stream_telemetry
-from archsim.simulator.dsl import (
-    CustomAttackScenario,
-    generate_custom_scenario_from_prompt,
-    load_custom_scenarios_path,
-)
-from archsim.sinks import (
+from archsim.security.rules_gen import RuleFormat, generate_detection_rules
+from archsim.siem.sinks import (
     OpenSearchSink,
     SinkError,
     SinkKind,
@@ -43,6 +37,12 @@ from archsim.sinks import (
     SyslogSink,
     TelemetrySink,
     replay_events,
+)
+from archsim.simulator import stream_telemetry
+from archsim.simulator.dsl import (
+    CustomAttackScenario,
+    generate_custom_scenario_from_prompt,
+    load_custom_scenarios_path,
 )
 
 app = typer.Typer(
@@ -749,7 +749,7 @@ def cmd_live(
         if sink == "preview-only":
             sink_client = MemoryRingSink(maxlen=500)
         elif sink == "wazuh-agent":
-            from archsim.wazuh_agent import WazuhAgentFleetSink, purge_wazuh_logs, reset_wazuh_manager_agents
+            from archsim.siem.wazuh_agent import WazuhAgentFleetSink, purge_wazuh_logs, reset_wazuh_manager_agents
 
             wa_host, wa_port = _parse_host_port(resolved_target, default_port=1514)
             if purge_logs:
@@ -818,7 +818,7 @@ def cmd_live(
     )
     loaded_plan = None
     if telemetry_plan_in is not None:
-        from archsim.llm_content import TelemetryPlan
+        from archsim.llm.content import TelemetryPlan
 
         try:
             loaded_plan = TelemetryPlan.model_validate_json(telemetry_plan_in.read_text(encoding="utf-8"))

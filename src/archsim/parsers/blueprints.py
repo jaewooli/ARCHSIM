@@ -12,7 +12,7 @@ from archsim.models import (
     NetworkZone,
 )
 from archsim.parsers.base import enrich_architecture
-from archsim.verifier import repair_topology_deterministic
+from archsim.security.verifier import repair_topology_deterministic
 
 TOPOLOGY_BLUEPRINTS: dict[str, dict[str, Any]] = {
     "aws_eks_saas": {

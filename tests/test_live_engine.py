@@ -22,6 +22,7 @@ from archsim.models import (
     VolumeProfile,
 )
 from archsim.parsers import parse_architecture_path
+from archsim.siem.sinks import SyslogSink
 from archsim.simulator.live_engine import (
     LIVE_MANAGER,
     ActiveResponseState,
@@ -29,7 +30,6 @@ from archsim.simulator.live_engine import (
     MemoryRingSink,
     build_wazuh_setup_snippet,
 )
-from archsim.sinks import SyslogSink
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -259,7 +259,7 @@ def test_live_api_lifecycle_and_cli_preview() -> None:
 def test_audit_regressions_guardrail_idempotency_stripped_lock_and_error_clear() -> None:
     from datetime import datetime, timezone
 
-    from archsim.guardrails import sanitize_actor_identity, sanitize_event_details
+    from archsim.llm.guardrails import sanitize_actor_identity, sanitize_event_details
     from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
 
     once = sanitize_event_details({"pivot_from_actor_id": "external_attacker_0001"}, True)
@@ -538,7 +538,7 @@ def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
 
 
 def test_live_reuses_telemetry_plan_and_runs_episodes_and_gray_area() -> None:
-    from archsim.llm_content import build_fallback_telemetry_plan
+    from archsim.llm.content import build_fallback_telemetry_plan
 
     spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
     custom_plan = build_fallback_telemetry_plan(spec)

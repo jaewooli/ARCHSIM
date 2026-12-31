@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from archsim.exporters import event_to_record, export_events
-from archsim.llm_content import generate_telemetry_plan
+from archsim.llm.content import generate_telemetry_plan
 from archsim.models import (
     ActorCategory,
     ActorNature,

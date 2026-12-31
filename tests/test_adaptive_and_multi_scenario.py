@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi.testclient import TestClient
 
 from archsim.exporters import export_events
-from archsim.guardrails import has_leak_marker
+from archsim.llm.guardrails import has_leak_marker
 from archsim.models import (
     ActorCategory,
     ActorNature,

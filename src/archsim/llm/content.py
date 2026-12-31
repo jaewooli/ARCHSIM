@@ -6,8 +6,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
-from archsim.guardrails import ANON_FORBIDDEN_PATH_TOKENS, has_leak_marker
-from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.client import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.guardrails import ANON_FORBIDDEN_PATH_TOKENS, has_leak_marker
 from archsim.models import ArchitectureSpec, AssetType, InfraComponent
 from archsim.simulator.episodes import EpisodeTemplate, build_fallback_episodes, sanitize_episodes
 

@@ -9,7 +9,7 @@ import pytest
 
 from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.syslog_cef import to_syslog_line
-from archsim.llm import LLMError
+from archsim.llm.client import LLMError
 from archsim.models import ActorCategory, LogSourceType, ScaleConfig, ScalePreset
 from archsim.parsers import parse_architecture_path, parse_architecture_text
 from archsim.simulator import simulate_telemetry

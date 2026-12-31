@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from archsim.api.app import app
 from archsim.api.simulation_helpers import build_simulation_campaigns
-from archsim.llm_content import generate_telemetry_plan
+from archsim.llm.content import generate_telemetry_plan
 from archsim.models import (
     ActorCategory,
     ActorNature,
@@ -25,11 +25,11 @@ from archsim.models import (
 from archsim.parsers import parse_architecture_text
 from archsim.parsers.base import enrich_architecture
 from archsim.parsers.natural_language import _parse_natural_language_rules
+from archsim.security.verifier import verify_custom_scenario
 from archsim.simulator.context import TopologyContext
 from archsim.simulator.dsl import CustomAttackScenario, CustomScenarioStep, _build_llm_scenario_context
 from archsim.simulator.threats.external_chains import run_external_chain
 from archsim.simulator.threats.graph_path import find_attack_paths
-from archsim.verifier import verify_custom_scenario
 
 
 def _load_enterprise_spec() -> ArchitectureSpec:

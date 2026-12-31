@@ -12,13 +12,13 @@ from datetime import datetime, timedelta, timezone
 from typing import TYPE_CHECKING, Any, Literal
 
 from archsim.catalog import ATTACK_SCENARIOS
-from archsim.guardrails import (
+from archsim.llm.content import DomainContext, TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
+from archsim.llm.guardrails import (
     sanitize_actor_category,
     sanitize_actor_identity,
     sanitize_correlation_id,
     sanitize_event_details,
 )
-from archsim.llm_content import DomainContext, TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import (
     ActorCategory,
     ActorNature,
@@ -33,6 +33,7 @@ from archsim.models import (
     Severity,
     VolumeProfile,
 )
+from archsim.siem.sinks import SinkError, TelemetrySink
 from archsim.simulator import _apply_defense_outcome, _prepare_simulation_context
 from archsim.simulator.adaptive import apply_adaptive_evasion
 from archsim.simulator.baseline import generate_baseline_event, select_weighted_log_source
@@ -46,7 +47,6 @@ from archsim.simulator.world_state import (
     attach_session_fingerprints,
     iter_world_state_ripple_events,
 )
-from archsim.sinks import SinkError, TelemetrySink
 
 if TYPE_CHECKING:
     from archsim.simulator.context import TopologyContext
@@ -482,7 +482,7 @@ class LiveSessionManager:
             custom_scenarios=custom_scenarios,
         )
 
-        from archsim.wazuh_agent import classify_wazuh_collection_role
+        from archsim.siem.wazuh_agent import classify_wazuh_collection_role
 
         has_actor_endpoints = any(a.endpoint is not None for a in pred.actors)
         ports_by_comp: dict[str, set[int]] = {}

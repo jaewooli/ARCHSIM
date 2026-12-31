@@ -14,11 +14,12 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from archsim import __version__
-from archsim.api.live_routes import router as live_router
-from archsim.api.llm_routes import load_persisted_llm_config, redact_url_for_health
-from archsim.api.llm_routes import router as llm_router
-from archsim.api.refine_routes import router as refine_router
-from archsim.api.replay_routes import router as replay_router
+from archsim.api.routes.live import router as live_router
+from archsim.api.routes.llm import load_persisted_llm_config, redact_url_for_health
+from archsim.api.routes.llm import router as llm_router
+from archsim.api.routes.refine import router as refine_router
+from archsim.api.routes.replay import router as replay_router
+from archsim.api.routes.workspace import router as workspace_router
 from archsim.api.security import (
     API_RATE_LIMITER,
     apply_security_headers,
@@ -30,12 +31,10 @@ from archsim.api.simulation_helpers import (
     build_simulation_campaigns,
     compute_fleet_sizing,
 )
-from archsim.api.workspace_routes import router as workspace_router
 from archsim.catalog import ACTOR_DISPLAY_NAMES, ASSET_CATALOG, ATTACK_SCENARIOS, SCALE_PRESET_TOTALS
-from archsim.cti_analyzer import analyze_cti_text
 from archsim.exporters import ExportFormat, event_to_record, export_events, iter_export_lines
-from archsim.llm import LLMConfig, LLMError
-from archsim.llm_content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
+from archsim.llm.client import LLMConfig, LLMError
+from archsim.llm.content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import ArchitectureSpec, AssetType, NetworkZone, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
@@ -47,8 +46,16 @@ from archsim.parsers.natural_language import (
     merge_missing_blueprint_anchors,
 )
 from archsim.predictor import predict_actors
-from archsim.rules_gen import evaluate_scenario_detection_coverage
-from archsim.scoring import apply_llm_judge_to_scores, score_scenario_candidate, score_simulation_candidate
+from archsim.security.cti_analyzer import analyze_cti_text
+from archsim.security.rules_gen import evaluate_scenario_detection_coverage
+from archsim.security.scoring import apply_llm_judge_to_scores, score_scenario_candidate, score_simulation_candidate
+from archsim.security.threat_model import (
+    analyze_scenario_threat_frameworks,
+    analyze_topology_threat_model,
+    build_attack_tree,
+    simulate_attack_defense_what_if,
+)
+from archsim.security.verifier import VerificationReport, verify_attack_events, verify_custom_scenario, verify_topology
 from archsim.simulator import stream_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
@@ -57,13 +64,6 @@ from archsim.simulator.dsl import (
     generate_scenarios_best_of_n,
     load_custom_scenarios_yaml,
 )
-from archsim.threat_model import (
-    analyze_scenario_threat_frameworks,
-    analyze_topology_threat_model,
-    build_attack_tree,
-    simulate_attack_defense_what_if,
-)
-from archsim.verifier import VerificationReport, verify_attack_events, verify_custom_scenario, verify_topology
 
 app = FastAPI(
     title="archsim — Infrastructure Security Actor & Telemetry Engine",
@@ -630,7 +630,7 @@ def api_topology_attack_paths(req: TopologyReviewRequest) -> dict[str, Any]:
 @app.post("/api/v1/topology/review")
 def api_review_topology(req: TopologyReviewRequest) -> dict[str, Any]:
     """Run deterministic T-INV verification plus an optional LLM security-architecture review."""
-    from archsim.llm import OpenAICompatibleLLMClient
+    from archsim.llm.client import OpenAICompatibleLLMClient
 
     if req.architecture is not None:
         spec = enrich_architecture(req.architecture.model_copy(deep=True))

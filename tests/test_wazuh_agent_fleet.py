@@ -19,10 +19,10 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.x509.oid import NameOID
 from fastapi.testclient import TestClient
 
-from archsim.guardrails import has_leak_marker
+from archsim.llm.guardrails import has_leak_marker
 from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
-from archsim.sinks import SinkError
-from archsim.wazuh_agent import (
+from archsim.siem.sinks import SinkError
+from archsim.siem.wazuh_agent import (
     WazuhAgentCredentials,
     WazuhAgentFleetSink,
     WazuhKeyStore,
@@ -428,7 +428,7 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
     from typer.testing import CliRunner
 
     from archsim.cli import app as cli_app
-    from archsim.wazuh_agent import VirtualWazuhAgent
+    from archsim.siem.wazuh_agent import VirtualWazuhAgent
 
     cert_path, key_path = _write_self_signed_cert(tmp_path)
     monkeypatch.setenv("ARCHSIM_WAZUH_KEYSTORE_DIR", str(tmp_path / "cli_ks"))
@@ -649,7 +649,7 @@ def test_wazuh_chaos_split_tls_reconnect_partial_cleanup_udp_stress_and_cli(
 
 
 def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path: Path) -> None:
-    from archsim.wazuh_agent import COLLECTOR_AGENT_NAME, classify_wazuh_collection_role
+    from archsim.siem.wazuh_agent import COLLECTOR_AGENT_NAME, classify_wazuh_collection_role
 
     assert classify_wazuh_collection_role("siem") == "siem_manager"
     assert classify_wazuh_collection_role("endpoint:windows") == "wazuh_agent"
@@ -780,7 +780,7 @@ def test_realistic_wazuh_collection_roles_collector_and_all_assets_mode(tmp_path
 def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import httpx
 
-    from archsim.wazuh_agent import (
+    from archsim.siem.wazuh_agent import (
         classify_wazuh_collection_role,
         get_wazuh_storage_stats,
         purge_wazuh_logs,
@@ -874,7 +874,7 @@ def test_managed_paas_agentless_and_wazuh_reset_storage_purge(tmp_path: Path, mo
 
 
 def test_wazuh_modules_syscollector_sca_fim_schemas() -> None:
-    from archsim.wazuh_modules import (
+    from archsim.siem.wazuh_modules import (
         build_fim_event_from_security_event,
         build_fim_scan_messages,
         build_sca_messages,
@@ -1270,7 +1270,7 @@ def test_enroll_agent_authd_formats_duplicate_error_cleanly(tmp_path: Path) -> N
 def test_wazuh_gap5_os_profiles_deltas_vuln_baseline_and_rule_100518() -> None:
     import xml.etree.ElementTree as ET
 
-    from archsim.wazuh_modules import (
+    from archsim.siem.wazuh_modules import (
         CVE_PACKAGE_MAP,
         build_sca_messages,
         build_syscollector_delta_from_security_event,

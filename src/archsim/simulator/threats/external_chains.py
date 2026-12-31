@@ -19,7 +19,7 @@ from archsim.simulator.threats.common import (
 )
 
 if TYPE_CHECKING:
-    from archsim.llm_content import DomainContext, TelemetryPlan
+    from archsim.llm.content import DomainContext, TelemetryPlan
 
 
 def run_external_chain(
@@ -34,7 +34,7 @@ def run_external_chain(
     events: list[SecurityEvent],
     _next_step: Callable[[], int],
 ) -> bool:
-    from archsim.llm_content import ComponentTelemetrySpec
+    from archsim.llm.content import ComponentTelemetrySpec
     if scenario == "web_exploit_and_bruteforce":
         sqli_raw = rng.choice(plan.attack_payloads.sqli_uris) if plan.attack_payloads.sqli_uris else "/api/v1/login?user=admin' UNION SELECT username,password_hash FROM users--"
         if "?" in sqli_raw:

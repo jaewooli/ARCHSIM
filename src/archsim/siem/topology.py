@@ -7,7 +7,7 @@ from typing import Any
 from archsim.catalog import ASSET_CATALOG
 from archsim.models import ArchitectureSpec, AssetType, InfraComponent, InfraEdge, NetworkZone
 from archsim.parsers.base import enrich_architecture
-from archsim.wazuh_agent import classify_wazuh_collection_role
+from archsim.siem.wazuh_agent import classify_wazuh_collection_role
 
 
 def build_siem_deployment_plan(

@@ -9,8 +9,8 @@ from fastapi.testclient import TestClient
 from archsim.api.app import app
 from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.syslog_cef import to_syslog_line
-from archsim.llm import LLMError
-from archsim.llm_content import build_fallback_telemetry_plan, generate_telemetry_plan
+from archsim.llm.client import LLMError
+from archsim.llm.content import build_fallback_telemetry_plan, generate_telemetry_plan
 from archsim.models import ActorCategory, LogSourceType, ScaleConfig, ScalePreset
 from archsim.parsers import parse_architecture_text
 from archsim.simulator import simulate_telemetry
@@ -320,7 +320,7 @@ def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
     from fastapi.testclient import TestClient
 
     from archsim.api.app import app
-    from archsim.llm_content import _sanitize_cloud_ops, _sanitize_process_tuples, summarize_telemetry_plan
+    from archsim.llm.content import _sanitize_cloud_ops, _sanitize_process_tuples, summarize_telemetry_plan
 
     clean_win = _sanitize_process_tuples(
         [
@@ -372,5 +372,5 @@ def test_telemetry_plan_processes_cloud_ops_sanitization_and_api() -> None:
     assert body["summary"]["attack_payload_count"] > 0
     assert "telemetry_plan" in body
     assert summarize_telemetry_plan(
-        __import__("archsim.llm_content", fromlist=["TelemetryPlan"]).TelemetryPlan.model_validate(body["telemetry_plan"])
+        __import__("archsim.llm.content", fromlist=["TelemetryPlan"]).TelemetryPlan.model_validate(body["telemetry_plan"])
     )["component_count"] == body["summary"]["component_count"]

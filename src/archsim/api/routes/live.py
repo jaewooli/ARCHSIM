@@ -6,20 +6,14 @@ import yaml
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
-from archsim.api.replay_routes import _resolve_replay_spec, _scrub_secret, _validate_sink_url
+from archsim.api.routes.replay import _resolve_replay_spec, _scrub_secret, _validate_sink_url
 from archsim.exporters import ExportFormat
-from archsim.llm import LLMError
-from archsim.llm_content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
+from archsim.llm.client import LLMError
+from archsim.llm.content import TelemetryPlan, generate_telemetry_plan, summarize_telemetry_plan
 from archsim.models import ArchitectureSpec, ScaleConfig
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
-from archsim.simulator.dsl import CustomAttackScenario, load_custom_scenarios_yaml
-from archsim.simulator.live_engine import (
-    LIVE_MANAGER,
-    ActiveResponseActionType,
-    MemoryRingSink,
-)
-from archsim.sinks import (
+from archsim.siem.sinks import (
     OpenSearchSink,
     SinkError,
     SplunkHECSink,
@@ -27,13 +21,19 @@ from archsim.sinks import (
     SyslogSink,
     TelemetrySink,
 )
-from archsim.wazuh_agent import (
+from archsim.siem.wazuh_agent import (
     WazuhAgentFleetSink,
     WazuhAgentScope,
     get_wazuh_storage_stats,
     probe_wazuh_connection,
     purge_wazuh_logs,
     reset_wazuh_manager_agents,
+)
+from archsim.simulator.dsl import CustomAttackScenario, load_custom_scenarios_yaml
+from archsim.simulator.live_engine import (
+    LIVE_MANAGER,
+    ActiveResponseActionType,
+    MemoryRingSink,
 )
 
 router = APIRouter(tags=["live"])
@@ -153,7 +153,7 @@ def _resolve_live_spec(req: LiveStartRequest) -> ArchitectureSpec:
             raise HTTPException(status_code=502, detail=str(exc)) from exc
         except (ValueError, yaml.YAMLError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
-    from archsim.api.replay_routes import ReplayRequest
+    from archsim.api.routes.replay import ReplayRequest
 
     return _resolve_replay_spec(ReplayRequest())
 
@@ -350,7 +350,7 @@ def api_live_wazuh_cleanup(req: WazuhCleanupRequest) -> dict[str, Any]:
                 timeout=req.timeout_seconds,
             )
         elif req.clear_local_keystore and not req.reset_agents:
-            from archsim.wazuh_agent import WazuhKeyStore
+            from archsim.siem.wazuh_agent import WazuhKeyStore
 
             cleared = WazuhKeyStore(req.host.strip(), req.auth_port).clear()
             result["logs"] = {"ok": True, "cleared_keystore": cleared, "deleted_patterns": [], "freed_mb_estimate": 0.0}
@@ -495,7 +495,7 @@ def api_generate_telemetry_plan(req: TelemetryPlanGenerateRequest) -> dict[str, 
         except (ValueError, yaml.YAMLError) as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
     else:
-        from archsim.api.replay_routes import ReplayRequest
+        from archsim.api.routes.replay import ReplayRequest
         spec = _resolve_replay_spec(ReplayRequest())
     try:
         plan = generate_telemetry_plan(
@@ -652,7 +652,7 @@ class LiveSiemPlanRequest(BaseModel):
 @router.post("/api/v1/live/siem-plan")
 def api_live_siem_plan(req: LiveSiemPlanRequest) -> dict[str, Any]:
     """Return SIEM server placement, rationale, and per-zone firewall/collection policies."""
-    from archsim.siem_topology import build_siem_deployment_plan
+    from archsim.siem.topology import build_siem_deployment_plan
 
     if req.architecture is not None:
         spec = enrich_architecture(req.architecture.model_copy(deep=True))
@@ -674,8 +674,8 @@ def api_live_siem_plan(req: LiveSiemPlanRequest) -> dict[str, Any]:
 @router.post("/api/v1/live/siem-provision")
 def api_live_siem_provision(req: LiveSiemPlanRequest) -> dict[str, Any]:
     """Auto-add a restricted management-zone SIEM server and collection edges to the topology."""
-    from archsim.api.refine_routes import _serialize_architecture_yaml
-    from archsim.siem_topology import build_siem_deployment_plan, ensure_siem_in_topology
+    from archsim.api.routes.refine import _serialize_architecture_yaml
+    from archsim.siem.topology import build_siem_deployment_plan, ensure_siem_in_topology
 
     if req.architecture is not None:
         spec = enrich_architecture(req.architecture.model_copy(deep=True))

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from archsim.llm import clear_runtime_llm_config
+from archsim.llm.client import clear_runtime_llm_config
 
 
 @pytest.fixture(autouse=True)

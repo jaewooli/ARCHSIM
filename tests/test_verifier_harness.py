@@ -22,17 +22,17 @@ from archsim.models import (
 )
 from archsim.parsers import parse_architecture_text
 from archsim.parsers.natural_language import generate_topology_with_harness
+from archsim.security.verifier import (
+    repair_topology_deterministic,
+    verify_attack_events,
+    verify_custom_scenario,
+    verify_topology,
+)
 from archsim.simulator import simulate_telemetry
 from archsim.simulator.dsl import (
     CustomAttackScenario,
     CustomScenarioStep,
     generate_scenario_with_harness,
-)
-from archsim.verifier import (
-    repair_topology_deterministic,
-    verify_attack_events,
-    verify_custom_scenario,
-    verify_topology,
 )
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
@@ -392,9 +392,9 @@ def test_all_builtin_scenarios_and_api_endpoints_verify_cleanly():
 def test_same_node_stalling_rejected_and_penalized():
     """S-INV-6 rejects 3+ consecutive steps stalled on one component, and 5-axis rubric penalizes stalling."""
     from archsim.models import ActorCategory, LogSourceType, Severity
-    from archsim.scoring import score_scenario_candidate
+    from archsim.security.scoring import score_scenario_candidate
+    from archsim.security.verifier import VerificationReport, verify_custom_scenario
     from archsim.simulator.dsl import CustomAttackScenario, CustomScenarioStep
-    from archsim.verifier import VerificationReport, verify_custom_scenario
 
     spec = _base_enterprise_spec()
     stalled = CustomAttackScenario(

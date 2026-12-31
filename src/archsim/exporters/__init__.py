@@ -29,7 +29,7 @@ from archsim.exporters.siem_native import (
     to_windows_event_record,
 )
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     sanitize_actor_category,
     sanitize_actor_identity,
     sanitize_correlation_id,

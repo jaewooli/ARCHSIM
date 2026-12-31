@@ -25,7 +25,7 @@ from archsim.simulator.threats.common import (
 )
 
 if TYPE_CHECKING:
-    from archsim.llm_content import DomainContext, TelemetryPlan
+    from archsim.llm.content import DomainContext, TelemetryPlan
 
 
 def run_internal_chain(
@@ -40,7 +40,7 @@ def run_internal_chain(
     events: list[SecurityEvent],
     _next_step: Callable[[], int],
 ) -> bool:
-    from archsim.llm_content import ComponentTelemetrySpec
+    from archsim.llm.content import ComponentTelemetrySpec
     if scenario == "phishing_edr_c2":
         c2_pool = plan.attack_payloads.c2_domains or ["cdn-telemetry-sync.xyz", "update-auth-cloud.top", "ms-office-cdn.cc"]
         c2_domain = rng.choice(c2_pool)

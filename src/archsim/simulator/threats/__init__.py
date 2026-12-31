@@ -24,7 +24,7 @@ __all__ = [
 ]
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
     from archsim.simulator.dsl import CustomAttackScenario
 
 
@@ -37,7 +37,7 @@ def generate_threat_chain(
     telemetry_plan: TelemetryPlan | None = None,
     custom_scenarios: Mapping[str, CustomAttackScenario] | None = None,
 ) -> list[SecurityEvent]:
-    from archsim.llm_content import ComponentTelemetrySpec, build_fallback_telemetry_plan
+    from archsim.llm.content import ComponentTelemetrySpec, build_fallback_telemetry_plan
 
     plan = telemetry_plan or build_fallback_telemetry_plan(spec)
     domain = plan.domain

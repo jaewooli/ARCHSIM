@@ -37,15 +37,15 @@ from archsim.exporters.siem_native import (
     to_nginx_line,
     to_windows_event_record,
 )
-from archsim.guardrails import (
+from archsim.llm.guardrails import (
     sanitize_actor_category,
     sanitize_actor_identity,
     sanitize_correlation_id,
     sanitize_event_details,
 )
 from archsim.models import LogSourceType, SecurityEvent, Severity
-from archsim.sinks import SinkError, TelemetrySink
-from archsim.wazuh_modules import (
+from archsim.siem.sinks import SinkError, TelemetrySink
+from archsim.siem.wazuh_modules import (
     build_fim_event_from_security_event,
     build_fim_scan_messages,
     build_sca_messages,
@@ -465,22 +465,22 @@ def build_agent_keepalive_msg(creds: WazuhAgentCredentials, agent_version: str =
     return _CONTROL_HEADER + body
 
 
-from archsim.wazuh_admin import (  # noqa: E402
+from archsim.siem.wazuh_admin import (  # noqa: E402
     _default_keystore_dir as _default_keystore_dir,
 )
-from archsim.wazuh_admin import (  # noqa: E402
+from archsim.siem.wazuh_admin import (  # noqa: E402
     _local_keystore_usage as _local_keystore_usage,
 )
-from archsim.wazuh_admin import (  # noqa: E402
+from archsim.siem.wazuh_admin import (  # noqa: E402
     get_wazuh_storage_stats as get_wazuh_storage_stats,
 )
-from archsim.wazuh_admin import (  # noqa: E402
+from archsim.siem.wazuh_admin import (  # noqa: E402
     probe_wazuh_connection as probe_wazuh_connection,
 )
-from archsim.wazuh_admin import (  # noqa: E402
+from archsim.siem.wazuh_admin import (  # noqa: E402
     purge_wazuh_logs as purge_wazuh_logs,
 )
-from archsim.wazuh_admin import (  # noqa: E402
+from archsim.siem.wazuh_admin import (  # noqa: E402
     reset_wazuh_manager_agents as reset_wazuh_manager_agents,
 )
 

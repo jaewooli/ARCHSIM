@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from archsim.api.app import app
-from archsim.llm import LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.client import LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import AssetType
 from archsim.parsers import parse_architecture_text
 from archsim.parsers.natural_language import parse_natural_language
@@ -277,7 +277,7 @@ def test_api_health_llm_status_and_strict_llm(monkeypatch: pytest.MonkeyPatch):
 
 
 def test_attack_payload_presets_vary_by_industry():
-    from archsim.llm_content import build_fallback_telemetry_plan
+    from archsim.llm.content import build_fallback_telemetry_plan
     from archsim.parsers.natural_language import parse_natural_language
 
     fin_spec = parse_natural_language(
@@ -304,7 +304,7 @@ def test_llm_attack_payloads_propagate_into_threat_events():
     import random
     from datetime import datetime, timezone
 
-    from archsim.llm_content import generate_telemetry_plan
+    from archsim.llm.content import generate_telemetry_plan
     from archsim.models import ActorCategory, ActorNature, BehaviorProfile, MockActor
     from archsim.parsers.natural_language import parse_natural_language
     from archsim.simulator.context import TopologyContext
@@ -501,7 +501,7 @@ def test_posture_caps_and_blueprint_anchor_merging():
     """Verify vulnerable_lab caps LLM spam to <=6, hardened clears to 0, and blueprint anchors merge missing assets."""
     from archsim.models import ArchitectureSpec, AssetType, InfraComponent, NetworkZone
     from archsim.parsers.natural_language import apply_security_posture, merge_missing_blueprint_anchors
-    from archsim.verifier import verify_topology
+    from archsim.security.verifier import verify_topology
 
     spam_comps = [
         InfraComponent(

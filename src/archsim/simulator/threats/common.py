@@ -17,7 +17,7 @@ from archsim.simulator.baseline import _endpoint_meta
 from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
     from archsim.models import InfraComponent
 
 _PHISH_SUBJECTS_BY_INDUSTRY: dict[str, str] = {
@@ -66,7 +66,7 @@ def _build_probe_by_kind(
     corp_domain: str,
     plan: TelemetryPlan,
 ) -> SecurityEvent | None:
-    from archsim.llm_content import ComponentTelemetrySpec
+    from archsim.llm.content import ComponentTelemetrySpec
 
     if kind == "http" and topo.has_any_log_source(LogSourceType.HTTP_ACCESS):
         method, path, status = rng.choice(_BLIND_HTTP_PROBES)

@@ -7,11 +7,6 @@ from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
 from archsim.api.app import app
-from archsim.audit import (
-    format_audit_markdown,
-    format_audit_sarif,
-    run_architecture_audit,
-)
 from archsim.cli import app as cli_app
 from archsim.models import (
     ArchitectureSpec,
@@ -20,6 +15,11 @@ from archsim.models import (
     InfraEdge,
     LogSourceType,
     NetworkZone,
+)
+from archsim.security.audit import (
+    format_audit_markdown,
+    format_audit_sarif,
+    run_architecture_audit,
 )
 
 

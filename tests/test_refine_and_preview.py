@@ -8,12 +8,12 @@ import pytest
 import yaml
 from fastapi.testclient import TestClient
 
-from archsim.guardrails import has_leak_marker
-from archsim.llm import LLMConfig, LLMError
+from archsim.llm.client import LLMConfig, LLMError
+from archsim.llm.guardrails import has_leak_marker
 from archsim.simulator.dsl import load_custom_scenarios_yaml
 
 app_mod = importlib.import_module("archsim.api.app")
-refine_mod = importlib.import_module("archsim.api.refine_routes")
+refine_mod = importlib.import_module("archsim.api.routes.refine")
 
 BASE_TOPO = """\
 name: FintechDemo
@@ -561,7 +561,7 @@ def test_topology_refine_posture_and_scenario_refine_verification_payload():
 
 
 def test_bundle_ab_strict_llm_posture_and_yaml_compile_verify(monkeypatch):
-    from archsim.llm import LLMConfig
+    from archsim.llm.client import LLMConfig
     from archsim.parsers.natural_language import _parse_natural_language_rules, apply_security_posture
     from archsim.simulator.dsl import _summarize_security_posture_controls
 

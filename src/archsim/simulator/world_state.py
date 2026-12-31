@@ -21,7 +21,7 @@ from archsim.models import (
 from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
 
 _BROWSER_JA3_POOL: tuple[str, ...] = (
     "cd08e31494f9531f560d64c695473da9",

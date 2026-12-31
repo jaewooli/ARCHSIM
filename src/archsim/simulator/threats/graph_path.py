@@ -20,7 +20,7 @@ from archsim.simulator.context import TopologyContext
 from archsim.simulator.threats.common import _make_event
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
 
 _PERIMETER_ENTRY_TYPES: frozenset[AssetType] = frozenset(
     {

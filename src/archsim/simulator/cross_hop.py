@@ -18,7 +18,7 @@ from archsim.simulator.baseline import generate_baseline_event
 from archsim.simulator.context import TopologyContext
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
 
 _INGRESS_PROXY_TYPES: frozenset[AssetType] = frozenset(
     {

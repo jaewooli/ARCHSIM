@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from archsim.api.app import app
 from archsim.cli import app as cli_app
 from archsim.parsers import parse_architecture_path
-from archsim.rules_gen import generate_detection_rules
+from archsim.security.rules_gen import generate_detection_rules
 from archsim.simulator.dsl import load_custom_scenarios_yaml
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"

@@ -4,8 +4,8 @@ import json
 import re
 from typing import Any
 
-from archsim.guardrails import has_leak_marker
-from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.client import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.guardrails import has_leak_marker
 from archsim.models import ArchitectureSpec, AssetType
 from archsim.simulator.context import TopologyContext
 from archsim.simulator.threats.graph_path import find_attack_paths

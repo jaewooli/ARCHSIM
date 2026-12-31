@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 import yaml
 
-from archsim.llm import LLMClient
+from archsim.llm.client import LLMClient
 from archsim.models import ArchitectureSpec
 from archsim.parsers.docker_compose import is_docker_compose_dict, parse_docker_compose_text
 from archsim.parsers.kubernetes import parse_kubernetes_text

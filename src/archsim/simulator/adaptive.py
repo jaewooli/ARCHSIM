@@ -22,7 +22,7 @@ from archsim.simulator.context import TopologyContext
 from archsim.simulator.world_state import attach_session_fingerprints
 
 if TYPE_CHECKING:
-    from archsim.llm_content import TelemetryPlan
+    from archsim.llm.content import TelemetryPlan
 
 _STAGE1_PIVOT_CATEGORIES: frozenset[ActorCategory] = frozenset(
     {
@@ -172,7 +172,7 @@ def apply_adaptive_evasion(
         details["cache_engine"] = "redis"
         details["redis_command"] = "GET session:admin"
 
-    from archsim.verifier import CREDENTIAL_TECHNIQUE_PREFIXES
+    from archsim.security.verifier import CREDENTIAL_TECHNIQUE_PREFIXES
 
     blocked_tactic = str(blocked_ev.labels.get("mitre_tactic") or "")
     blocked_tech = str(blocked_ev.labels.get("mitre_technique") or "")
@@ -280,7 +280,7 @@ class CrossActorPivotTracker:
             return
         if ev.actor_category not in _STAGE1_PIVOT_CATEGORIES:
             return
-        from archsim.verifier import CREDENTIAL_TECHNIQUE_PREFIXES
+        from archsim.security.verifier import CREDENTIAL_TECHNIQUE_PREFIXES
 
         tactic = str(ev.labels.get("mitre_tactic") or "")
         tech = str(ev.labels.get("mitre_technique") or "")

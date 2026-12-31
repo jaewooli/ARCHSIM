@@ -26,14 +26,14 @@ from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.syslog_cef import to_cef_line, to_syslog_line
 from archsim.models import ActorCategory, LogSourceType, ScaleConfig, ScalePreset, SecurityEvent, Severity
 from archsim.parsers import parse_architecture_path
-from archsim.simulator import simulate_telemetry, stream_telemetry
-from archsim.sinks import (
+from archsim.siem.sinks import (
     OpenSearchSink,
     SinkError,
     SplunkHECSink,
     SyslogSink,
     replay_events,
 )
+from archsim.simulator import simulate_telemetry, stream_telemetry
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 _FIXED_TIME = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)

@@ -11,13 +11,14 @@ import typer
 from fastapi.testclient import TestClient
 from typer.testing import CliRunner
 
-from archsim.api import llm_routes, replay_routes
 from archsim.api.app import app
+from archsim.api.routes import llm as llm_routes
+from archsim.api.routes import replay as replay_routes
 from archsim.cli import _build_sink, _parse_host_port, _parse_overrides
 from archsim.cli import app as cli_app
-from archsim.llm import LLMConfig, clear_runtime_llm_config
+from archsim.llm.client import LLMConfig, clear_runtime_llm_config
 from archsim.models import ActorCategory, AssetType, InfraComponent, LogSourceType, NetworkZone
-from archsim.sinks import OpenSearchSink, SinkError, SplunkHECSink, SyslogSink
+from archsim.siem.sinks import OpenSearchSink, SinkError, SplunkHECSink, SyslogSink
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 
@@ -503,7 +504,7 @@ def test_cli_commands_stdin_catalog_predict_and_errors() -> None:
 
 
 def test_app_topology_review_rule_and_llm_paths(monkeypatch: pytest.MonkeyPatch) -> None:
-    from archsim.llm import OpenAICompatibleLLMClient, set_runtime_llm_config
+    from archsim.llm.client import OpenAICompatibleLLMClient, set_runtime_llm_config
 
     client = TestClient(app)
     assert client.post("/api/v1/topology/review", json={}).status_code == 400

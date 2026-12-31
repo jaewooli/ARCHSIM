@@ -14,7 +14,7 @@ from archsim.catalog import ATTACK_SCENARIOS
 from archsim.cli import app as cli_app
 from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.syslog_cef import to_syslog_line
-from archsim.llm import LLMError
+from archsim.llm.client import LLMError
 from archsim.models import (
     ArchitectureSpec,
     AssetType,
@@ -629,7 +629,7 @@ def test_bundle_ab_teamtnt_supply_chain_runtime_and_negation() -> None:
     from datetime import datetime, timezone
 
     from archsim.exporters.siem_native import to_windows_event_record
-    from archsim.guardrails import sanitize_event_details
+    from archsim.llm.guardrails import sanitize_event_details
     from archsim.models import (
         ActorCategory,
         ActorNature,
@@ -647,6 +647,8 @@ def test_bundle_ab_teamtnt_supply_chain_runtime_and_negation() -> None:
         _parse_natural_language_rules,
         parse_topology_dict,
     )
+    from archsim.security.threat_model import analyze_topology_threat_model
+    from archsim.security.verifier import extract_excluded_asset_types, verify_custom_scenario, verify_topology
     from archsim.simulator.dsl import (
         CustomAttackScenario,
         CustomScenarioStep,
@@ -655,8 +657,6 @@ def test_bundle_ab_teamtnt_supply_chain_runtime_and_negation() -> None:
         build_threat_group_scenario,
     )
     from archsim.simulator.threats import generate_threat_chain
-    from archsim.threat_model import analyze_topology_threat_model
-    from archsim.verifier import extract_excluded_asset_types, verify_custom_scenario, verify_topology
 
     def _bp_spec(key: str):
         bp = TOPOLOGY_BLUEPRINTS[key]
@@ -819,12 +819,12 @@ def test_all_blueprints_threat_groups_and_best_of_n_yaml_roundtrip() -> None:
         _parse_natural_language_rules,
         apply_topology_generation_options,
     )
+    from archsim.security.verifier import verify_custom_scenario
     from archsim.simulator.dsl import (
         build_threat_group_scenario,
         generate_scenarios_best_of_n,
         load_custom_scenarios_yaml,
     )
-    from archsim.verifier import verify_custom_scenario
 
     base = _parse_natural_language_rules("aws eks")
     for bp_key in TOPOLOGY_BLUEPRINTS:

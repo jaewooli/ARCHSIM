@@ -9,17 +9,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from archsim.exporters import ExportFormat
-from archsim.llm import LLMError
+from archsim.llm.client import LLMError
 from archsim.models import ArchitectureSpec, ScaleConfig, SecurityEvent
 from archsim.parsers import InputFormat, parse_architecture_text
 from archsim.parsers.base import enrich_architecture
-from archsim.simulator import stream_telemetry
-from archsim.simulator.dsl import (
-    CustomAttackScenario,
-    generate_custom_scenario_from_prompt,
-    load_custom_scenarios_yaml,
-)
-from archsim.sinks import (
+from archsim.siem.sinks import (
     OpenSearchSink,
     SinkError,
     SinkKind,
@@ -28,6 +22,12 @@ from archsim.sinks import (
     SyslogSink,
     TelemetrySink,
     replay_events,
+)
+from archsim.simulator import stream_telemetry
+from archsim.simulator.dsl import (
+    CustomAttackScenario,
+    generate_custom_scenario_from_prompt,
+    load_custom_scenarios_yaml,
 )
 
 router = APIRouter(tags=["replay"])

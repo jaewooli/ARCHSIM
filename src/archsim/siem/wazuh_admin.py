@@ -1,6 +1,6 @@
 """Wazuh Manager / Indexer HTTP Admin & Connectivity Probe Helpers.
 
-Separated from ``archsim.wazuh_agent`` to keep low-level agent protocol/fleet
+Separated from ``archsim.siem.wazuh_agent`` to keep low-level agent protocol/fleet
 transport distinct from Manager API (:55000) and Indexer (:9200) maintenance.
 """
 
@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from archsim.sinks import SinkError
+from archsim.siem.sinks import SinkError
 
 
 def probe_wazuh_connection(
@@ -27,7 +27,7 @@ def probe_wazuh_connection(
     timeout: float = 4.0,
 ) -> dict[str, Any]:
     """Probe reachability of Wazuh ``authd`` (1515/tcp TLS) and ``remoted`` (1514/tcp)."""
-    from archsim.wazuh_agent import _validate_manager_host
+    from archsim.siem.wazuh_agent import _validate_manager_host
 
     try:
         cleaned = _validate_manager_host(host)
@@ -114,7 +114,7 @@ def reset_wazuh_manager_agents(
     keystore_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Delete all agents via Wazuh Manager API, clear local keystore, and restart manager so IDs reset to 001."""
-    from archsim.wazuh_agent import WazuhKeyStore, _validate_manager_host
+    from archsim.siem.wazuh_agent import WazuhKeyStore, _validate_manager_host
 
     cleaned = _validate_manager_host(host)
     if not api_password:
@@ -223,7 +223,7 @@ def get_wazuh_storage_stats(
     keystore_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Query Wazuh Indexer ``wazuh-*`` index sizes/doc counts and local ArchSim keystore usage."""
-    from archsim.wazuh_agent import _validate_manager_host
+    from archsim.siem.wazuh_agent import _validate_manager_host
 
     cleaned = _validate_manager_host(host)
     if not indexer_password:
@@ -305,7 +305,7 @@ def purge_wazuh_logs(
     keystore_dir: Path | None = None,
 ) -> dict[str, Any]:
     """Delete safe Wazuh telemetry indices (never ``.kibana*`` or security indices) to free disk space."""
-    from archsim.wazuh_agent import WazuhKeyStore, _validate_manager_host
+    from archsim.siem.wazuh_agent import WazuhKeyStore, _validate_manager_host
 
     cleaned = _validate_manager_host(host)
     if not indexer_password:

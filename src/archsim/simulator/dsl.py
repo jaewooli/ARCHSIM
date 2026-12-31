@@ -11,7 +11,8 @@ import yaml
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
 
 from archsim.catalog import ASSET_CATALOG, AttackScenarioSpec
-from archsim.guardrails import (
+from archsim.llm.client import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
+from archsim.llm.guardrails import (
     LINUX_ONLY_MARKERS,
     MACOS_ONLY_MARKERS,
     UNIX_ONLY_MARKERS,
@@ -19,7 +20,6 @@ from archsim.guardrails import (
     has_leak_marker,
     is_valid_rfc1035_domain,
 )
-from archsim.llm import LLMClient, LLMConfig, LLMError, OpenAICompatibleLLMClient
 from archsim.models import (
     ActorCategory,
     ArchitectureSpec,
@@ -1338,9 +1338,9 @@ def _summarize_security_posture_controls(spec: ArchitectureSpec) -> list[dict[st
 
 
 def _build_llm_scenario_context(cleaned_prompt: str, spec: ArchitectureSpec) -> dict[str, Any]:
+    from archsim.security.threat_model import build_attack_tree
     from archsim.simulator.context import TopologyContext
     from archsim.simulator.threats.graph_path import find_attack_paths
-    from archsim.threat_model import build_attack_tree
 
     topo_ctx = TopologyContext(spec)
     attack_tree = build_attack_tree(spec, objective=cleaned_prompt, max_branches=5)
@@ -1448,7 +1448,7 @@ def generate_scenario_with_harness(
     raw_steps_out: list[CustomScenarioStep] | None = None,
 ) -> tuple[CustomAttackScenario, Any]:
     """Compile a CustomAttackScenario with closed-world context, formal verification & 1-shot LLM repair."""
-    from archsim.verifier import verify_custom_scenario
+    from archsim.security.verifier import verify_custom_scenario
 
     cleaned_prompt = prompt.strip()
     if not cleaned_prompt:
@@ -1598,8 +1598,8 @@ def generate_scenarios_best_of_n(
     attack_path_hops: list[str] | None = None,
 ) -> tuple[CustomAttackScenario, Any, list[dict[str, Any]]]:
     """Generate N scenario candidates (parallel for real HTTP clients), verify & score each, and pick best."""
-    from archsim.scoring import score_scenario_candidate
-    from archsim.verifier import verify_custom_scenario
+    from archsim.security.scoring import score_scenario_candidate
+    from archsim.security.verifier import verify_custom_scenario
 
     if quality_mode == "balanced":
         n = 1 if execution_mode == "atomic" else max(1, min(2, num_candidates))
@@ -1770,7 +1770,7 @@ def generate_scenarios_best_of_n(
                 )
                 _add_candidate(variant_sc, verify_custom_scenario(variant_sc, spec))
 
-    from archsim.scoring import apply_llm_judge_to_scores
+    from archsim.security.scoring import apply_llm_judge_to_scores
 
     scores_by_id = {
         sc.id: score_scenario_candidate(
