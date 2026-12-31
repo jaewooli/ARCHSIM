@@ -732,7 +732,7 @@
     });
 
     stopTopologyFlowAnimation();
-    svg.innerHTML = `${defsHtml}<g id="topo-viewport"><g id="topo-lanes">${laneParts.join('')}</g><g id="topo-edges">${edgeParts.join('')}</g><g id="topo-nodes">${nodeParts.join('')}</g><g id="topo-anim-layer"></g></g>`;
+    svg.innerHTML = `${defsHtml}<g id="topo-viewport"><g id="topo-lanes">${laneParts.join('')}</g><g id="topo-edges">${edgeParts.join('')}</g><g id="topo-nodes">${nodeParts.join('')}</g><g id="topo-planned-layer"></g><g id="topo-anim-layer"></g></g>`;
 
     state.topoEdgesMeta = pendingEdges.map((p) => ({
       srcId: p.srcId,
@@ -744,6 +744,7 @@
     }));
 
     applySelectionFocus();
+    renderPlannedPathOverlay();
 
     svg.querySelectorAll('.topo-node').forEach((el) => {
       el.addEventListener('click', (ev) => {
@@ -752,6 +753,7 @@
         const nodeId = el.getAttribute('data-node-id');
         state.selectedNodeId = state.selectedNodeId === nodeId ? null : nodeId;
         applySelectionFocus();
+    renderPlannedPathOverlay();
         renderNodeInspector();
       });
     });
@@ -762,6 +764,7 @@
         if (state.selectedNodeId) {
           state.selectedNodeId = null;
           applySelectionFocus();
+    renderPlannedPathOverlay();
           renderNodeInspector();
         }
       }
@@ -1496,6 +1499,7 @@
           inspFilterSubnet = '';
           inspFilterGroup = '';
           applySelectionFocus();
+    renderPlannedPathOverlay();
           renderNodeInspector();
         }
       });
@@ -1567,6 +1571,46 @@
     }
   }
 
+  function renderPlannedPathOverlay() {
+    const svg = $('topology-svg');
+    if (!svg) return;
+    const layer = svg.querySelector('#topo-planned-layer');
+    svg.querySelectorAll('.topo-node.is-planned-hop').forEach((el) => {
+      el.classList.remove('is-planned-hop');
+    });
+    if (!layer) return;
+    layer.innerHTML = '';
+    if (!state.showPlannedPath || !Array.isArray(state.plannedPathHops) || state.plannedPathHops.length < 2) {
+      return;
+    }
+    const hops = state.plannedPathHops.filter((id) => id && state.topoNodePos && state.topoNodePos.has(id));
+    if (hops.length < 2) return;
+    const parts = [];
+    for (let i = 0; i < hops.length - 1; i++) {
+      const srcPos = state.topoNodePos.get(hops[i]);
+      const dstPos = state.topoNodePos.get(hops[i + 1]);
+      if (!srcPos || !dstPos) continue;
+      const geom = computeEdgeGeometry(srcPos, dstPos, 18);
+      parts.push(`<path class="topo-planned-edge" d="${geom.d}" marker-end="url(#arrow-threat)"/>`);
+    }
+    hops.forEach((hopId, idx) => {
+      const nodeEl = svg.querySelector(`.topo-node[data-node-id="${hopId}"]`);
+      if (nodeEl) nodeEl.classList.add('is-planned-hop');
+      const pos = state.topoNodePos.get(hopId);
+      if (pos) {
+        const bx = pos.x + 4;
+        const by = pos.y + 4;
+        parts.push(
+          `<g class="topo-planned-hop-badge">` +
+            `<circle class="topo-planned-badge" cx="${bx}" cy="${by}" r="9"/>` +
+            `<text class="topo-planned-badge-text" x="${bx}" y="${by + 3.2}" text-anchor="middle">${idx + 1}</text>` +
+          `</g>`
+        );
+      }
+    });
+    layer.innerHTML = parts.join('');
+  }
+
     return {
       DEVICE_ROLE_STYLE,
       getDeviceRole,
@@ -1574,6 +1618,7 @@
       getComponentFleetCount,
       renderZoneFilters,
       renderTopology,
+      renderPlannedPathOverlay,
       applyLiveOverlay,
       renderNodeInspector,
       updateConnectedEdges,

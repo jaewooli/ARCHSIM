@@ -9,7 +9,7 @@ from typing import Any, Literal
 
 import yaml
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -19,6 +19,12 @@ from archsim.api.llm_routes import load_persisted_llm_config, redact_url_for_hea
 from archsim.api.llm_routes import router as llm_router
 from archsim.api.refine_routes import router as refine_router
 from archsim.api.replay_routes import router as replay_router
+from archsim.api.security import (
+    API_RATE_LIMITER,
+    apply_security_headers,
+    is_api_auth_enabled,
+    verify_api_token,
+)
 from archsim.api.simulation_helpers import (
     build_candidate_strategies,
     build_simulation_campaigns,
@@ -97,9 +103,29 @@ async def _no_cache_static_middleware(
     request: Request,
     call_next: Callable[[Request], Awaitable[Response]],
 ) -> Response:
+    if request.url.path.startswith("/api/v1/"):
+        client_ip = request.client.host if request.client else "unknown"
+        allowed, retry_after = API_RATE_LIMITER.check(client_ip)
+        if not allowed:
+            resp_429 = JSONResponse(
+                status_code=429,
+                content={"detail": "Rate limit exceeded. Retry later."},
+                headers={"Retry-After": str(retry_after)},
+            )
+            apply_security_headers(resp_429)
+            return resp_429
+        if not verify_api_token(request):
+            resp_401 = JSONResponse(
+                status_code=401,
+                content={"detail": "Unauthorized: valid ARCHSIM_API_TOKEN required."},
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+            apply_security_headers(resp_401)
+            return resp_401
     response = await call_next(request)
     if request.url.path == "/" or request.url.path.startswith("/static/"):
         response.headers.setdefault("Cache-Control", "no-cache")
+    apply_security_headers(response)
     return response
 
 
@@ -328,6 +354,7 @@ def health() -> dict[str, Any]:
         "llm_enabled": cfg is not None,
         "llm_model": cfg.model if cfg else None,
         "llm_base_url": redact_url_for_health(cfg.base_url) if cfg else None,
+        "auth_enabled": is_api_auth_enabled(),
     }
 
 

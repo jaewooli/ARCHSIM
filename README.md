@@ -377,6 +377,15 @@ export GEMINI_API_KEY="AIza..."
 export ARCHSIM_LLM_DISABLED=1
 ```
 
+### API Security (Optional)
+
+When binding `archsim serve` on a shared network (e.g., Docker `0.0.0.0:8000`), enable bearer/`X-API-Key` authentication and per-IP rate limiting for `/api/v1/*` (`/health` and dashboard static assets remain accessible):
+
+```bash
+export ARCHSIM_API_TOKEN="your-strong-random-token"
+export ARCHSIM_RATE_LIMIT_RPM="120"
+```
+
 ---
 
 ## Repository Layout

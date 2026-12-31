@@ -34,6 +34,7 @@
           customScenarioYaml: state.customScenarioYaml || null,
           customScenarioId: state.customScenarioId || null,
           customScenarioSteps: state.customScenarioSteps || 0,
+          queuedCustomScenarios: Array.isArray(state.queuedCustomScenarios) ? state.queuedCustomScenarios : [],
           updatedAt: Date.now(),
         };
         if (draft.content && draft.content.trim()) {
@@ -86,6 +87,10 @@
           state.customScenarioId = draft.customScenarioId;
           state.customScenarioSteps = draft.customScenarioSteps || 0;
           renderCustomScenarioBar();
+        }
+        if (Array.isArray(draft.queuedCustomScenarios)) {
+          state.queuedCustomScenarios = draft.queuedCustomScenarios;
+          if (typeof ctx.onQueueChanged === 'function') ctx.onQueueChanged();
         }
         return draft;
       } catch (_) {

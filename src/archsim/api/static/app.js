@@ -148,6 +148,11 @@
     customScenarioYaml: null,
     customScenarioId: null,
     customScenarioSteps: 0,
+    topoUndoStack: [],
+    scenarioUndoStack: [],
+    queuedCustomScenarios: [],
+    plannedPathHops: [],
+    showPlannedPath: true,
     liveOverlay: null,
     pendingAutoRemappedYaml: null,
     compatSeq: 0,
@@ -544,7 +549,9 @@
       let scMeta = '';
       if (state.customScenarioYaml) {
         const customTitle = state.customScenarioId || (camps[0] && camps[0].scenario_name) || 'Custom Scenario';
-        scText = state.lang === 'ko' ? `[커스텀] ${customTitle}` : `[Custom] ${customTitle}`;
+        const qCount = Array.isArray(state.queuedCustomScenarios) ? state.queuedCustomScenarios.filter((it) => it && it.yaml && it.yaml.trim() !== (state.customScenarioYaml || '').trim()).length : 0;
+        const qSuffix = qCount > 0 ? ` +${qCount}` : '';
+        scText = state.lang === 'ko' ? `[커스텀] ${customTitle}${qSuffix}` : `[Custom] ${customTitle}${qSuffix}`;
       } else if (state.selectedScenarios && state.selectedScenarios.size > 0) {
         const ids = Array.from(state.selectedScenarios);
         const cat = (state.catalog && state.catalog.attack_scenarios) || [];
@@ -691,6 +698,7 @@
     getComponentFleetCount,
     renderZoneFilters,
     renderTopology,
+    renderPlannedPathOverlay,
     applyLiveOverlay,
     renderNodeInspector,
     updateConnectedEdges,
@@ -853,6 +861,7 @@
           architecture: parsedSpec,
           scale,
           custom_scenarios_yaml: state.customScenarioYaml || null,
+          custom_scenarios_yaml_list: scenarioStudio ? scenarioStudio.getCustomScenarioYamlList() : [],
           include_actors: false,
           use_llm: useLlm,
         }),
@@ -991,6 +1000,7 @@
           format,
           scale,
           custom_scenarios_yaml: state.customScenarioYaml || null,
+          custom_scenarios_yaml_list: scenarioStudio ? scenarioStudio.getCustomScenarioYamlList() : [],
           export_format: exportFormat,
           strip_labels: stripLabels,
           max_events_returned: maxReturned,
@@ -1120,6 +1130,7 @@
           format: $('input-format').value,
           scale: exportScale,
           custom_scenarios_yaml: state.customScenarioYaml || null,
+          custom_scenarios_yaml_list: scenarioStudio ? scenarioStudio.getCustomScenarioYamlList() : [],
           export_format: fmt,
           strip_labels: $('strip-labels').checked,
           use_llm: $('use-llm').checked,
@@ -1332,6 +1343,13 @@
           lang: state.lang,
         }),
       });
+      if (scenarioStudio) {
+        scenarioStudio.pushTopoUndo({
+          content,
+          format: $('input-format').value,
+          architecture: state.architecture,
+        });
+      }
       $('input-format').value = 'topology';
       $('arch-input').value = resp.yaml || content;
       if (resp.architecture) {
@@ -1353,8 +1371,9 @@
       refreshAttackTreePanel();
       if (statusEl) {
         statusEl.classList.remove('hidden', 'is-warn', 'is-err');
-        const tag = resp.used_llm ? 'LLM' : 'Rule';
-        statusEl.textContent = `[${tag}] ${resp.diff_summary || ''}`;
+        statusEl.innerHTML = scenarioStudio
+          ? scenarioStudio.formatTopologyDiffHtml(resp.diff, resp.diff_summary, resp.used_llm)
+          : `[${resp.used_llm ? 'LLM' : 'Rule'}] ${escapeHtml(resp.diff_summary || '')}`;
       }
       $('topo-refine-input').value = '';
       saveDraft();
@@ -1400,6 +1419,13 @@
           lang: state.lang,
         }),
       });
+      if (scenarioStudio) {
+        scenarioStudio.pushScenarioUndo({
+          yaml: state.customScenarioYaml,
+          id: state.customScenarioId,
+          steps: state.customScenarioSteps,
+        });
+      }
       const firstSc = (resp.scenarios && resp.scenarios[0]) || null;
       state.customScenarioYaml = resp.yaml || state.customScenarioYaml;
       state.customScenarioId = firstSc ? firstSc.id : state.customScenarioId;
@@ -1413,7 +1439,10 @@
       if (statusEl) {
         statusEl.classList.remove('hidden', 'is-warn', 'is-err');
         const tag = resp.used_llm ? 'LLM' : 'Rule';
-        statusEl.textContent = `[${tag}] ${resp.diff_summary || ''}`;
+        const delta = (typeof resp.step_count_before === 'number' && typeof resp.step_count_after === 'number')
+          ? ` (${resp.step_count_before} → ${resp.step_count_after} steps)`
+          : '';
+        statusEl.textContent = `[${tag}] ${resp.diff_summary || ''}${delta}`;
       }
       $('sc-refine-input').value = '';
       saveDraft();
@@ -1535,6 +1564,7 @@
       $('sc-refine-status').textContent = '';
       $('sc-refine-status').classList.add('hidden');
     }
+    if (scenarioStudio) scenarioStudio.syncPlannedPathFromUI();
     saveDraft();
   }
 
@@ -1615,6 +1645,34 @@
     onScenarioLoaded: (yml) => { hydrateActiveCustomScenario(yml); },
     onTopologyLoaded: () => { syncArchitectureFromEditor(); },
     onActiveScenarioDeleted: () => { clearActiveCustomScenarioUI(); },
+    onQueueChanged: () => { if (scenarioStudio) scenarioStudio.renderQueuedCustomScenarios(); },
+  });
+
+  const scenarioStudio = window.createArchSimScenarioStudio({
+    state,
+    $,
+    t,
+    escapeHtml,
+    renderCustomScenarioBar,
+    saveDraft,
+    syncContextPill: () => updateKPIs(),
+    renderPlannedPathOverlay: () => renderPlannedPathOverlay(),
+    syncArchitectureFromEditor: () => syncArchitectureFromEditor(),
+    onTopologyRestored: (arch) => {
+      state.architecture = arch;
+      state.fleet = null;
+      state.selectedNodeId = null;
+      state.selectedZoneFilter = 'all';
+      renderZoneFilters();
+      renderTopology({ resetLayout: true, fit: false });
+      state.topoNeedsFit = true;
+      updateKPIs();
+      refreshAttackTreePanel();
+      checkScenarioCompatibility();
+    },
+    onScenarioRestored: async (yml) => {
+      await applyScenarioYamlReverify(yml, [], { keepStatus: true, skipUndoPush: true });
+    },
   });
 
   async function generateNewTopology() {
@@ -1663,6 +1721,13 @@
           lang: state.lang,
         }),
       });
+      if (scenarioStudio && $('arch-input').value.trim()) {
+        scenarioStudio.pushTopoUndo({
+          content: $('arch-input').value,
+          format: $('input-format').value,
+          architecture: state.architecture,
+        });
+      }
       $('input-format').value = 'topology';
       $('arch-input').value = resp.yaml || '';
       if (resp.architecture) {
@@ -1891,6 +1956,7 @@
             pSel.appendChild(opt);
           }
           pSel.value = val;
+          if (scenarioStudio) scenarioStudio.syncPlannedPathFromUI();
         }
       });
     });
@@ -2013,6 +2079,7 @@
                 pSel.appendChild(opt);
               }
               pSel.value = val;
+              if (scenarioStudio) scenarioStudio.syncPlannedPathFromUI();
             }
           });
         }
@@ -2173,6 +2240,13 @@
         }),
       });
       const scItem = (resp.scenarios && resp.scenarios[0]) || null;
+      if (scenarioStudio && !(opts && opts.skipUndoPush) && state.customScenarioYaml && state.customScenarioYaml !== (resp.yaml || trimmed)) {
+        scenarioStudio.pushScenarioUndo({
+          yaml: state.customScenarioYaml,
+          id: state.customScenarioId,
+          steps: state.customScenarioSteps,
+        });
+      }
       state.customScenarioYaml = resp.yaml || trimmed;
       state.customScenarioId = scItem ? scItem.id : state.customScenarioId;
       state.customScenarioSteps = scItem && Array.isArray(scItem.steps) ? scItem.steps.length : 0;
@@ -2229,6 +2303,7 @@
     if (yamlEl && typeof activeYaml === 'string') {
       yamlEl.value = activeYaml;
     }
+    if (scenarioStudio) scenarioStudio.syncPlannedPathFromUI();
 
     if (candTabs) {
       if (candList.length > 1) {
@@ -2775,6 +2850,36 @@
     $('btn-clear-custom-sc').addEventListener('click', () => {
       clearActiveCustomScenarioUI();
     });
+    if ($('btn-undo-topo-refine')) {
+      $('btn-undo-topo-refine').addEventListener('click', () => {
+        if (scenarioStudio) scenarioStudio.undoTopologyRefine();
+      });
+    }
+    if ($('btn-undo-sc-refine')) {
+      $('btn-undo-sc-refine').addEventListener('click', () => {
+        if (scenarioStudio) scenarioStudio.undoScenarioRefine();
+      });
+    }
+    if ($('btn-queue-custom-sc')) {
+      $('btn-queue-custom-sc').addEventListener('click', () => {
+        if (scenarioStudio) scenarioStudio.queueActiveCustomScenario();
+      });
+    }
+    if ($('btn-clear-queued-sc')) {
+      $('btn-clear-queued-sc').addEventListener('click', () => {
+        if (scenarioStudio) scenarioStudio.clearQueuedCustomScenarios();
+      });
+    }
+    if ($('btn-toggle-planned-path')) {
+      $('btn-toggle-planned-path').addEventListener('click', () => {
+        if (scenarioStudio) scenarioStudio.togglePlannedPathOverlay();
+      });
+    }
+    if ($('sc-gen-attack-path')) {
+      $('sc-gen-attack-path').addEventListener('change', () => {
+        if (scenarioStudio) scenarioStudio.syncPlannedPathFromUI();
+      });
+    }
 
     $('btn-save-topo').addEventListener('click', () => saveTopologyToWorkspace(null));
     $('saved-topo-select').addEventListener('change', (e) => {

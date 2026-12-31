@@ -1,4 +1,4 @@
-# Multi-stage production Dockerfile for archsim v1.1.0
+# Multi-stage production Dockerfile for archsim v1.3.0
 FROM python:3.12-slim AS builder
 
 ENV PIP_NO_CACHE_DIR=1 \

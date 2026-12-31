@@ -754,3 +754,34 @@ g.is-dimmed {
   font-family: var(--font-mono);
 }
 
+.chip-planned {
+  background: var(--amber);
+}
+
+.topo-planned-edge {
+  fill: none;
+  stroke: var(--amber);
+  stroke-width: 2.8;
+  stroke-dasharray: 7 4;
+  opacity: 0.92;
+  pointer-events: none;
+}
+
+.topo-planned-badge {
+  fill: var(--amber);
+  stroke: var(--bg-card);
+  stroke-width: 1.4;
+}
+
+.topo-planned-badge-text {
+  fill: #111827;
+  font-size: 9px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+}
+
+.topo-node.is-planned-hop .topo-card {
+  stroke: var(--amber);
+  stroke-width: 2.4;
+}
+

@@ -739,6 +739,7 @@
                 <div class="btn-group">
                   <span class="topo-hint muted" data-i18n="graph.hint">Drag nodes · Drag canvas to pan · Scroll to zoom</span>
                   <button id="btn-replay-flow" class="btn btn-mini btn-replay" type="button" data-i18n="graph.replay">&#9654; Replay Flow</button>
+                  <button id="btn-toggle-planned-path" class="btn btn-mini btn-secondary active" type="button" data-i18n="graph.planned_path">Planned Path</button>
                   <span id="topo-zoom-label" class="zoom-label mono">100%</span>
                 </div>
               </div>
@@ -754,6 +755,7 @@
                   <span class="legend-item"><span class="legend-chip chip-siem"></span><span data-i18n="graph.role.siem">SIEM · Wazuh #000</span></span>
                   <span class="legend-item"><span class="legend-chip chip-atk"></span><span data-i18n="graph.role.atk">Attack Hit</span></span>
                   <span class="legend-item"><span class="legend-chip chip-isolated"></span><span data-i18n="graph.role.isolated">Isolated (SOAR)</span></span>
+                  <span class="legend-item"><span class="legend-chip chip-planned"></span><span data-i18n="graph.role.planned">Planned Path</span></span>
                 </div>
 
                 <div class="topo-controls" aria-label="Graph controls">
@@ -1111,6 +1113,7 @@
               <div style="display:flex; gap:6px; margin-top:8px; align-items:center;">
                 <input id="topo-refine-input" class="input" type="text" style="flex:1;" data-i18n-placeholder="refine.topo_ph" placeholder="e.g. Add Redis cache and restrict DB port to 5432">
                 <button id="btn-refine-topo" class="btn btn-mini btn-ai" type="button" data-i18n="refine.btn">&#10024; Refine</button>
+                <button id="btn-undo-topo-refine" class="btn btn-mini btn-secondary" type="button" data-i18n="refine.undo" disabled>Undo</button>
               </div>
               <div id="topo-refine-status" class="verify-strip hidden" style="margin-top:6px;"></div>
             </section>
@@ -1346,7 +1349,15 @@
                 </div>
                 <div id="custom-sc-active-bar" class="custom-sc-bar hidden">
                   <span id="custom-sc-active-label" class="mono"></span>
-                  <button id="btn-clear-custom-sc" class="btn-link" type="button" data-i18n="scope.clear_select">Clear</button>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <button id="btn-queue-custom-sc" class="btn btn-mini btn-secondary" type="button" data-i18n="scope.queue_custom_sc">+ Queue Multi</button>
+                    <button id="btn-clear-custom-sc" class="btn-link" type="button" data-i18n="scope.clear_select">Clear</button>
+                  </div>
+                </div>
+                <div id="queued-custom-sc-bar" class="custom-sc-bar hidden" style="flex-wrap:wrap; gap:6px;">
+                  <span data-i18n="scope.queued_label">Multi-Scenario Queue:</span>
+                  <div id="queued-custom-sc-chips" style="display:flex; flex-wrap:wrap; gap:4px; flex:1;"></div>
+                  <button id="btn-clear-queued-sc" class="btn-link" type="button" data-i18n="scope.clear_queue">Clear Queue</button>
                 </div>
                 <div id="sc-compat-banner" class="verify-strip is-warn hidden" style="margin-bottom:8px;">
                   <div id="sc-compat-msg"></div>
@@ -1356,6 +1367,7 @@
                   <div style="display:flex; gap:6px; align-items:center;">
                     <input id="sc-refine-input" class="input" type="text" style="flex:1;" data-i18n-placeholder="refine.sc_ph" placeholder="e.g. Add EDR defense evasion step and change final target to S3">
                     <button id="btn-refine-sc" class="btn btn-mini btn-ai" type="button" data-i18n="refine.btn">&#10024; Refine</button>
+                    <button id="btn-undo-sc-refine" class="btn btn-mini btn-secondary" type="button" data-i18n="refine.undo" disabled>Undo</button>
                   </div>
                   <div id="sc-refine-status" class="verify-strip hidden" style="margin-top:6px;"></div>
                 </div>
@@ -1456,6 +1468,7 @@
   <script src="/static/js/live_lab.js"></script>
   <script src="/static/js/audit_view.js"></script>
   <script src="/static/js/workspace.js"></script>
+  <script src="/static/js/scenario_studio.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

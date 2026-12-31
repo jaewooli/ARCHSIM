@@ -43,6 +43,7 @@ def test_dashboard_static_assets_dom_ids_and_api_routes_match():
         "/static/js/live_lab.js",
         "/static/js/audit_view.js",
         "/static/js/workspace.js",
+        "/static/js/scenario_studio.js",
     ):
         r_mod = client.get(mod_path)
         assert r_mod.status_code == 200
