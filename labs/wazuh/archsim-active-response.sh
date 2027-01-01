@@ -6,6 +6,7 @@
 set -euo pipefail
 
 ARCHSIM_API_URL="${ARCHSIM_API_URL:-http://127.0.0.1:8000}"
+ARCHSIM_API_TOKEN="${ARCHSIM_API_TOKEN:-}"
 INPUT_JSON="$(cat)"
 
 PAYLOAD_INFO="$(printf '%s' "$INPUT_JSON" | python3 -c '
@@ -34,7 +35,9 @@ fi
 ENDPOINT="$(printf '%s\n' "$PAYLOAD_INFO" | sed -n '1p')"
 BODY="$(printf '%s\n' "$PAYLOAD_INFO" | sed -n '2p')"
 
-curl -sf -X POST "${ARCHSIM_API_URL}${ENDPOINT}" \
-  -H "Content-Type: application/json" \
-  -d "$BODY" \
-  >/dev/null 2>&1 || true
+CURL_ARGS=(-sf -X POST "${ARCHSIM_API_URL}${ENDPOINT}" -H "Content-Type: application/json" -d "$BODY")
+if [[ -n "$ARCHSIM_API_TOKEN" ]]; then
+  CURL_ARGS+=(-H "Authorization: Bearer ${ARCHSIM_API_TOKEN}")
+fi
+
+curl "${CURL_ARGS[@]}" >/dev/null 2>&1 || true

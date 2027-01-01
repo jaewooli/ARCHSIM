@@ -408,6 +408,19 @@
       }
       const errKpi = $('live-kpi-errors');
       if (errKpi) errKpi.textContent = String((st && st.failed_events) || 0);
+      const slaKpi = $('live-kpi-sla');
+      if (slaKpi) {
+        const sla = (st && st.sla_impact) || {};
+        const avail = typeof sla.sla_availability_pct === 'number' ? sla.sla_availability_pct : 100.0;
+        const disrupted = Number(sla.benign_disrupted_events || 0);
+        const byAct = sla.disrupted_by_action || {};
+        const actDetails = Object.entries(byAct).map(([k, v]) => `${k}: ${v}`).join(', ');
+        slaKpi.textContent = `${avail.toFixed(1)}%`;
+        slaKpi.style.color = avail >= 99.0 ? '#16a34a' : (avail >= 95.0 ? '#d97706' : '#dc2626');
+        slaKpi.title = disrupted > 0
+          ? `${disrupted} benign event(s) disrupted${actDetails ? ` (${actDetails})` : ''}`
+          : 'No benign traffic disrupted';
+      }
 
       const startBtn = $('btn-live-start');
       const stopBtn = $('btn-live-stop');
@@ -1185,7 +1198,10 @@
           `<span class="pill mono">MTTR ${escapeHtml(mttrTxt)}</span>`,
           `<span class="pill mono">Intercept ${escapeHtml(report.early_interception_pct)}%</span>`,
           `<span class="pill mono">FP ${escapeHtml(report.false_positives)}</span>`,
-        ].join('');
+          typeof report.sla_availability_pct === 'number'
+            ? `<span class="pill mono" style="color:${report.sla_availability_pct >= 99 ? '#16a34a' : (report.sla_availability_pct >= 95 ? '#d97706' : '#dc2626')};">SLA ${escapeHtml(report.sla_availability_pct)}%${Number(report.sla_penalty || 0) > 0 ? ` (-${escapeHtml(report.sla_penalty)})` : ''}</span>`
+            : '',
+        ].filter(Boolean).join('');
       }
       if (preEl) {
         preEl.classList.remove('hidden');

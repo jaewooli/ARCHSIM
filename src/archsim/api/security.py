@@ -58,6 +58,10 @@ class InMemoryRateLimiter:
         now = time.monotonic()
         cutoff = now - self._window
         with self._lock:
+            if len(self._buckets) > 1024:
+                stale_ips = [ip for ip, dq in self._buckets.items() if not dq or dq[-1] <= cutoff]
+                for ip in stale_ips:
+                    del self._buckets[ip]
             q = self._buckets.setdefault(client_ip, deque())
             while q and q[0] <= cutoff:
                 q.popleft()

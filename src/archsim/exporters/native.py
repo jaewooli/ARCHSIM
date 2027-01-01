@@ -372,13 +372,122 @@ def to_email_security_record(event: SecurityEvent, strip_labels: bool = False) -
     return _attach_ground_truth(record, event, strip_labels)
 
 
+def to_k8s_audit_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
+    """Convert a SecurityEvent to standard Kubernetes ``audit.k8s.io/v1`` Event JSON.
+
+    Derives all fields strictly from ``event.action``, ``event.outcome``, and sanitized
+    ``event.details`` without emitting internal ``severity`` or ground-truth ``labels``
+    when ``strip_labels=True``.
+    """
+    dt = _to_utc(event.timestamp)
+    _, safe_user = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
+    safe_details = sanitize_event_details(event.details, strip_labels, safe_user)
+    safe_corr = sanitize_correlation_id(event.correlation_id, strip_labels)
+
+    action_raw = str(event.action or "").strip()
+    act_low = action_raw.lower()
+    ev_low = str(event.event_type or "").lower()
+
+    raw_verb = str(safe_details.get("verb") or "").strip().lower()
+    if raw_verb:
+        verb = raw_verb
+    elif ":" in act_low:
+        verb = act_low.split(":", 1)[0].strip() or "get"
+    elif act_low in ("get", "list", "watch", "create", "update", "patch", "delete"):
+        verb = act_low
+    else:
+        verb = "create" if any(k in ev_low for k in ("exec", "create", "deploy", "apply")) else "get"
+
+    resource = str(safe_details.get("resource") or "").strip().lower()
+    subresource = str(safe_details.get("subresource") or "").strip().lower()
+    if not resource:
+        if "secret" in act_low or "secret" in ev_low:
+            resource = "secrets"
+        elif "configmap" in act_low or "configmap" in ev_low:
+            resource = "configmaps"
+        elif "pod" in act_low or "pod" in ev_low or "exec" in act_low or "exec" in ev_low:
+            resource = "pods"
+        elif "deployment" in act_low or "deployment" in ev_low:
+            resource = "deployments"
+        else:
+            resource = "pods"
+    if not subresource and ("pods/exec" in act_low or "pod_exec" in act_low or "pod_exec" in ev_low or "exec" == subresource or (resource == "pods" and "exec" in ev_low)):
+        subresource = "exec"
+
+    namespace = str(safe_details.get("namespace") or "default").strip() or "default"
+    obj_name = str(safe_details.get("pod_name") or safe_details.get("object_name") or safe_details.get("name") or "").strip()
+
+    ns_part = f"/namespaces/{namespace}" if namespace != "*" else ""
+    req_uri = str(safe_details.get("request_uri") or safe_details.get("uri_path") or "").strip()
+    if not req_uri:
+        req_uri = f"/api/v1{ns_part}/{resource}"
+        if obj_name:
+            req_uri += f"/{obj_name}"
+        if subresource:
+            req_uri += f"/{subresource}"
+
+    raw_code = safe_details.get("response_code")
+    if isinstance(raw_code, int) and not isinstance(raw_code, bool):
+        status_code = raw_code
+    elif event.outcome in ("blocked", "failure"):
+        status_code = 403
+    else:
+        status_code = 200
+
+    obj_ref: dict[str, Any] = {
+        "resource": resource,
+        "namespace": namespace,
+        "apiVersion": "v1",
+    }
+    if obj_name:
+        obj_ref["name"] = obj_name
+    if subresource:
+        obj_ref["subresource"] = subresource
+
+    annotations: dict[str, str] = {}
+    for k in ("command", "command_line", "host_path", "hostPath", "volume_mount", "image", "container_name", "reason"):
+        v = safe_details.get(k)
+        if v is not None and str(v).strip():
+            annotations[f"archsim.io/{k}"] = str(v)
+    if safe_details.get("privileged") is not None:
+        annotations["archsim.io/privileged"] = str(safe_details["privileged"]).lower()
+
+    ts_iso = dt.isoformat().replace("+00:00", "Z")
+    record: dict[str, Any] = {
+        "kind": "Event",
+        "apiVersion": "audit.k8s.io/v1",
+        "level": "RequestResponse",
+        "auditID": safe_corr or event.event_id,
+        "stage": "ResponseComplete",
+        "requestURI": req_uri,
+        "verb": verb,
+        "user": {
+            "username": safe_user,
+            "groups": ["system:authenticated"],
+        },
+        "sourceIPs": [event.src_ip],
+        "userAgent": str(safe_details.get("user_agent") or "kubectl/v1.29.0"),
+        "objectRef": obj_ref,
+        "responseStatus": {
+            "metadata": {},
+            "code": status_code,
+        },
+        "requestReceivedTimestamp": ts_iso,
+        "stageTimestamp": ts_iso,
+    }
+    if annotations:
+        record["annotations"] = annotations
+    return _attach_ground_truth(record, event, strip_labels)
+
+
 def to_native_record(event: SecurityEvent, strip_labels: bool = False) -> dict[str, Any]:
-    """Route a SecurityEvent to its vendor-native format (CloudTrail/Okta/CrowdStrike/DB/CICD/Email), else OCSF."""
+    """Route a SecurityEvent to its vendor-native format (CloudTrail/K8sAudit/Okta/CrowdStrike/DB/CICD/Email), else OCSF."""
+    if event.log_source == LogSourceType.K8S_AUDIT:
+        return to_k8s_audit_record(event, strip_labels=strip_labels)
     if event.log_source in (
         LogSourceType.CLOUD_AUDIT,
         LogSourceType.IAM_AUDIT,
         LogSourceType.STORAGE_ACCESS,
-        LogSourceType.K8S_AUDIT,
     ):
         if event.vendor == "microsoft_ad":
             return to_ocsf_record(event, strip_labels=strip_labels)

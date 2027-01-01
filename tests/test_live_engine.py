@@ -505,8 +505,10 @@ def test_live_volume_profiles_scale_and_emit_endpoint_bg_noise() -> None:
             counts[prof] = base_c + bg_c
             if prof == "realistic":
                 mgr._tick_once()
-                ep_hosts = {ev.hostname for ev in sink.captured if ev.dst_component == "endpoint" and ev.hostname}
-                srv_hosts = {ev.hostname for ev in sink.captured if ev.dst_component != "endpoint" and ev.hostname}
+                mgr.stop()
+                captured = list(sink.captured)
+                ep_hosts = {ev.hostname for ev in captured if ev.dst_component == "endpoint" and ev.hostname}
+                srv_hosts = {ev.hostname for ev in captured if ev.dst_component != "endpoint" and ev.hostname}
                 assert len(ep_hosts) >= 3
                 assert len(srv_hosts) >= 2
         finally:
@@ -701,16 +703,31 @@ def test_live_sla_disruption_503_and_lock_user_stolen_token_evasion() -> None:
             rec.total_steps = 2
             rec.delivered_steps = 0
             rec.evasion_attempted = False
+            if "emp_target" not in rec.compromised_users:
+                rec.compromised_users.append("emp_target")
+            if "emp_target" not in rec.sanitized_users:
+                rec.sanitized_users.append("emp_target")
             mgr._contained_injections.discard(inj_id)
 
         mgr.apply_action("lock_user", "emp_target", "Lock suspected user")
+        with mgr._lock:
+            assert mgr._injections[inj_id].status == "running"
+            assert inj_id not in mgr._contained_injections
+
         mgr._tick_once()
         with mgr._lock:
             rec_after = mgr._injections[inj_id]
             assert rec_after.evasion_attempted is True
             assert rec_after.evasion_count >= 1
-            assert any(u.startswith("svc-token-") for u in rec_after.compromised_users)
+            alt_users = [u for u in rec_after.compromised_users if u.startswith("svc-token-")]
+            assert alt_users
+            assert alt_users[0] in rec_after.sanitized_users
             assert rec_after.status == "running"
+
+        # Locking the rotated stolen-token service account now contains the attack
+        mgr.apply_action("lock_user", alt_users[0], "Lock rotated token")
+        with mgr._lock:
+            assert mgr._injections[inj_id].status == "contained_by_soar"
 
         # 3. AAR includes SLA fields and penalty when disrupted
         aar = mgr.generate_aar(lang="en")

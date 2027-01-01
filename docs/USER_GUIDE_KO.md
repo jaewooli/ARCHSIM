@@ -8,11 +8,11 @@
 
 ## 실측 외부 룰셋 벤치마크 (`archsim benchmark`)
 
-`examples/enterprise_saas.yaml` (`scale=small`, `seed=42`, `strip_labels=True`) 기준, ArchSim 자체 룰을 전혀 쓰지 않은 실측 결과:
+`examples/enterprise_saas.yaml` (`scale=small`, `seed=42`, `strip_labels=True`) 기준, ArchSim 자체 룰과 내부 `labels`/`severity`/`outcome` 필드를 전혀 참조하지 않고 **익스포트된 와이어 로그만**으로 외부 표준 룰 12종(Wazuh 내장 + SigmaHQ 동등)을 파이썬 오프라인 에뮬레이션으로 평가한 결과:
 
-- **생성량 / 처리량**: `6,468건` (`악성 135`, `정상 6,333`) · **`25,417.2 EPS`** (`254.5 ms`)
+- **생성량 / 처리량**: `6,468건` (`악성 135`, `정상 6,333`) · **`27,278.9 EPS`** (`237.1 ms`)
 - **외부 표준 룰 커버리지**: **`12 / 12` (`100.0%`)** (Wazuh 내장 8종 + SigmaHQ 4종)
-- **악성 탐지율 / 정상 오탐률(FPR)**: **`41.5%`** (`56/135`) / **`5.05%`** (`320/6,333`)
+- **악성 탐지율 / 정상 오탐률(FPR)**: **`37.0%`** (`50/135`) / **`5.42%`** (`343/6,333`)
 - 재현 명령: `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown`
 
 ---

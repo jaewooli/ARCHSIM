@@ -30,17 +30,17 @@ Given any infrastructure specification — **YAML/JSON topology, Terraform HCL/`
 
 ## Measured External Ruleset Benchmark (`archsim benchmark`)
 
-Measured directly with ArchSim's own custom rules (`100500–100518`) **completely bypassed** (`strip_labels=True`, reproducible `seed=42`, `examples/enterprise_saas.yaml`, `small` scale):
+Offline Python emulation of 12 external detection rules (Wazuh built-in + SigmaHQ-equivalent) evaluated strictly on exported wire records with ArchSim's own custom rules (`100500–100518`) **completely bypassed** and zero reads of internal `labels`, `severity`, or `outcome` fields (`strip_labels=True`, reproducible `seed=42`, `examples/enterprise_saas.yaml`, `small` scale):
 
 | Metric | Measured Result |
 | :--- | :--- |
 | **Events Generated** | `6,468` (`135` malicious, `6,333` benign) |
-| **Generation Throughput** | **`25,417.2 EPS`** (`254.5 ms`) |
+| **Generation Throughput** | **`27,278.9 EPS`** (`237.1 ms`) |
 | **External Rule Coverage** (Wazuh Built-In + SigmaHQ) | **`12 / 12` (`100.0%`)** |
-| **Malicious Detection Rate** (12 external rules alone) | **`41.5%`** (`56 / 135`) |
-| **Benign False-Positive Rate** (incl. gray-area noise) | **`5.05%`** (`320 / 6,333`) |
+| **Malicious Detection Rate** (12 emulated external rules alone) | **`37.0%`** (`50 / 135`) |
+| **Benign False-Positive Rate** (incl. gray-area noise) | **`5.42%`** (`343 / 6,333`) |
 
-> Highlights: `sigmahq_aws_iam_or_kms_tamper` (**3 TP / 0 FP**), `sigmahq_k8s_pods_exec_or_secrets` (**5 TP / 0 FP**), `wazuh_builtin_550_fim_syscheck` (**5 TP / 0 FP**), `wazuh_builtin_5710_sshd_fail` (**1 TP / 0 FP**), `wazuh_builtin_31103_web_sqli_traversal` (**1 TP / 0 FP**). Reproduce anytime with `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown`.
+> Highlights: `sigmahq_aws_iam_or_kms_tamper` (**3 TP / 0 FP**), `wazuh_builtin_550_fim_syscheck` (**5 TP / 0 FP**), `wazuh_builtin_5710_sshd_fail` (**1 TP / 0 FP**), `wazuh_builtin_31103_web_sqli_traversal` (**1 TP / 0 FP**), `wazuh_builtin_92032_sysmon_powershell` (**1 TP / 0 FP**), `sigmahq_k8s_pods_exec_or_secrets` (**6 TP / 23 FP** via standard `audit.k8s.io/v1` wire JSON). Reproduce anytime with `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown`.
 
 ---
 

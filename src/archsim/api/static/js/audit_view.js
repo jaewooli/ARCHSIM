@@ -5,6 +5,7 @@
     const { state, $, t, escapeHtml, apiJson } = ctx;
 
     let lastReport = null;
+    let lastBenchReport = null;
     let lastContentKey = null;
     let activeSevFilter = 'all';
 
@@ -237,8 +238,87 @@
       if (box) box.classList.toggle('hidden');
     }
 
+    function renderBenchmark(report) {
+      lastBenchReport = report || null;
+      const sumEl = $('bench-summary');
+      const tbody = $('bench-rules-body');
+      if (!report || !tbody) return;
+      if (sumEl) {
+        sumEl.classList.remove('hidden');
+        sumEl.innerHTML = [
+          `<span class="pill mono" style="font-weight:700;">Coverage ${escapeHtml(report.rules_triggered)}/${escapeHtml(report.rules_evaluated)} (${escapeHtml(report.rule_coverage_pct)}%)</span>`,
+          `<span class="pill mono">Mal. Det. ${escapeHtml(report.malicious_detection_rate_pct)}% (${escapeHtml(report.malicious_detected_events)}/${escapeHtml(report.malicious_events)})</span>`,
+          `<span class="pill mono">Benign FPR ${escapeHtml(report.benign_fpr_pct)}%</span>`,
+          `<span class="pill mono">${escapeHtml(Number(report.throughput_eps || 0).toLocaleString())} EPS</span>`,
+        ].join('');
+      }
+      const rows = Array.isArray(report.per_rule) ? report.per_rule : [];
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="6" class="muted" style="text-align:center;">${escapeHtml(t('bench.empty'))}</td></tr>`;
+        return;
+      }
+      tbody.innerHTML = rows
+        .map((r) => {
+          const hit = Boolean(r.matched);
+          const color = hit ? '#16a34a' : '#d97706';
+          return (
+            `<tr>` +
+            `<td class="mono" style="font-size:11.5px;">${escapeHtml(r.rule_id)}</td>` +
+            `<td class="mono" style="font-size:11px;">${escapeHtml(r.source_framework)}</td>` +
+            `<td>${escapeHtml(r.title)}</td>` +
+            `<td class="mono">${escapeHtml(r.tp)}</td>` +
+            `<td class="mono">${escapeHtml(r.fp)}</td>` +
+            `<td class="mono" style="font-weight:700;color:${color};">${hit ? 'HIT' : 'NO-HIT'}</td>` +
+            `</tr>`
+          );
+        })
+        .join('');
+    }
+
+    async function runBenchmark() {
+      const archEl = $('arch-input');
+      const content = archEl ? archEl.value.trim() : '';
+      if (!content) {
+        showStatus(false, t('err.no_arch'));
+        return;
+      }
+      const fmtEl = $('input-format');
+      const scaleEl = $('bench-scale');
+      const btn = $('btn-bench-run');
+      if (btn) btn.disabled = true;
+      showStatus(true, t('bench.running'));
+      try {
+        const res = await apiJson('/api/v1/benchmark/rules-compat', {
+          method: 'POST',
+          body: JSON.stringify({
+            content,
+            format: fmtEl ? fmtEl.value : 'auto',
+            scale_preset: scaleEl ? scaleEl.value : 'tiny',
+            seed: 42,
+            strip_labels: true,
+          }),
+        });
+        renderBenchmark(res);
+        showStatus(
+          true,
+          t('bench.done', {
+            hit: res.rules_triggered,
+            total: res.rules_evaluated,
+            pct: res.rule_coverage_pct,
+          })
+        );
+      } catch (err) {
+        showStatus(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
     function wireAuditView() {
       $('btn-audit-run').addEventListener('click', () => runAudit(false));
+      if ($('btn-bench-run')) {
+        $('btn-bench-run').addEventListener('click', runBenchmark);
+      }
       $('btn-audit-copy-md').addEventListener('click', copyMarkdown);
       $('btn-audit-dl-sarif').addEventListener('click', downloadSarif);
       $('btn-audit-toggle-md').addEventListener('click', toggleMarkdownPreview);
@@ -274,6 +354,9 @@
     function refreshLanguage() {
       if (lastReport) {
         renderReport(lastReport);
+      }
+      if (lastBenchReport) {
+        renderBenchmark(lastBenchReport);
       }
     }
 

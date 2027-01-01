@@ -344,8 +344,36 @@
     sel.value = String(state.simCampaignIdx);
 
     if (chipsEl) {
-      chipsEl.innerHTML = camps
-        .map((c, i) => {
+      const sumStrip = $('sim-campaign-summary');
+      const sumTxt = $('sim-campaign-summary-text');
+      const distinctToggle = $('sim-camp-distinct-only');
+      if (distinctToggle && !distinctToggle.dataset.wired) {
+        distinctToggle.dataset.wired = '1';
+        distinctToggle.addEventListener('change', () => renderSimulationStudio());
+      }
+      const uniqueScenarios = new Set(camps.map((c) => c.scenario_id)).size;
+      const nBreached = camps.filter((c) => c.campaign_outcome === 'breached' || !c.campaign_outcome).length;
+      const nContained = camps.filter((c) => c.campaign_outcome === 'contained').length;
+      const nBlocked = camps.filter((c) => c.campaign_outcome === 'blocked').length;
+      if (sumStrip && sumTxt) {
+        sumStrip.classList.remove('hidden');
+        sumTxt.textContent = state.lang === 'ko'
+          ? `고유 시나리오 ${uniqueScenarios}종 · 총 ${camps.length}회 실행 (침해 ${nBreached} · 중간차단 ${nContained} · 경계차단 ${nBlocked})`
+          : `${uniqueScenarios} unique scenario(s) · ${camps.length} total run(s) (${nBreached} breached · ${nContained} contained · ${nBlocked} blocked)`;
+      }
+      const groupDistinct = Boolean(distinctToggle && distinctToggle.checked);
+      const visibleItems = [];
+      const seenKeys = new Set();
+      camps.forEach((c, i) => {
+        if (groupDistinct) {
+          const gKey = `${c.scenario_id}|${c.campaign_outcome || 'breached'}`;
+          if (seenKeys.has(gKey) && i !== state.simCampaignIdx) return;
+          seenKeys.add(gKey);
+        }
+        visibleItems.push({ c, i });
+      });
+      chipsEl.innerHTML = visibleItems
+        .map(({ c, i }) => {
           const shortName = (c.scenario_name || '').length > 24 ? `${c.scenario_name.slice(0, 23)}…` : (c.scenario_name || '');
           return `<button type="button" class="sim-campaign-chip${i === state.simCampaignIdx ? ' active' : ''}" data-camp-idx="${i}" title="${escapeHtml(`${c.scenario_name} [${fmtOutcomeTag(c)}]${c.defense_reason ? ` — ${c.defense_reason}` : ''} — ${c.username} (${c.src_ip})`)}">#${i + 1} ${escapeHtml(fmtOutcomeTag(c))} ${escapeHtml(shortName)} · <span class="muted">${escapeHtml(fmtActorTag(c))}</span> (${c.step_count})</button>`;
         })

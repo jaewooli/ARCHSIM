@@ -80,6 +80,16 @@ from archsim.simulator.live_models import (
     build_wazuh_setup_snippet as build_wazuh_setup_snippet,
 )
 
+_TOKEN_PERSISTENCE_SOURCES = frozenset(
+    {
+        LogSourceType.CLOUD_AUDIT,
+        LogSourceType.IAM_AUDIT,
+        LogSourceType.K8S_AUDIT,
+        LogSourceType.STORAGE_ACCESS,
+        LogSourceType.DB_AUDIT,
+    }
+)
+
 
 def _synthesize_actor_for_scenario(
     scenario_id: str,
@@ -870,15 +880,8 @@ class LiveSessionManager:
                             and not rec.evasion_attempted
                             and ar_act == "lock_user"
                         ):
-                            token_sources = {
-                                LogSourceType.CLOUD_AUDIT,
-                                LogSourceType.IAM_AUDIT,
-                                LogSourceType.K8S_AUDIT,
-                                LogSourceType.STORAGE_ACCESS,
-                                LogSourceType.DB_AUDIT,
-                            }
                             rem_items = [item for item in self._attack_queue if item[2] == inj_id]
-                            if rem_items and any(item[3].log_source in token_sources for item in rem_items):
+                            if rem_items and any(item[3].log_source in _TOKEN_PERSISTENCE_SOURCES for item in rem_items):
                                 self._attack_queue = [item for item in self._attack_queue if item[2] != inj_id]
                                 heapq.heapify(self._attack_queue)
                                 rem_evs = [item[3] for item in sorted(rem_items, key=lambda x: (x[0], x[1]))]
@@ -887,6 +890,8 @@ class LiveSessionManager:
                                 rec.evasion_count += 1
                                 if alt_user not in rec.compromised_users:
                                     rec.compromised_users.append(alt_user)
+                                if alt_user not in rec.sanitized_users:
+                                    rec.sanitized_users.append(alt_user)
                                 rec.total_steps = rec.delivered_steps + len(rem_evs)
                                 for st_idx, st_ev in enumerate(rem_evs):
                                     piv_ev = st_ev.model_copy(deep=True)
@@ -1363,10 +1368,17 @@ class LiveSessionManager:
                     or (action_type == "isolate_host" and host_match)
                 ):
                     matched_ids.append(iid)
+                    has_token_persistence_step = (
+                        action_type == "lock_user"
+                        and any(
+                            item[2] == iid and item[3].log_source in _TOKEN_PERSISTENCE_SOURCES
+                            for item in self._attack_queue
+                        )
+                    )
                     defer_for_evasion = (
-                        action_type == "block_ip"
-                        and self._adaptive_evasion
+                        self._adaptive_evasion
                         and not inj.evasion_attempted
+                        and (action_type == "block_ip" or has_token_persistence_step)
                     )
                     if inj.status == "running" and not defer_for_evasion:
                         remaining = max(0, inj.total_steps - inj.delivered_steps)

@@ -109,6 +109,7 @@
           <span class="theme-dot"></span>
           <span id="theme-label">Theme: Light</span>
         </button>
+        <button id="btn-api-token" class="btn-theme hidden" type="button" data-i18n="auth.token_btn">API Token</button>
         <button id="health-pill" class="health-pill health-pill-btn status-checking" type="button" data-i18n-title="llm.open_title" title="Click to switch Rule / Ollama / API mode">
           <span class="dot"></span>
           <span id="health-text">Connecting...</span>
@@ -343,6 +344,13 @@
                 <h2 data-i18n="simv.storyboard_title">Chronological Kill-Chain Storyboard</h2>
                 <span id="sim-storyboard-badge" class="badge mono">0 steps</span>
               </div>
+              <div id="sim-campaign-summary" class="muted hidden" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;font-size:11.5px;margin-bottom:6px;">
+                <span id="sim-campaign-summary-text"></span>
+                <label class="checkbox-label" style="font-size:11px;margin:0;cursor:pointer;">
+                  <input id="sim-camp-distinct-only" type="checkbox">
+                  <span data-i18n="simv.distinct_only">Group distinct outcomes</span>
+                </label>
+              </div>
               <div id="sim-campaign-chips" class="sim-campaign-chips"></div>
               <div id="sim-storyboard-list" class="sim-storyboard-list"></div>
             </section>
@@ -408,6 +416,7 @@
                 <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_sent">Events Sent</div><div id="live-kpi-sent" class="mono live-mini-val">0</div></div>
                 <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_eps">Throughput</div><div id="live-kpi-eps" class="mono live-mini-val">0/s</div></div>
                 <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_failed">Failed</div><div id="live-kpi-errors" class="mono live-mini-val">0</div></div>
+                <div class="live-mini-stat"><div class="muted live-mini-label" data-i18n="live.kpi_sla">SLA Avail.</div><div id="live-kpi-sla" class="mono live-mini-val" style="color:#16a34a;">100.0%</div></div>
               </div>
               <div class="grid-2">
                 <div>
@@ -1011,6 +1020,38 @@
                   </tr>
                 </thead>
                 <tbody id="audit-findings-body"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card" style="margin-top:14px;">
+            <div class="card-header" style="flex-wrap:wrap;gap:8px;">
+              <h2 data-i18n="bench.title">External Ruleset Compatibility Benchmark (Offline Emulation)</h2>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <select id="bench-scale" class="input input-sm" aria-label="Benchmark scale">
+                  <option value="tiny" selected>tiny</option>
+                  <option value="small">small</option>
+                </select>
+                <button id="btn-bench-run" class="btn btn-primary btn-mini" type="button" data-i18n="bench.run">Run Benchmark</button>
+              </div>
+            </div>
+            <div class="muted" style="font-size:12px;margin-bottom:10px;" data-i18n="bench.desc">Offline Python emulation of 12 external rules (Wazuh built-in + SigmaHQ-equivalent) evaluated strictly on exported wire records with zero access to internal labels, severity, or outcome fields.</div>
+            <div id="bench-summary" class="hidden" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th data-i18n="bench.col_rule">Rule ID</th>
+                    <th data-i18n="bench.col_fw">Framework</th>
+                    <th data-i18n="bench.col_title">Rule Title</th>
+                    <th>TP</th>
+                    <th>FP</th>
+                    <th data-i18n="bench.col_status">Status</th>
+                  </tr>
+                </thead>
+                <tbody id="bench-rules-body">
+                  <tr><td colspan="6" class="muted" style="text-align:center;" data-i18n="bench.empty">Click Run Benchmark to evaluate external rule compatibility on the current topology.</td></tr>
+                </tbody>
               </table>
             </div>
           </section>

@@ -267,11 +267,51 @@
     $('error-message').textContent = '';
   }
 
+  function getApiAuthHeaders() {
+    try {
+      const tok = sessionStorage.getItem('archsim_api_token') || '';
+      return tok ? { Authorization: `Bearer ${tok}` } : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function showApiTokenButton(show = true) {
+    const btn = $('btn-api-token');
+    if (btn) btn.classList.toggle('hidden', !show);
+  }
+
+  async function promptApiToken() {
+    let cur = '';
+    try { cur = sessionStorage.getItem('archsim_api_token') || ''; } catch (_) {}
+    const msg = state.lang === 'ko'
+      ? 'ARCHSIM_API_TOKEN 값을 입력하세요 (비우면 저장된 토큰 삭제):'
+      : 'Enter ARCHSIM_API_TOKEN (leave blank to clear):';
+    const next = window.prompt(msg, cur);
+    if (next === null) return;
+    try {
+      if (next.trim()) sessionStorage.setItem('archsim_api_token', next.trim());
+      else sessionStorage.removeItem('archsim_api_token');
+    } catch (_) {}
+    if (global.ArchSimUtils && global.ArchSimUtils.showToast) {
+      global.ArchSimUtils.showToast(
+        next.trim()
+          ? (state.lang === 'ko' ? 'API 토큰이 세션에 저장되었습니다.' : 'API token saved for this session.')
+          : (state.lang === 'ko' ? 'API 토큰을 삭제했습니다.' : 'API token cleared.'),
+        'ok'
+      );
+    }
+    window.location.reload();
+  }
+
   async function apiJson(url, options = {}) {
     const res = await fetch(url, {
-      headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
       ...options,
+      headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders(), ...(options.headers || {}) },
     });
+    if (res.status === 401) {
+      showApiTokenButton(true);
+    }
     if (!res.ok) {
       let detail = `HTTP ${res.status}`;
       try {
@@ -823,7 +863,7 @@
       }
       const res = await fetch('/api/v1/simulate/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', ...getApiAuthHeaders() },
         body: JSON.stringify({
           content,
           format: $('input-format').value,
@@ -2410,6 +2450,9 @@
     });
     $('btn-simulate').addEventListener('click', () => runSimulation({ animate: true }));
     $('btn-theme-toggle').addEventListener('click', toggleTheme);
+    if ($('btn-api-token')) {
+      $('btn-api-token').addEventListener('click', promptApiToken);
+    }
     $('health-pill').addEventListener('click', openLlmModal);
     $('btn-llm-close').addEventListener('click', closeLlmModal);
     $('btn-llm-cancel').addEventListener('click', closeLlmModal);
@@ -3164,6 +3207,7 @@
       ]);
 
       state.health = health;
+      showApiTokenButton(Boolean(health && health.auth_enabled));
       const pill = $('health-pill');
       pill.classList.remove('status-checking');
       pill.classList.add('status-ok');

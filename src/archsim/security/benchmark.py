@@ -1,8 +1,9 @@
-"""External standard detection ruleset compatibility benchmark (Wazuh built-in + SigmaHQ).
+"""Offline Python emulation of external detection rulesets (Wazuh built-in + SigmaHQ-equivalent).
 
-Measures how accurately ArchSim's exported telemetry (formatted through native exporters
-with ground-truth labels stripped) triggers real-world external detection rules WITHOUT
-relying on ArchSim's own custom rules (``100500``–``100518``).
+Measures how accurately ArchSim's exported wire telemetry (formatted through native exporters
+with ground-truth labels stripped) triggers 12 emulated external detection rules WITHOUT
+relying on ArchSim's own custom rules (``100500``–``100518``) or reading internal
+``SecurityEvent.labels``, ``SecurityEvent.severity``, or ``SecurityEvent.outcome`` fields.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from archsim.exporters.ids_native import (
     to_linux_sudo_line,
     to_suricata_eve_record,
 )
-from archsim.exporters.native import to_cloudtrail_record, to_okta_record
+from archsim.exporters.native import to_cloudtrail_record, to_k8s_audit_record, to_okta_record
 from archsim.exporters.siem_native import to_nginx_line, to_windows_event_record
 from archsim.models import (
     ArchitectureSpec,
@@ -59,7 +60,6 @@ _CT_HIGH_RISK_EVENTS = frozenset(
         "assumerolewithwebidentity",
         "assumerolewithsaml",
         "getcalleridentity",
-        "getobject",
         "getsecretvalue",
     }
 )
@@ -188,13 +188,12 @@ def _eval_rule_set(events: list[SecurityEvent], *, strip_labels: bool) -> tuple[
             )
 
         # 7 & 10. AWS CloudTrail (Wazuh 80250 + SigmaHQ IAM/KMS tamper)
+        # Evaluated strictly from exported CloudTrail JSON (no internal severity/outcome reads).
         if ev.log_source in (LogSourceType.CLOUD_AUDIT, LogSourceType.IAM_AUDIT, LogSourceType.STORAGE_ACCESS):
             ct = to_cloudtrail_record(ev, strip_labels=strip_labels)
             ev_name = str(ct.get("eventName") or "").strip().lower()
             ev_src = str(ct.get("eventSource") or "").strip().lower()
-            is_high_risk_ct = ev_name in _CT_HIGH_RISK_EVENTS and (
-                ev_name != "getobject" or ev.outcome == "alert" or ev.severity.value in ("high", "critical")
-            )
+            is_high_risk_ct = ev_name in _CT_HIGH_RISK_EVENTS or ct.get("errorCode") == "AccessDenied"
             _record("wazuh_builtin_80250_aws_cloudtrail", bool(ev_src) and is_high_risk_ct)
             _record(
                 "sigmahq_aws_iam_or_kms_tamper",
@@ -211,11 +210,19 @@ def _eval_rule_set(events: list[SecurityEvent], *, strip_labels: bool) -> tuple[
                 matched_fim = fim_obj.get("type") == "event" and bool(attrs.get("hash_sha256"))
             _record("wazuh_builtin_550_fim_syscheck", matched_fim)
 
-        # 11. SigmaHQ Kubernetes pods/exec or secrets access
+        # 11. SigmaHQ Kubernetes pods/exec or secrets access (strictly from audit.k8s.io/v1 JSON)
         if ev.log_source == LogSourceType.K8S_AUDIT:
-            k8s_blob = f"{ev.event_type} {ev.action} {json.dumps(ev.details, ensure_ascii=False)}".lower()
-            matched_k8s = ("pods/exec" in k8s_blob or "pod_exec" in k8s_blob or "secrets" in k8s_blob) and (
-                ev.outcome in ("alert", "blocked") or ev.severity.value in ("medium", "high", "critical")
+            k8s = to_k8s_audit_record(ev, strip_labels=strip_labels)
+            obj_ref_raw = k8s.get("objectRef")
+            obj_ref: dict[str, Any] = obj_ref_raw if isinstance(obj_ref_raw, dict) else {}
+            req_uri = str(k8s.get("requestURI") or "").lower()
+            verb = str(k8s.get("verb") or "").lower()
+            k8s_blob = json.dumps(k8s.get("annotations") or {}, ensure_ascii=False).lower()
+            matched_k8s = (
+                str(obj_ref.get("subresource") or "").lower() == "exec"
+                or "/exec" in req_uri
+                or (str(obj_ref.get("resource") or "").lower() == "secrets" and verb in ("get", "list", "watch"))
+                or any(tok in k8s_blob for tok in ("hostpath", "privileged", "nsenter"))
             )
             _record("sigmahq_k8s_pods_exec_or_secrets", matched_k8s)
 
@@ -310,6 +317,9 @@ def format_benchmark_markdown(report: dict[str, Any]) -> str:
     """Render an external ruleset compatibility benchmark report as Markdown."""
     lines = [
         f"## External Ruleset Compatibility Benchmark — `{report['architecture_name']}`",
+        "",
+        "> Offline Python emulation of 12 external rules (Wazuh built-in + SigmaHQ-equivalent) "
+        "evaluated strictly on exported wire records (no `labels`, `severity`, or `outcome` reads).",
         "",
         f"- **Scale / Seed**: `{report['scale_preset']}` / `{report['seed']}` (`strip_labels={report['strip_labels']}`)",
         f"- **Events**: `{report['total_events']}` total (`{report['malicious_events']}` malicious, `{report['benign_events']}` benign)",

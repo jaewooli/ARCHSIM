@@ -88,3 +88,37 @@ def test_wazuh_agent_wire_includes_native_aws_cloudtrail_object() -> None:
     assert isinstance(payload["aws"], dict)
     assert payload["aws"]["eventName"] == "PutRolePolicy"
     assert "eventSource" in payload["aws"]
+
+
+def test_k8s_audit_exporter_strips_internal_labels_and_severity() -> None:
+    from archsim.exporters.native import to_k8s_audit_record, to_native_record
+
+    ev = SecurityEvent(
+        event_id="ev-k8s-audit-1",
+        timestamp=datetime(2027, 1, 1, 12, 5, tzinfo=timezone.utc),
+        log_source=LogSourceType.K8S_AUDIT,
+        vendor="aws_eks",
+        event_type="k8s_secrets_enumeration",
+        action="list:secrets",
+        outcome="alert",
+        severity=Severity.CRITICAL,
+        actor_id="att_k8s",
+        actor_category=ActorCategory.COMPROMISED_SERVICE,
+        username="system:serviceaccount:prod:api",
+        src_ip="10.40.1.9",
+        dst_ip="10.40.0.1",
+        dst_component="eks_prod",
+        hostname="eks_prod-01",
+        details={"verb": "list", "resource": "secrets", "namespace": "*", "response_code": 200},
+        labels={"is_malicious": True, "mitre_technique": "T1552.007"},
+    )
+    rec = to_k8s_audit_record(ev, strip_labels=True)
+    assert rec["kind"] == "Event"
+    assert rec["apiVersion"] == "audit.k8s.io/v1"
+    assert rec["verb"] == "list"
+    assert rec["objectRef"]["resource"] == "secrets"
+    assert rec["responseStatus"]["code"] == 200
+    assert "severity" not in rec
+    assert "archsim_ground_truth" not in rec
+    assert "labels" not in rec
+    assert to_native_record(ev, strip_labels=True)["apiVersion"] == "audit.k8s.io/v1"

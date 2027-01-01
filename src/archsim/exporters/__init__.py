@@ -21,6 +21,9 @@ from archsim.exporters.native import (
 from archsim.exporters.native import (
     to_email_security_record as to_email_security_record,
 )
+from archsim.exporters.native import (
+    to_k8s_audit_record as to_k8s_audit_record,
+)
 from archsim.exporters.ocsf import to_ocsf_record
 from archsim.exporters.siem_native import (
     to_firewall_line,
