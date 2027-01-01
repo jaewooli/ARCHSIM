@@ -9,10 +9,12 @@
     let lastStatus = null;
     let lastRulesPack = null;
     let activeRulesTab = 'wazuh';
+    let editedWazuhXml = '';
     let fetchedLivePlan = false;
     let lastMissionTrackerSig = '';
     let lastAarHistorySig = '';
     let lastAarReport = null;
+    let lastWazuhVerifyReport = null;
 
     function saveLivePrefs() {
       try {
@@ -431,6 +433,10 @@
       const aarGenBtn = $('btn-live-aar-gen');
       if (aarGenBtn) {
         aarGenBtn.disabled = !(st && Array.isArray(st.injections) && st.injections.length > 0);
+      }
+      const verifyBtn = $('btn-live-verify-wazuh');
+      if (verifyBtn) {
+        verifyBtn.disabled = !(st && Array.isArray(st.injections) && st.injections.length > 0);
       }
 
       const drill = st && st.drill;
@@ -1101,14 +1107,128 @@
     }
 
     function renderRulesPreview() {
-      const pre = $('live-rules-preview');
-      if (!pre || !lastRulesPack) return;
-      pre.classList.remove('hidden');
-      pre.textContent = activeRulesTab === 'sigma' ? (lastRulesPack.sigma_yaml || '') : (lastRulesPack.wazuh_xml || '');
+      const ed = $('live-rules-editor');
+      if (!ed) return;
+      if (activeRulesTab === 'sigma') {
+        ed.value = (lastRulesPack && lastRulesPack.sigma_yaml) || '';
+      } else {
+        ed.value = editedWazuhXml || (lastRulesPack && lastRulesPack.wazuh_xml) || '';
+      }
       const tw = $('btn-live-rules-tab-wazuh');
       const ts = $('btn-live-rules-tab-sigma');
       if (tw) tw.classList.toggle('active', activeRulesTab === 'wazuh');
       if (ts) ts.classList.toggle('active', activeRulesTab === 'sigma');
+    }
+
+    function _getWazuhApiCreds() {
+      return {
+        host: ($('live-wa-host') && $('live-wa-host').value.trim()) || '',
+        api_port: parseInt(($('live-wa-api-port') && $('live-wa-api-port').value) || '55000', 10) || 55000,
+        api_username: ($('live-wa-api-user') && $('live-wa-api-user').value.trim()) || 'wazuh-wui',
+        api_password: ($('live-wa-api-pass') && $('live-wa-api-pass').value) || '',
+      };
+    }
+
+    async function fetchWazuhRulesFromManager() {
+      const creds = _getWazuhApiCreds();
+      const filename = ($('live-rules-filename') && $('live-rules-filename').value.trim()) || 'z_archsim_lab_rules.xml';
+      if (!creds.host) { showLiveMsg(false, t('replay.err_host')); return; }
+      if (!creds.api_password) { showLiveMsg(false, t('live.rules_need_api_pass')); return; }
+      const btn = $('btn-live-rules-fetch');
+      if (btn) btn.disabled = true;
+      showLiveMsg(true, `Fetching ${filename} from Wazuh Manager (${creds.host}:${creds.api_port})…`);
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/rules/fetch', {
+          method: 'POST',
+          body: JSON.stringify({ ...creds, filename, verify_tls: false }),
+        });
+        activeRulesTab = 'wazuh';
+        editedWazuhXml = res.xml_content || '';
+        renderRulesPreview();
+        const cpBtn = $('btn-live-rules-copy');
+        const dlW = $('btn-live-rules-dl-wazuh');
+        if (cpBtn) cpBtn.disabled = !editedWazuhXml;
+        if (dlW) dlW.disabled = !editedWazuhXml;
+        showLiveMsg(
+          true,
+          res.exists ? `Loaded ${filename} from Wazuh Manager.` : `${filename} does not exist yet on Wazuh Manager.`
+        );
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function deployWazuhRulesToManager() {
+      const creds = _getWazuhApiCreds();
+      const filename = ($('live-rules-filename') && $('live-rules-filename').value.trim()) || 'z_archsim_lab_rules.xml';
+      const xml = activeRulesTab === 'wazuh' ? (($('live-rules-editor') && $('live-rules-editor').value) || '') : editedWazuhXml;
+      if (!creds.host) { showLiveMsg(false, t('replay.err_host')); return; }
+      if (!creds.api_password) { showLiveMsg(false, t('live.rules_need_api_pass')); return; }
+      if (!xml.trim()) { showLiveMsg(false, t('live.rules_empty_xml')); return; }
+      const btn = $('btn-live-rules-deploy');
+      if (btn) btn.disabled = true;
+      showLiveMsg(true, `Validating & deploying ${filename} to Wazuh Manager (${creds.host}:${creds.api_port})…`);
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/rules/deploy', {
+          method: 'POST',
+          body: JSON.stringify({ ...creds, filename, xml_content: xml, overwrite: true, restart_manager: true, verify_tls: false }),
+        });
+        editedWazuhXml = xml;
+        showLiveMsg(
+          true,
+          `Deployed ${res.filename} (${res.bytes_written} bytes) · manager_ready=${res.manager_ready}`
+        );
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    }
+
+    async function runWazuhApiLogtestUI() {
+      const creds = _getWazuhApiCreds();
+      if (!creds.host) { showLiveMsg(false, t('replay.err_host')); return; }
+      if (!creds.api_password) { showLiveMsg(false, t('live.rules_need_api_pass')); return; }
+      const btn = $('btn-live-rules-logtest');
+      const wrap = $('live-logtest-results');
+      if (btn) btn.disabled = true;
+      showLiveMsg(true, `Running Wazuh API /logtest (${creds.host}:${creds.api_port})…`);
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/logtest', {
+          method: 'POST',
+          body: JSON.stringify({
+            ...creds,
+            content: ($('arch-input') && $('arch-input').value.trim()) || null,
+            format: ($('input-format') && $('input-format').value) || 'auto',
+            max_samples: 8,
+            verify_tls: false,
+          }),
+        });
+        if (wrap) {
+          const rows = Array.isArray(res.results) ? res.results : [];
+          wrap.classList.remove('hidden');
+          wrap.innerHTML =
+            `<div class="muted mono" style="font-size:11px;margin-bottom:4px;">Wazuh /logtest: matched ${escapeHtml(res.matched_lines)}/${escapeHtml(res.tested_lines)} · alerts ${escapeHtml(res.alert_lines)}</div>` +
+            `<table class="data-table"><thead><tr><th>Decoder</th><th>Rule</th><th>Lvl</th><th>Alert</th><th>Description</th></tr></thead><tbody>` +
+            rows.map((r) =>
+              `<tr>` +
+              `<td class="mono">${escapeHtml(r.decoder || '-')}</td>` +
+              `<td class="mono">${escapeHtml(r.rule_id || '-')}</td>` +
+              `<td class="mono">${escapeHtml(r.rule_level !== null && r.rule_level !== undefined ? r.rule_level : '-')}</td>` +
+              `<td class="mono" style="color:${r.alert ? '#16a34a' : 'var(--text-muted)'};font-weight:700;">${r.alert ? 'YES' : 'no'}</td>` +
+              `<td style="font-size:11px;">${escapeHtml(r.rule_description || r.event_preview || '')}</td>` +
+              `</tr>`
+            ).join('') +
+            `</tbody></table>`;
+        }
+        showLiveMsg(true, `Wazuh /logtest complete: ${res.matched_lines}/${res.tested_lines} matched, ${res.alert_lines} alert(s).`);
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     async function generateLiveRules() {
@@ -1132,6 +1252,7 @@
           }),
         });
         lastRulesPack = res;
+        editedWazuhXml = res.wazuh_xml || '';
         const meta = $('live-rules-meta');
         if (meta) {
           meta.textContent = `${res.rule_count} rules · ${(res.scenarios_covered || []).length} scenarios`;
@@ -1174,6 +1295,93 @@
         return true;
       }
       return false;
+    }
+
+    function renderWazuhVerifyReport(report) {
+      const sumEl = $('live-wazuh-verify-summary');
+      const tblWrap = $('live-wazuh-verify-table');
+      if (!report || !sumEl || !tblWrap) return;
+      const diff = report.diff || null;
+      let deltaPill = '';
+      if (diff && typeof diff.detection_rate_delta_pct === 'number') {
+        const d = diff.detection_rate_delta_pct;
+        const sign = d >= 0 ? '+' : '';
+        const dColor = d > 0 ? '#16a34a' : (d < 0 ? '#dc2626' : 'var(--text-muted)');
+        deltaPill = `<span class="pill mono" style="color:${dColor};font-weight:700;">Δ ${sign}${escapeHtml(d)}%</span>`;
+      }
+      const latTxt = report.mean_detection_latency_seconds !== null && report.mean_detection_latency_seconds !== undefined
+        ? `${report.mean_detection_latency_seconds}s`
+        : 'N/A';
+      sumEl.classList.remove('hidden');
+      sumEl.innerHTML = [
+        `<span class="pill mono" style="font-weight:700;">Wazuh Real Det. ${escapeHtml(report.detected_injections)}/${escapeHtml(report.total_injections)} (${escapeHtml(report.detection_rate_pct)}%)</span>`,
+        deltaPill,
+        `<span class="pill mono">Latency ${escapeHtml(latTxt)}</span>`,
+        `<span class="pill mono">Alerts ${escapeHtml(report.matched_alerts_total)}/${escapeHtml(report.total_alerts_scanned)}</span>`,
+      ].filter(Boolean).join('');
+
+      const rows = Array.isArray(report.per_injection) ? report.per_injection : [];
+      tblWrap.classList.remove('hidden');
+      tblWrap.innerHTML =
+        `<table class="data-table"><thead><tr><th>Scenario</th><th>Status</th><th>Rules</th><th>Latency</th></tr></thead><tbody>` +
+        rows
+          .map((item) => {
+            const stColor = item.detected ? '#16a34a' : '#dc2626';
+            const rules = (item.matched_rule_ids || []).join(', ') || '-';
+            const lat = item.detection_latency_seconds !== null && item.detection_latency_seconds !== undefined
+              ? `${item.detection_latency_seconds}s`
+              : '-';
+            return (
+              `<tr><td class="mono">${escapeHtml(item.scenario_id)}</td>` +
+              `<td class="mono" style="color:${stColor};font-weight:700;">${item.detected ? 'DETECTED' : 'MISSED'}</td>` +
+              `<td class="mono" style="font-size:11px;">${escapeHtml(rules)}</td>` +
+              `<td class="mono">${escapeHtml(lat)}</td></tr>`
+            );
+          })
+          .join('') +
+        `</tbody></table>`;
+    }
+
+    async function verifyWazuhDetections() {
+      const host = ($('live-wa-host') && $('live-wa-host').value.trim()) || '';
+      const idxPort = parseInt(($('live-wa-idx-port') && $('live-wa-idx-port').value) || '9200', 10) || 9200;
+      const idxUser = ($('live-wa-idx-user') && $('live-wa-idx-user').value.trim()) || 'admin';
+      const idxPass = ($('live-wa-idx-pass') && $('live-wa-idx-pass').value) || '';
+      if (!host) {
+        showLiveMsg(false, t('replay.err_host'));
+        return;
+      }
+      if (!idxPass) {
+        showLiveMsg(false, t('live.verify_wazuh_need_pass'));
+        return;
+      }
+      const btn = $('btn-live-verify-wazuh');
+      if (btn) btn.disabled = true;
+      showLiveMsg(true, `Querying Wazuh Indexer (${host}:${idxPort})…`);
+      try {
+        const res = await apiJson('/api/v1/live/wazuh/verify-detections', {
+          method: 'POST',
+          body: JSON.stringify({
+            host,
+            indexer_port: idxPort,
+            indexer_username: idxUser,
+            indexer_password: idxPass,
+            min_level: 5,
+            verify_tls: false,
+            baseline_report: lastWazuhVerifyReport || null,
+          }),
+        });
+        renderWazuhVerifyReport(res);
+        lastWazuhVerifyReport = res;
+        showLiveMsg(
+          true,
+          `Verified against ${res.total_alerts_scanned} real Wazuh alert(s): ${res.detected_injections}/${res.total_injections} detected (${res.detection_rate_pct}%).`
+        );
+      } catch (err) {
+        showLiveMsg(false, err.message || String(err));
+      } finally {
+        if (btn) btn.disabled = false;
+      }
     }
 
     function renderAarReport(report) {
@@ -1352,6 +1560,9 @@
       if ($('btn-live-aar-gen')) {
         $('btn-live-aar-gen').addEventListener('click', generateLiveAar);
       }
+      if ($('btn-live-verify-wazuh')) {
+        $('btn-live-verify-wazuh').addEventListener('click', verifyWazuhDetections);
+      }
       if ($('btn-live-aar-dl')) {
         $('btn-live-aar-dl').addEventListener('click', () => {
           if (lastAarReport && lastAarReport.markdown) {
@@ -1377,9 +1588,31 @@
       $('btn-live-wa-purge-logs').addEventListener('click', purgeWazuhLogsOnly);
       $('btn-live-wa-reset-agents').addEventListener('click', resetWazuhAgentsToOne);
       $('btn-live-rules-gen').addEventListener('click', generateLiveRules);
+      if ($('btn-live-rules-fetch')) {
+        $('btn-live-rules-fetch').addEventListener('click', fetchWazuhRulesFromManager);
+      }
+      if ($('btn-live-rules-deploy')) {
+        $('btn-live-rules-deploy').addEventListener('click', deployWazuhRulesToManager);
+      }
+      if ($('btn-live-rules-logtest')) {
+        $('btn-live-rules-logtest').addEventListener('click', runWazuhApiLogtestUI);
+      }
+      if ($('live-rules-editor')) {
+        $('live-rules-editor').addEventListener('input', () => {
+          if (activeRulesTab === 'wazuh') {
+            editedWazuhXml = $('live-rules-editor').value;
+            const dlW = $('btn-live-rules-dl-wazuh');
+            const cpBtn = $('btn-live-rules-copy');
+            if (dlW) dlW.disabled = !editedWazuhXml.trim();
+            if (cpBtn) cpBtn.disabled = !editedWazuhXml.trim();
+          }
+        });
+      }
       $('btn-live-rules-dl-wazuh').addEventListener('click', () => {
-        if (lastRulesPack && lastRulesPack.wazuh_xml) {
-          downloadTextFile('archsim_generated_rules.xml', lastRulesPack.wazuh_xml, 'application/xml');
+        const xml = editedWazuhXml || (lastRulesPack && lastRulesPack.wazuh_xml) || '';
+        if (xml) {
+          const fname = ($('live-rules-filename') && $('live-rules-filename').value.trim()) || 'archsim_generated_rules.xml';
+          downloadTextFile(fname, xml, 'application/xml');
         }
       });
       $('btn-live-rules-dl-sigma').addEventListener('click', () => {
@@ -1388,8 +1621,8 @@
         }
       });
       $('btn-live-rules-copy').addEventListener('click', async () => {
-        if (!lastRulesPack) return;
-        const text = activeRulesTab === 'sigma' ? (lastRulesPack.sigma_yaml || '') : (lastRulesPack.wazuh_xml || '');
+        const ed = $('live-rules-editor');
+        const text = (ed && ed.value) || (activeRulesTab === 'sigma' ? ((lastRulesPack && lastRulesPack.sigma_yaml) || '') : (editedWazuhXml || ((lastRulesPack && lastRulesPack.wazuh_xml) || '')));
         if (!text) return;
         try {
           await copyText(text);
@@ -1403,6 +1636,9 @@
         renderRulesPreview();
       });
       $('btn-live-rules-tab-sigma').addEventListener('click', () => {
+        if ($('live-rules-editor') && activeRulesTab === 'wazuh') {
+          editedWazuhXml = $('live-rules-editor').value;
+        }
         activeRulesTab = 'sigma';
         renderRulesPreview();
       });

@@ -244,8 +244,10 @@
       const tbody = $('bench-rules-body');
       if (!report || !tbody) return;
       if (sumEl) {
+        const modeLabel = report.mode === 'sigma_yaml' ? 'Sigma YAML' : 'Emulated 12';
         sumEl.classList.remove('hidden');
         sumEl.innerHTML = [
+          `<span class="pill mono" style="font-weight:700;">${escapeHtml(modeLabel)}</span>`,
           `<span class="pill mono" style="font-weight:700;">Coverage ${escapeHtml(report.rules_triggered)}/${escapeHtml(report.rules_evaluated)} (${escapeHtml(report.rule_coverage_pct)}%)</span>`,
           `<span class="pill mono">Mal. Det. ${escapeHtml(report.malicious_detection_rate_pct)}% (${escapeHtml(report.malicious_detected_events)}/${escapeHtml(report.malicious_events)})</span>`,
           `<span class="pill mono">Benign FPR ${escapeHtml(report.benign_fpr_pct)}%</span>`,
@@ -284,6 +286,8 @@
       }
       const fmtEl = $('input-format');
       const scaleEl = $('bench-scale');
+      const sigmaEl = $('bench-sigma-yaml');
+      const sigmaYaml = sigmaEl ? sigmaEl.value.trim() : '';
       const btn = $('btn-bench-run');
       if (btn) btn.disabled = true;
       showStatus(true, t('bench.running'));
@@ -296,6 +300,7 @@
             scale_preset: scaleEl ? scaleEl.value : 'tiny',
             seed: 42,
             strip_labels: true,
+            sigma_yaml: sigmaYaml || null,
           }),
         });
         renderBenchmark(res);

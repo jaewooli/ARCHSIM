@@ -1651,19 +1651,30 @@ class RulesCompatBenchmarkRequest(BaseModel):
     scale_preset: ScalePreset = ScalePreset.SMALL
     seed: int = 42
     strip_labels: bool = True
+    sigma_yaml: str | None = Field(default=None, max_length=512_000)
 
 
 @router.post("/benchmark/rules-compat")
 def api_benchmark_rules_compat(req: RulesCompatBenchmarkRequest) -> dict[str, Any]:
-    """Benchmark telemetry against external Wazuh built-in & SigmaHQ-equivalent detection rules."""
+    """Benchmark telemetry against real Sigma YAML rules or 12 emulated external rules."""
     from archsim.security.benchmark import format_benchmark_markdown, run_external_rules_benchmark
+    from archsim.security.sigma_eval import load_sigma_rules_from_yaml
 
     spec = _resolve_target_spec(req.architecture, req.content, req.format, require_explicit=False)
+    sigma_rules: list[dict[str, Any]] | None = None
+    if req.sigma_yaml and req.sigma_yaml.strip():
+        try:
+            sigma_rules = load_sigma_rules_from_yaml(req.sigma_yaml)
+        except yaml.YAMLError as exc:
+            raise HTTPException(status_code=422, detail=f"Invalid Sigma YAML: {exc}") from exc
+        if not sigma_rules:
+            raise HTTPException(status_code=422, detail="No valid Sigma rules (with 'detection' block) found.")
     report = run_external_rules_benchmark(
         spec,
         seed=req.seed,
         scale_preset=req.scale_preset,
         strip_labels=req.strip_labels,
+        sigma_rules=sigma_rules,
     )
     report["markdown"] = format_benchmark_markdown(report)
     return report

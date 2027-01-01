@@ -51,6 +51,21 @@ def to_cloudtrail_record(event: SecurityEvent, strip_labels: bool = False) -> di
 
     safe_actor_id, safe_username = sanitize_actor_identity(event.actor_id, event.username, strip_labels)
     is_service = event.actor_category in _SERVICE_ACTORS
+    event_time_iso = _to_utc(event.timestamp).strftime("%Y-%m-%dT%H:%M:%SZ")
+    mfa_auth = "true" if event.details.get("mfa_used") or event.details.get("mfa_authenticated") else "false"
+    session_ctx: dict[str, Any] = {
+        "attributes": {
+            "mfaAuthenticated": mfa_auth,
+            "creationDate": event_time_iso,
+        }
+    }
+    if is_service:
+        session_ctx["sessionIssuer"] = {
+            "type": "Role",
+            "userName": safe_username,
+            "arn": f"arn:aws:iam::123456789012:role/{safe_username}",
+            "accountId": "123456789012",
+        }
     user_identity: dict[str, Any] = {
         "type": "AssumedRole" if is_service else "IAMUser",
         "principalId": safe_actor_id,
@@ -61,6 +76,7 @@ def to_cloudtrail_record(event: SecurityEvent, strip_labels: bool = False) -> di
         ),
         "accountId": "123456789012",
         "userName": safe_username,
+        "sessionContext": session_ctx,
     }
 
     req_params: dict[str, Any] = {}
@@ -88,22 +104,51 @@ def to_cloudtrail_record(event: SecurityEvent, strip_labels: bool = False) -> di
             else:
                 req_params[k] = v
 
+    op_low = op_name.lower()
+    response_elements: dict[str, Any] | None = None
+    if event.outcome not in ("failure", "blocked"):
+        if op_low.startswith("assumerole"):
+            response_elements = {
+                "credentials": {
+                    "accessKeyId": f"ASIA{safe_actor_id[:12].upper().ljust(12, '0')}",
+                    "expiration": event_time_iso,
+                }
+            }
+        elif op_low == "createaccesskey":
+            response_elements = {
+                "accessKey": {
+                    "userName": str(req_params.get("target_user") or safe_username),
+                    "status": "Active",
+                    "accessKeyId": f"AKIA{safe_actor_id[:12].upper().ljust(12, '0')}",
+                }
+            }
+
+    if not req_params:
+        req_params = {"targetComponent": event.dst_component}
+    additional_data: dict[str, Any] = {}
+    if event.details.get("bytes_transferred") is not None:
+        additional_data["bytesTransferredOut"] = int(event.details["bytes_transferred"])
+    if event.details.get("objects_downloaded") is not None:
+        additional_data["objectsCount"] = int(event.details["objects_downloaded"])
+
     record: dict[str, Any] = {
         "eventVersion": "1.09",
         "userIdentity": user_identity,
-        "eventTime": _to_utc(event.timestamp).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "eventTime": event_time_iso,
         "eventSource": event_source,
         "eventName": op_name,
         "awsRegion": str(event.details.get("region") or "ap-northeast-2"),
         "sourceIPAddress": event.src_ip,
         "userAgent": str(event.details.get("user_agent") or "aws-sdk-python/1.34"),
-        "requestParameters": req_params or {"targetComponent": event.dst_component},
-        "responseElements": None,
-        "readOnly": op_name.lower().startswith(("get", "list", "describe", "select", "watch", "head", "lookup")),
+        "requestParameters": req_params,
+        "responseElements": response_elements,
+        "readOnly": op_low.startswith(("get", "list", "describe", "select", "watch", "head", "lookup")),
         "eventID": event.event_id,
         "eventType": "AwsApiCall",
         "recipientAccountId": "123456789012",
     }
+    if additional_data:
+        record["additionalEventData"] = additional_data
     if event.outcome in ("failure", "blocked"):
         record["errorCode"] = str(event.details.get("error_code") or "AccessDenied")
         record["errorMessage"] = f"Action {op_name} failed with outcome={event.outcome}"
@@ -400,6 +445,11 @@ def to_k8s_audit_record(event: SecurityEvent, strip_labels: bool = False) -> dic
 
     resource = str(safe_details.get("resource") or "").strip().lower()
     subresource = str(safe_details.get("subresource") or "").strip().lower()
+    if "/" in resource:
+        res_part, sub_part = resource.split("/", 1)
+        resource = res_part.strip() or "pods"
+        if not subresource and sub_part.strip():
+            subresource = sub_part.strip()
     if not resource:
         if "secret" in act_low or "secret" in ev_low:
             resource = "secrets"
@@ -411,11 +461,22 @@ def to_k8s_audit_record(event: SecurityEvent, strip_labels: bool = False) -> dic
             resource = "deployments"
         else:
             resource = "pods"
-    if not subresource and ("pods/exec" in act_low or "pod_exec" in act_low or "pod_exec" in ev_low or "exec" == subresource or (resource == "pods" and "exec" in ev_low)):
+    if not subresource and (
+        "pods/exec" in act_low
+        or "pod_exec" in act_low
+        or "pod_exec" in ev_low
+        or (resource == "pods" and "exec" in ev_low)
+    ):
         subresource = "exec"
 
     namespace = str(safe_details.get("namespace") or "default").strip() or "default"
-    obj_name = str(safe_details.get("pod_name") or safe_details.get("object_name") or safe_details.get("name") or "").strip()
+    obj_name = str(
+        safe_details.get("pod_name")
+        or safe_details.get("pod")
+        or safe_details.get("object_name")
+        or safe_details.get("name")
+        or ""
+    ).strip()
 
     ns_part = f"/namespaces/{namespace}" if namespace != "*" else ""
     req_uri = str(safe_details.get("request_uri") or safe_details.get("uri_path") or "").strip()
@@ -423,7 +484,7 @@ def to_k8s_audit_record(event: SecurityEvent, strip_labels: bool = False) -> dic
         req_uri = f"/api/v1{ns_part}/{resource}"
         if obj_name:
             req_uri += f"/{obj_name}"
-        if subresource:
+        if subresource and not req_uri.endswith(f"/{subresource}"):
             req_uri += f"/{subresource}"
 
     raw_code = safe_details.get("response_code")

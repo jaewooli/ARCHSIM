@@ -257,8 +257,9 @@ def run_external_rules_benchmark(
     seed: int = 42,
     scale_preset: ScalePreset = ScalePreset.SMALL,
     strip_labels: bool = True,
+    sigma_rules: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run mixed telemetry through real external Wazuh built-in & SigmaHQ-equivalent rules."""
+    """Run mixed telemetry through either real Sigma YAML rules or 12 emulated external rules."""
     cfg = ScaleConfig(
         preset=scale_preset,
         threat_ratio=0.12,
@@ -275,6 +276,21 @@ def run_external_rules_benchmark(
     sim_ms = (time.perf_counter() - t0) * 1000.0
     total = len(events)
     throughput_eps = round((total / max(0.001, sim_ms / 1000.0)), 1)
+
+    if sigma_rules:
+        from archsim.security.sigma_eval import evaluate_sigma_rules_against_events
+
+        sigma_res = evaluate_sigma_rules_against_events(sigma_rules, events, strip_labels=strip_labels)
+        return {
+            "architecture_name": spec.name,
+            "scale_preset": scale_preset.value,
+            "seed": seed,
+            "strip_labels": strip_labels,
+            "total_events": total,
+            "duration_ms": round(sim_ms, 1),
+            "throughput_eps": throughput_eps,
+            **sigma_res,
+        }
 
     stats, mal_total, ben_total, mal_detected, ben_fp = _eval_rule_set(events, strip_labels=strip_labels)
     per_rule = [
@@ -293,6 +309,7 @@ def run_external_rules_benchmark(
     rules_triggered = sum(1 for r in per_rule if r["matched"])
 
     return {
+        "mode": "emulated_12",
         "architecture_name": spec.name,
         "scale_preset": scale_preset.value,
         "seed": seed,
@@ -315,11 +332,18 @@ def run_external_rules_benchmark(
 
 def format_benchmark_markdown(report: dict[str, Any]) -> str:
     """Render an external ruleset compatibility benchmark report as Markdown."""
+    mode = str(report.get("mode") or "emulated_12")
+    subtitle = (
+        f"> Evaluated **{report['rules_evaluated']} real Sigma YAML rules** strictly on exported wire records "
+        "(no `labels`, `severity`, or `outcome` reads)."
+        if mode == "sigma_yaml"
+        else "> Offline Python emulation of 12 external rules (Wazuh built-in + SigmaHQ-equivalent) "
+        "evaluated strictly on exported wire records (no `labels`, `severity`, or `outcome` reads)."
+    )
     lines = [
         f"## External Ruleset Compatibility Benchmark — `{report['architecture_name']}`",
         "",
-        "> Offline Python emulation of 12 external rules (Wazuh built-in + SigmaHQ-equivalent) "
-        "evaluated strictly on exported wire records (no `labels`, `severity`, or `outcome` reads).",
+        subtitle,
         "",
         f"- **Scale / Seed**: `{report['scale_preset']}` / `{report['seed']}` (`strip_labels={report['strip_labels']}`)",
         f"- **Events**: `{report['total_events']}` total (`{report['malicious_events']}` malicious, `{report['benign_events']}` benign)",

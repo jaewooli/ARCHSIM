@@ -696,3 +696,192 @@ def api_live_siem_provision(req: LiveSiemPlanRequest) -> dict[str, Any]:
         "architecture": updated_spec.model_dump(mode="json"),
         "plan": plan,
     }
+
+
+class WazuhVerifyDetectionsRequest(BaseModel):
+    """Query Wazuh Indexer alerts and score real detection coverage against live injections."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    indexer_port: int = Field(default=9200, ge=1, le=65535)
+    indexer_username: str = Field(default="admin", max_length=128)
+    indexer_password: str = Field(..., min_length=1, max_length=256)
+    min_level: int = Field(default=5, ge=0, le=16)
+    window_after_seconds: float = Field(default=180.0, ge=0.0, le=3600.0)
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=10.0, gt=0.0, le=60.0)
+    baseline_report: dict[str, Any] | None = None
+
+
+@router.post("/api/v1/live/wazuh/verify-detections")
+def api_live_wazuh_verify_detections(req: WazuhVerifyDetectionsRequest) -> dict[str, Any]:
+    """Fetch real alerts from Wazuh Indexer and score current live session injections."""
+    from archsim.siem.wazuh_collector import (
+        compare_detection_runs,
+        fetch_wazuh_indexer_alerts,
+        score_injections_against_wazuh_alerts,
+    )
+
+    ak = LIVE_MANAGER.answer_key()
+    injections = ak.get("injections") or []
+    if not injections:
+        raise HTTPException(status_code=422, detail="No attack injections recorded in the live session yet.")
+
+    try:
+        alerts = fetch_wazuh_indexer_alerts(
+            req.host.strip(),
+            indexer_port=req.indexer_port,
+            indexer_username=req.indexer_username.strip() or "admin",
+            indexer_password=req.indexer_password,
+            min_level=req.min_level,
+            verify_tls=req.verify_tls,
+            timeout=req.timeout_seconds,
+        )
+    except SinkError as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=_scrub_secret(str(exc), req.indexer_password),
+        ) from exc
+
+    report = score_injections_against_wazuh_alerts(
+        injections,
+        alerts,
+        window_after_seconds=req.window_after_seconds,
+    )
+    if req.baseline_report is not None:
+        report["diff"] = compare_detection_runs(req.baseline_report, report)
+    return {"ok": True, **report}
+
+
+class WazuhRuleFetchRequest(BaseModel):
+    """Fetch a custom XML rule file from Wazuh Manager API (:55000)."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    filename: str = Field(default="z_archsim_lab_rules.xml", min_length=5, max_length=120)
+    api_port: int = Field(default=55000, ge=1, le=65535)
+    api_username: str = Field(default="wazuh-wui", max_length=128)
+    api_password: str = Field(..., min_length=1, max_length=256)
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=10.0, gt=0.0, le=60.0)
+
+
+@router.post("/api/v1/live/wazuh/rules/fetch")
+def api_live_wazuh_rules_fetch(req: WazuhRuleFetchRequest) -> dict[str, Any]:
+    """Fetch an existing custom XML rule file from Wazuh Manager API."""
+    from archsim.siem.wazuh_admin import fetch_wazuh_custom_rule_file
+
+    try:
+        return fetch_wazuh_custom_rule_file(
+            req.host.strip(),
+            req.filename,
+            api_port=req.api_port,
+            api_username=req.api_username.strip() or "wazuh-wui",
+            api_password=req.api_password,
+            verify_tls=req.verify_tls,
+            timeout=req.timeout_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SinkError as exc:
+        raise HTTPException(status_code=502, detail=_scrub_secret(str(exc), req.api_password)) from exc
+
+
+class WazuhRuleDeployRequest(BaseModel):
+    """Validate and deploy a custom XML rule file to Wazuh Manager API (:55000)."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    filename: str = Field(default="z_archsim_lab_rules.xml", min_length=5, max_length=120)
+    xml_content: str = Field(..., min_length=1, max_length=512_000)
+    api_port: int = Field(default=55000, ge=1, le=65535)
+    api_username: str = Field(default="wazuh-wui", max_length=128)
+    api_password: str = Field(..., min_length=1, max_length=256)
+    overwrite: bool = True
+    restart_manager: bool = True
+    wait_ready_seconds: float = Field(default=45.0, ge=0.0, le=120.0)
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=15.0, gt=0.0, le=60.0)
+
+
+@router.post("/api/v1/live/wazuh/rules/deploy")
+def api_live_wazuh_rules_deploy(req: WazuhRuleDeployRequest) -> dict[str, Any]:
+    """Validate XML locally and deploy a custom rule file to Wazuh Manager API."""
+    from archsim.siem.wazuh_admin import deploy_wazuh_custom_rule_file
+
+    try:
+        return deploy_wazuh_custom_rule_file(
+            req.host.strip(),
+            req.filename,
+            req.xml_content,
+            api_port=req.api_port,
+            api_username=req.api_username.strip() or "wazuh-wui",
+            api_password=req.api_password,
+            overwrite=req.overwrite,
+            restart_manager=req.restart_manager,
+            wait_ready_seconds=req.wait_ready_seconds,
+            verify_tls=req.verify_tls,
+            timeout=req.timeout_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SinkError as exc:
+        raise HTTPException(status_code=502, detail=_scrub_secret(str(exc), req.api_password)) from exc
+
+
+class WazuhLogtestRequest(BaseModel):
+    """Run explicit log lines or topology-generated sample events through Wazuh ``PUT /logtest``."""
+
+    host: str = Field(..., min_length=1, max_length=255)
+    api_port: int = Field(default=55000, ge=1, le=65535)
+    api_username: str = Field(default="wazuh-wui", max_length=128)
+    api_password: str = Field(..., min_length=1, max_length=256)
+    log_lines: list[str] = Field(default_factory=list)
+    content: str | None = Field(default=None, max_length=512_000)
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    max_samples: int = Field(default=8, ge=1, le=30)
+    log_format: str = Field(default="syslog", max_length=32)
+    location: str = Field(default="/var/log/archsim.json", max_length=255)
+    verify_tls: bool = False
+    timeout_seconds: float = Field(default=10.0, gt=0.0, le=60.0)
+
+
+@router.post("/api/v1/live/wazuh/logtest")
+def api_live_wazuh_logtest(req: WazuhLogtestRequest) -> dict[str, Any]:
+    """Evaluate raw log lines against the live Wazuh Manager ``PUT /logtest`` engine."""
+    from archsim.models import ScalePreset, VolumeProfile
+    from archsim.siem.wazuh_admin import run_wazuh_api_logtest
+    from archsim.siem.wazuh_agent import format_event_for_wazuh_agent
+    from archsim.simulator import stream_telemetry
+
+    lines = [str(ln).strip() for ln in req.log_lines if str(ln).strip()]
+    if not lines:
+        spec = _resolve_live_spec(
+            LiveStartRequest(content=req.content, format=req.format, architecture=req.architecture, use_llm=False)
+        )
+        cfg = ScaleConfig(preset=ScalePreset.TINY, threat_ratio=0.35, volume_profile=VolumeProfile.COMPACT, seed=42)
+        with stream_telemetry(spec, cfg, use_llm=False, sort_events=False) as stream:
+            for ev in stream:
+                if ev.labels.get("is_malicious"):
+                    raw_msg = format_event_for_wazuh_agent(ev, strip_labels=True).decode("utf-8", errors="replace")
+                    parts = raw_msg.split(":", 2)
+                    lines.append(parts[2] if len(parts) == 3 else raw_msg)
+                    if len(lines) >= req.max_samples:
+                        break
+    if not lines:
+        raise HTTPException(status_code=422, detail="No log lines provided or generated for Wazuh logtest.")
+
+    try:
+        return run_wazuh_api_logtest(
+            req.host.strip(),
+            lines[:30],
+            api_port=req.api_port,
+            api_username=req.api_username.strip() or "wazuh-wui",
+            api_password=req.api_password,
+            log_format=req.log_format,
+            location=req.location,
+            verify_tls=req.verify_tls,
+            timeout=req.timeout_seconds,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except SinkError as exc:
+        raise HTTPException(status_code=502, detail=_scrub_secret(str(exc), req.api_password)) from exc

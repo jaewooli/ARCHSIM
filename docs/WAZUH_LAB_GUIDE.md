@@ -103,4 +103,11 @@ systemctl restart wazuh-manager
      <level>10</level>
    </active-response>
    ```
-3. ArchSim `Live SIEM Lab`에서 공격을 주입하면 Wazuh 룰 탐지 → Active Response 스크립트 실행 → ArchSim `/api/v1/live/actions` (`block_ip`) 반영 → 후속 공격 실시간 차단까지 폐루프(Closed-Loop) 방어 실습이 동작합니다.
+3. ArchSim `Live SIEM Lab`에서 공격을 주입하면 Wazuh 룰 탐지 → Active Response 스크립트 실행(`ARCHSIM_AR_ACTION=block_ip|isolate_host|lock_user`, `ARCHSIM_API_TOKEN` 지원) → ArchSim `/api/v1/live/actions` 반영 → 후속 공격 실시간 차단까지 폐루프(Closed-Loop) 방어 실습이 동작합니다.
+
+## 6. Live Wazuh 룰 실험 루프 (`Fetch → Edit → /logtest → Deploy → Verify Δ%`)
+`Live SIEM Lab`의 **Rules** 탭 또는 CLI로 실제 Wazuh Manager(`:55000`) 및 Indexer(`:9200`)와 끊김 없이 룰 실험을 반복할 수 있습니다.
+1. **공격 주입 & Before 측정**: 공격을 주입한 뒤 **Verify Wazuh Alerts**(`archsim verify-wazuh`)로 현재 룰 탐지율·지연시간·미탐 MITRE 기법을 측정합니다.
+2. **룰 불러오기 & 수정**: **Fetch from Wazuh**로 `/var/ossec/etc/rules/z_archsim_lab_rules.xml`을 편집기에 불러오거나, **Generate Rules Pack**으로 초안을 만든 뒤 직접 XML을 수정합니다.
+3. **실시간 `/logtest` 검증**: **Test via Wazuh Logtest (:55000)**(`archsim wazuh-logtest`)로 실제 Wazuh 디코더·룰 ID·레벨 매칭 여부를 확인합니다.
+4. **배포 & After 비교**: **Deploy to Wazuh (:55000)**(`archsim wazuh-deploy-rule`)로 XML 검증·업로드·재시작한 뒤 같은 시드로 공격을 **Re-inject**하고 **Verify Wazuh Alerts**를 다시 실행하면 이전 대비 탐지율 변화(`Δ%`)가 자동 계산됩니다.

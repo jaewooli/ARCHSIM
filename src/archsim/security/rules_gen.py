@@ -77,14 +77,14 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.WAF,
             severity="high",
             title="Web Application Exploitation Attempt (SQLi/RCE/Traversal)",
-            patterns=("sql_injection", "union select", "or 1=1", "path_traversal", "log4j"),
+            patterns=("SQLi_BODY", "AWSManagedRulesSQLiRuleSet", "'1'='1", "sql_injection", "union select", "or 1=1", "path_traversal", "log4j"),
             target_assets=(AssetType.WAF, AssetType.LOAD_BALANCER, AssetType.WEB_APP, AssetType.API_GATEWAY),
         ),
         _BuiltinSigProfile(
             log_source=LogSourceType.HTTP_ACCESS,
             severity="medium",
-            title="Authentication Brute-Force Burst on Web Endpoint",
-            patterns=("bruteforce", "credential_stuffing", "login_failed", "T1110"),
+            title="Authentication Brute-Force & Recon Probe on Web Endpoint",
+            patterns=("/.env", "/wp-admin", "/actuator/heapdump", "bruteforce", "credential_stuffing", "login_failed"),
             target_assets=(AssetType.WEB_APP, AssetType.API_GATEWAY, AssetType.LOAD_BALANCER),
         ),
     ),
@@ -99,8 +99,8 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
         _BuiltinSigProfile(
             log_source=LogSourceType.CLOUD_AUDIT,
             severity="critical",
-            title="Cloud IMDS Credential Access via Workload",
-            patterns=("169.254.169.254", "imds", "GetCallerIdentity", "T1552.005"),
+            title="Cloud IMDS / Secrets Manager Credential Access via Workload",
+            patterns=("GetSecretValue", "ListSecrets", "169.254.169.254", "latest/meta-data", "imds"),
             target_assets=(AssetType.IAM, AssetType.KUBERNETES, AssetType.SECRETS_MANAGER),
         ),
     ),
@@ -109,14 +109,14 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.DB_AUDIT,
             severity="high",
             title="Abnormal Bulk Database Query / Dump",
-            patterns=("bulk_select", "pg_dump", "mysqldump", "exfil", "T1005"),
+            patterns=("LIMIT 25000", "api_key_hash", "bulk_select", "pg_dump", "mysqldump", "exfil"),
             target_assets=(AssetType.DATABASE, AssetType.DATA_WAREHOUSE),
         ),
         _BuiltinSigProfile(
             log_source=LogSourceType.STORAGE_ACCESS,
             severity="critical",
             title="Sensitive Object Storage Bulk Exfiltration",
-            patterns=("bulk_download", "GetObject", "exfil", "T1530", "T1567"),
+            patterns=("objectsCount", "bulk_download", "exfil", "s3_mass", "mass_object"),
             target_assets=(AssetType.OBJECT_STORAGE, AssetType.DLP),
         ),
     ),
@@ -125,7 +125,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.EDR_PROCESS,
             severity="critical",
             title="Ransomware Shadow Copy Deletion / Recovery Inhibition",
-            patterns=("vssadmin", "wbadmin", "bcdedit", "ransomware", "T1490"),
+            patterns=("vssadmin", "wbadmin", "bcdedit", "--encrypt", "rm -rf /var/backups", "tmutil", "ransomware"),
             target_assets=(AssetType.EDR, AssetType.WORKSTATION, AssetType.VM_SERVER),
         ),
         _BuiltinSigProfile(
@@ -141,7 +141,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.CICD_AUDIT,
             severity="high",
             title="CI/CD Pipeline Tampering or Secret Injection",
-            patterns=("workflow_modified", "secret_access", "malicious_build", "T1195"),
+            patterns=("workflow_modify", "workflow_modified", "secret_access", "malicious_build", "PutImage"),
             target_assets=(AssetType.CICD, AssetType.GIT_REPO, AssetType.CONTAINER_REGISTRY),
         ),
     ),
@@ -159,7 +159,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.DNS_QUERY,
             severity="high",
             title="High-Entropy DNS Tunneling / TXT Exfiltration",
-            patterns=("dns_tunnel", "txt_exfil", "T1071.004", "T1048.003"),
+            patterns=("TXT", "DNS Tunnel", "dns_tunnel", "txt_exfil", "cloud-edge-status.cc", "base32"),
             target_assets=(AssetType.DNS, AssetType.EDR, AssetType.WORKSTATION),
         ),
     ),
@@ -183,11 +183,11 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
     ),
     "dynamic_graph_intrusion": (
         _BuiltinSigProfile(
-            log_source=LogSourceType.FIREWALL,
+            log_source=LogSourceType.HTTP_ACCESS,
             severity="high",
             title="Multi-Hop Lateral Port Scan & Graph Intrusion",
-            patterns=("port_scan", "lateral_movement", "dynamic_graph", "T1046", "T1021"),
-            target_assets=(AssetType.FIREWALL, AssetType.LOAD_BALANCER, AssetType.WAF, AssetType.WEB_APP),
+            patterns=("/internal/pivot", "/api/v1/admin/import", "port_scan", "lateral_movement"),
+            target_assets=(AssetType.LOAD_BALANCER, AssetType.WAF, AssetType.WEB_APP, AssetType.API_GATEWAY, AssetType.FIREWALL),
         ),
     ),
     "firewall_vpn_exploit_lateral": (
@@ -195,7 +195,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.FIREWALL,
             severity="critical",
             title="Perimeter Firewall / VPN Exploit Attempt (CVE-2024-3400)",
-            patterns=("CVE-2024-3400", "vpn_appliance_exploit", "hipreport.esp", "T1190"),
+            patterns=("CVE-2024-3400", "hipreport.esp", "/admin/diagnostics", "vpn_appliance_exploit", "ET EXPLOIT"),
             target_assets=(AssetType.FIREWALL, AssetType.VPN, AssetType.WAF),
         ),
     ),
@@ -204,7 +204,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.SSH_AUTH,
             severity="high",
             title="Bastion SSH Brute-Force & Sudo Privilege Escalation",
-            patterns=("ssh_bruteforce_attempt", "ssh_sudo_escalation", "sudo su", "T1110", "T1548.003"),
+            patterns=("Failed password", "Failed publickey", "sudo -l", "sudo su", "ssh_bruteforce_attempt"),
             target_assets=(AssetType.BASTION, AssetType.VM_SERVER),
         ),
     ),
@@ -267,7 +267,7 @@ _BUILTIN_SIGNATURES: dict[str, tuple[_BuiltinSigProfile, ...]] = {
             log_source=LogSourceType.CLOUD_AUDIT,
             severity="critical",
             title="Cloud IAM PutRolePolicy / PassRole Privilege Escalation",
-            patterns=("iam:PutRolePolicy", "iam_passrole_escalation", "ListAttachedUserPolicies", "T1098"),
+            patterns=("PutRolePolicy", "AttachUserPolicy", "AttachRolePolicy", "PassRole", "ListAttachedUserPolicies", "CreateAccessKey"),
             target_assets=(AssetType.IAM, AssetType.IDP_SSO, AssetType.OBJECT_STORAGE),
         ),
     ),
@@ -488,9 +488,7 @@ def _render_sigma_yaml(spec: ArchitectureSpec, rules: list[GeneratedRuleSummary]
         for tech in r.mitre_techniques:
             tags.append(f"attack.{tech.lower()}")
 
-        selection: dict[str, Any] = {
-            "log_source": r.log_source,
-        }
+        selection: dict[str, Any] = {}
         if r.match_patterns:
             selection["keywords|contains"] = list(r.match_patterns)
         if r.target_components:

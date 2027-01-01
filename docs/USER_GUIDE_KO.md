@@ -147,7 +147,10 @@ docker compose up --build -d
 | `replay` | Syslog / Splunk HEC / OpenSearch 전송 | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink syslog-udp --target 127.0.0.1:514` |
 | `live` | 실시간 스트리밍 및 Wazuh 가상 에이전트 | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514` |
 | `audit` | Shift-Left CI/CD 보안 감사 | `.venv/bin/archsim audit examples/aws_infra.tf --format markdown --fail-on high --no-llm` |
-| `benchmark` | 외부 Wazuh/SigmaHQ 표준 룰 호환성 벤치마크 | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown` |
+| `benchmark` | 외부 표준 룰 에뮬레이션 또는 실제 **Sigma YAML** (`--sigma-rules`) 벤치마크 | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown` |
+| `verify-wazuh` | Wazuh Indexer 실제 알람(또는 오프라인 픽스처) 회수·탐지율/지연시간 채점 & 전후 Diff | `.venv/bin/archsim verify-wazuh --injections-file answer_key.json --alerts-file alerts.jsonl` |
+| `wazuh-logtest` | 실제 Wazuh Manager `:55000 PUT /logtest`로 디코더·룰 매칭 검증 | `.venv/bin/archsim wazuh-logtest --host 127.0.0.1 --source examples/enterprise_saas.yaml` |
+| `wazuh-deploy-rule` | XML 문법 검증 후 Wazuh Manager `:55000`에 커스텀 룰 배포·재시작 | `.venv/bin/archsim wazuh-deploy-rule z_archsim_lab_rules.xml --host 127.0.0.1` |
 | `rules` | Wazuh XML / Sigma YAML 탐지 룰 생성 | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --parent-rule-id 100500 --out ./rules_out --no-llm` |
 | `catalog` | 규모 프리셋 및 내장 시나리오 조회 | `.venv/bin/archsim catalog` |
 | `serve` | 웹 대시보드 & REST API 서버 실행 | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |

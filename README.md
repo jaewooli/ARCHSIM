@@ -337,7 +337,10 @@ Sample output posted by [labs/cicd/archsim-security-gate.yml](labs/cicd/archsim-
 | `archsim replay` | Replay logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
 | `archsim live` | Continuous real-time streaming to Wazuh Virtual Agents or SIEM sinks | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515` |
 | `archsim audit` | Shift-Left CI/CD architecture & attack-path audit (`markdown`, `sarif`, `json`) | `.venv/bin/archsim audit examples/aws_infra.tf --format sarif --fail-on high --no-llm` |
-| `archsim benchmark` | Benchmark telemetry against 12 external Wazuh built-in & SigmaHQ rules (`table`, `json`, `markdown`) | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown` |
+| `archsim benchmark` | Benchmark telemetry against 12 emulated external rules or real **Sigma YAML** files (`--sigma-rules`) | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown` |
+| `archsim verify-wazuh` | Query Wazuh Indexer `wazuh-alerts-*` (or offline fixtures) to score real detections & Before/After diff | `.venv/bin/archsim verify-wazuh --injections-file answer_key.json --alerts-file alerts.jsonl` |
+| `archsim wazuh-logtest` | Test real Wazuh Manager rules/decoders via `PUT /logtest` API (`:55000`) | `.venv/bin/archsim wazuh-logtest --host 127.0.0.1 --source examples/enterprise_saas.yaml` |
+| `archsim wazuh-deploy-rule` | Validate XML and deploy custom rules directly to Wazuh Manager API (`:55000`) | `.venv/bin/archsim wazuh-deploy-rule z_archsim_lab_rules.xml --host 127.0.0.1` |
 | `archsim rules` | Generate **Wazuh Custom Rules XML** and **Sigma YAML** | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --parent-rule-id 100500 --out ./rules_out --no-llm` |
 | `archsim catalog` | List scale presets (`tiny`–`enterprise`) and built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
 | `archsim serve` | Launch FastAPI server + SOC Studio Web Dashboard (`/`) + OpenAPI (`/docs`) | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |

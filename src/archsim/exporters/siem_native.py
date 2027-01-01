@@ -27,6 +27,30 @@ def _clean_line(val: object, max_len: int = 400) -> str:
     return re.sub(r"[\x00-\x1f\x7f]+", " ", str(val)).strip()[:max_len]
 
 
+def _deterministic_guid(seed_text: str) -> str:
+    h = hashlib.sha256(seed_text.encode("utf-8")).hexdigest().upper()
+    return f"{{{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:32]}}}"
+
+
+def _original_file_name(image_path: str) -> str:
+    base = image_path.replace("\\", "/").rsplit("/", 1)[-1]
+    low = base.lower()
+    known = {
+        "powershell.exe": "PowerShell.EXE",
+        "pwsh.exe": "pwsh.exe",
+        "cmd.exe": "Cmd.Exe",
+        "certutil.exe": "CertUtil.exe",
+        "vssadmin.exe": "VSSADMIN.EXE",
+        "rundll32.exe": "RUNDLL32.EXE",
+        "mshta.exe": "MSHTA.EXE",
+        "wscript.exe": "wscript.exe",
+        "whoami.exe": "whoami.exe",
+        "mimikatz.exe": "mimikatz.exe",
+        "svchost.exe": "svchost.exe",
+    }
+    return known.get(low, base)
+
+
 def _agent_id_for_host(host: str) -> str:
     n = (int(hashlib.sha256(host.encode("utf-8")).hexdigest()[:6], 16) % 998) + 1
     return f"{n:03d}"
@@ -144,6 +168,8 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
                 "TargetDomainName": domain,
                 "LogonType": str(safe_details.get("logon_type") or 3),
                 "IpAddress": event.src_ip,
+                "WorkstationName": computer,
+                "LogonGuid": _deterministic_guid(f"logon:{event.event_id}:{safe_user}"),
                 "FailureReason": str(safe_details.get("failure_reason") or "%%2313"),
                 "Status": "0xc000006d",
             }
@@ -156,6 +182,8 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
                 "TargetDomainName": domain,
                 "LogonType": str(safe_details.get("logon_type") or 3),
                 "IpAddress": event.src_ip,
+                "WorkstationName": computer,
+                "LogonGuid": _deterministic_guid(f"logon:{event.event_id}:{safe_user}"),
                 "AuthenticationPackageName": str(safe_details.get("auth_protocol") or "Kerberos"),
             }
     elif event.log_source == LogSourceType.EDR_PROCESS:
@@ -165,10 +193,23 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
         task_msg = "Process Create"
         proc = str(safe_details.get("process_name") or "powershell.exe")
         parent = str(safe_details.get("parent_process") or "explorer.exe")
+        image = proc if ("\\" in proc or "/" in proc) else f"C:\\Windows\\System32\\{proc}"
+        parent_image = parent if ("\\" in parent or "/" in parent) else f"C:\\Windows\\System32\\{parent}"
+        user_low = safe_user.lower()
+        integrity = str(
+            safe_details.get("integrity_level")
+            or ("System" if user_low in ("system", "local service") else ("High" if "admin" in user_low or "svc" in user_low or event.severity in (Severity.HIGH, Severity.CRITICAL) else "Medium"))
+        )
         event_data = {
-            "Image": proc if ("\\" in proc or "/" in proc) else f"C:\\Windows\\System32\\{proc}",
-            "ParentImage": parent if ("\\" in parent or "/" in parent) else f"C:\\Windows\\System32\\{parent}",
+            "ProcessGuid": _deterministic_guid(f"proc:{event.event_id}:{image}"),
+            "ParentProcessGuid": _deterministic_guid(f"pproc:{event.event_id}:{parent_image}"),
+            "LogonGuid": _deterministic_guid(f"logon:{safe_actor_id}:{computer}"),
+            "Image": image,
+            "OriginalFileName": str(safe_details.get("original_file_name") or _original_file_name(image)),
+            "ParentImage": parent_image,
             "CommandLine": str(safe_details.get("command_line") or proc),
+            "CurrentDirectory": str(safe_details.get("current_directory") or f"C:\\Users\\{safe_user}\\"),
+            "IntegrityLevel": integrity,
             "ProcessId": str(safe_details.get("pid") or 4096),
             "ParentProcessId": str(safe_details.get("ppid") or safe_details.get("parent_pid") or 1024),
             "User": f"{domain}\\{safe_user}",
@@ -179,8 +220,11 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
         provider = "Microsoft-Windows-Sysmon"
         event_id = 3
         task_msg = "Network connection detected"
+        img_net = str(safe_details.get("process_name") or "svchost.exe")
         event_data = {
-            "Image": str(safe_details.get("process_name") or "svchost.exe"),
+            "ProcessGuid": _deterministic_guid(f"proc:{event.event_id}:{img_net}"),
+            "ProcessId": str(safe_details.get("pid") or 4096),
+            "Image": img_net,
             "User": f"{domain}\\{safe_user}",
             "Protocol": "tcp",
             "SourceIp": event.src_ip,
@@ -193,8 +237,11 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
         provider = "Microsoft-Windows-Sysmon"
         event_id = 11
         task_msg = "File created"
+        img_file = str(safe_details.get("process_name") or "explorer.exe")
         event_data = {
-            "Image": str(safe_details.get("process_name") or "explorer.exe"),
+            "ProcessGuid": _deterministic_guid(f"proc:{event.event_id}:{img_file}"),
+            "ProcessId": str(safe_details.get("pid") or 4096),
+            "Image": img_file,
             "TargetFilename": str(safe_details.get("file_path") or f"C:\\Users\\{safe_user}\\Documents\\file.dat"),
             "User": f"{domain}\\{safe_user}",
         }
@@ -203,8 +250,11 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
         provider = "Microsoft-Windows-Sysmon"
         event_id = 22
         task_msg = "Dns query"
+        img_dns = str(safe_details.get("process_name") or "svchost.exe")
         event_data = {
-            "Image": str(safe_details.get("process_name") or "svchost.exe"),
+            "ProcessGuid": _deterministic_guid(f"proc:{event.event_id}:{img_dns}"),
+            "ProcessId": str(safe_details.get("pid") or 4096),
+            "Image": img_dns,
             "QueryName": str(safe_details.get("query_name") or safe_details.get("dst_domain") or "corp.example.com"),
             "QueryResults": str(safe_details.get("resolved_ip") or event.dst_ip or ""),
             "User": f"{domain}\\{safe_user}",
@@ -212,7 +262,16 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
     elif event.log_source == LogSourceType.IAM_AUDIT:
         act_low = (event.action or "").lower()
         ev_low = (event.event_type or "").lower()
-        if (
+        extra_iam: dict[str, Any] = {}
+        if "kerberoast" in act_low or "kerberoast" in ev_low or "tgs" in act_low or "tgs_req" in ev_low:
+            event_id = 4769
+            task_msg = "A Kerberos service ticket was requested."
+            extra_iam = {
+                "TicketEncryptionType": str(safe_details.get("ticket_encryption_type") or "0x17"),
+                "TicketOptions": str(safe_details.get("ticket_options") or "0x40810000"),
+                "ServiceName": str(safe_details.get("service_name") or f"MSSQLSvc/db.{domain.lower()}:1433"),
+            }
+        elif (
             any(tok in act_low for tok in ("create_user", "add_user", "new_user", "enable_user", "user_create"))
             or "create_account" in ev_low
         ):
@@ -229,6 +288,9 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
         elif "tgt" in act_low or "kerberos" in act_low:
             event_id = 4768
             task_msg = "A Kerberos authentication ticket (TGT) was requested."
+            extra_iam = {
+                "TicketEncryptionType": str(safe_details.get("ticket_encryption_type") or "0x12"),
+            }
         else:
             event_id = 4662
             task_msg = "An operation was performed on an object."
@@ -238,6 +300,7 @@ def to_windows_event_record(event: SecurityEvent, strip_labels: bool = False) ->
             "TargetUserName": str(safe_details.get("target_user") or safe_details.get("target_resource") or safe_user),
             "Action": event.action,
             "IpAddress": event.src_ip,
+            **extra_iam,
         }
     else:
         event_id = 4688

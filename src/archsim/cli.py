@@ -5,7 +5,7 @@ import os
 import sys
 from itertools import islice
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 import typer
 import uvicorn
@@ -1068,12 +1068,30 @@ def cmd_benchmark(
     scale: ScalePreset = typer.Option(ScalePreset.SMALL, "--scale", "-s", help="tiny|small|medium"),
     out_fmt: Literal["table", "json", "markdown"] = typer.Option("table", "--format", "-f", help="table|json|markdown"),
     seed: int = typer.Option(42, "--seed", help="Random seed."),
+    sigma_rules: Path | None = typer.Option(
+        None,
+        "--sigma-rules",
+        help="Optional path to Sigma YAML file or directory to evaluate real rules instead of the 12 emulated rules.",
+    ),
 ) -> None:
-    """Benchmark telemetry against external Wazuh built-in & SigmaHQ-equivalent detection rules."""
+    """Benchmark telemetry against real Sigma YAML rules or 12 emulated external rules."""
     from archsim.security.benchmark import format_benchmark_markdown, run_external_rules_benchmark
+    from archsim.security.sigma_eval import load_sigma_rules_from_path
 
     spec = _load_spec(source, None, input_format, use_llm=False, allow_fallback=True)
-    report = run_external_rules_benchmark(spec, seed=seed, scale_preset=scale, strip_labels=True)
+    loaded_sigma: list[dict[str, Any]] | None = None
+    if sigma_rules is not None:
+        loaded_sigma = load_sigma_rules_from_path(sigma_rules)
+        if not loaded_sigma:
+            console.print(f"[red]No valid Sigma YAML rules found at {sigma_rules}[/red]")
+            raise typer.Exit(code=1)
+    report = run_external_rules_benchmark(
+        spec,
+        seed=seed,
+        scale_preset=scale,
+        strip_labels=True,
+        sigma_rules=loaded_sigma,
+    )
 
     if out_fmt == "json":
         typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
@@ -1082,7 +1100,7 @@ def cmd_benchmark(
         typer.echo(format_benchmark_markdown(report))
         return
 
-    table = Table(title=f"External Ruleset Benchmark — {report['architecture_name']}")
+    table = Table(title=f"External Ruleset Benchmark — {report['architecture_name']} ({report.get('mode', 'emulated_12')})")
     table.add_column("Rule ID", style="cyan")
     table.add_column("Framework")
     table.add_column("Title")
@@ -1105,6 +1123,196 @@ def cmd_benchmark(
         f"[bold]Rule Coverage:[/bold] {report['rules_triggered']}/{report['rules_evaluated']} ({report['rule_coverage_pct']}%) | "
         f"[bold]Detection:[/bold] {report['malicious_detection_rate_pct']}% | "
         f"[bold]Benign FPR:[/bold] {report['benign_fpr_pct']}%"
+    )
+
+
+def _load_json_or_jsonl(path: Path) -> list[dict[str, Any]]:
+    text = path.read_text(encoding="utf-8").strip()
+    if not text:
+        return []
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        out: list[dict[str, Any]] = []
+        for ln in text.splitlines():
+            ln = ln.strip()
+            if ln:
+                obj = json.loads(ln)
+                if isinstance(obj, dict):
+                    out.append(obj)
+        return out
+    if isinstance(parsed, list):
+        return [x for x in parsed if isinstance(x, dict)]
+    if isinstance(parsed, dict):
+        if isinstance(parsed.get("injections"), list):
+            return [x for x in parsed["injections"] if isinstance(x, dict)]
+        if isinstance(parsed.get("alerts"), list):
+            return [x for x in parsed["alerts"] if isinstance(x, dict)]
+        return [parsed]
+    return []
+
+
+@app.command("verify-wazuh")
+def cmd_verify_wazuh(
+    host: str = typer.Option("127.0.0.1", "--host", help="Wazuh Indexer host."),
+    indexer_port: int = typer.Option(9200, "--indexer-port", help="Wazuh Indexer port."),
+    indexer_user: str = typer.Option("admin", "--indexer-user", help="Wazuh Indexer username."),
+    indexer_password: str = typer.Option("", "--indexer-password", envvar="WAZUH_INDEXER_PASSWORD", help="Wazuh Indexer password."),
+    injections_file: Path = typer.Option(..., "--injections-file", help="Path to answer-key / injections JSON file."),
+    alerts_file: Path | None = typer.Option(None, "--alerts-file", help="Optional offline Wazuh alerts JSON/JSONL file."),
+    baseline_file: Path | None = typer.Option(None, "--baseline-file", help="Optional baseline verification report JSON for Before/After diff."),
+    min_level: int = typer.Option(5, "--min-level", help="Minimum Wazuh alert rule.level."),
+    out_fmt: Literal["table", "json", "markdown"] = typer.Option("table", "--format", "-f", help="table|json|markdown"),
+) -> None:
+    """Verify real Wazuh Indexer alerts (or offline fixtures) against ArchSim attack injections."""
+    from archsim.siem.wazuh_collector import (
+        compare_detection_runs,
+        fetch_wazuh_indexer_alerts,
+        score_injections_against_wazuh_alerts,
+    )
+
+    injections = _load_json_or_jsonl(injections_file)
+    if alerts_file is not None:
+        alerts = _load_json_or_jsonl(alerts_file)
+    else:
+        alerts = fetch_wazuh_indexer_alerts(
+            host,
+            indexer_port=indexer_port,
+            indexer_username=indexer_user,
+            indexer_password=indexer_password,
+            min_level=min_level,
+        )
+    report = score_injections_against_wazuh_alerts(injections, alerts)
+    if baseline_file is not None:
+        base_obj = json.loads(baseline_file.read_text(encoding="utf-8"))
+        if isinstance(base_obj, dict):
+            report["diff"] = compare_detection_runs(base_obj, report)
+
+    if out_fmt == "json":
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+        return
+    if out_fmt == "markdown":
+        typer.echo(report["markdown"])
+        if "diff" in report:
+            typer.echo("\n" + report["diff"]["summary_markdown"])
+        return
+
+    table = Table(title="Wazuh Detection Verification")
+    table.add_column("Injection ID", style="cyan")
+    table.add_column("Scenario")
+    table.add_column("Status", justify="center")
+    table.add_column("Alerts", justify="right")
+    table.add_column("Max Lvl", justify="right")
+    table.add_column("Latency", justify="right")
+    table.add_column("Rules")
+    for item in report["per_injection"]:
+        lat = f"{item['detection_latency_seconds']}s" if item.get("detection_latency_seconds") is not None else "-"
+        table.add_row(
+            item["injection_id"],
+            item["scenario_id"],
+            "[green]DETECTED[/green]" if item["detected"] else "[red]MISSED[/red]",
+            str(item["matched_alert_count"]),
+            str(item["max_rule_level"]),
+            lat,
+            ", ".join(item["matched_rule_ids"]) or "-",
+        )
+    console.print(table)
+    console.print(
+        f"[bold]Detected:[/bold] {report['detected_injections']}/{report['total_injections']} "
+        f"({report['detection_rate_pct']}%) | [bold]Alerts Scanned:[/bold] {report['total_alerts_scanned']}"
+    )
+    if "diff" in report:
+        console.print(report["diff"]["summary_markdown"])
+
+
+@app.command("wazuh-logtest")
+def cmd_wazuh_logtest(
+    host: str = typer.Option("127.0.0.1", "--host", help="Wazuh Manager host."),
+    api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port."),
+    api_user: str = typer.Option("wazuh-wui", "--api-user", help="Wazuh Manager API username."),
+    api_password: str = typer.Option("", "--api-password", envvar="WAZUH_API_PASSWORD", help="Wazuh Manager API password."),
+    source: str | None = typer.Option(None, "--source", help="Optional architecture YAML/TF/K8s to generate malicious sample wire logs."),
+    line: list[str] = typer.Option([], "--line", help="Explicit raw log line to evaluate (repeatable)."),
+    max_samples: int = typer.Option(8, "--max-samples", help="Max auto-generated sample lines when --source is used."),
+    out_fmt: Literal["table", "json"] = typer.Option("table", "--format", "-f", help="table|json"),
+) -> None:
+    """Test real Wazuh Manager rules/decoders via ``PUT /logtest`` API (:55000)."""
+    from archsim.siem.wazuh_admin import run_wazuh_api_logtest
+    from archsim.siem.wazuh_agent import format_event_for_wazuh_agent
+    from archsim.simulator import stream_telemetry
+
+    events = [ln for ln in line if ln.strip()]
+    if not events and source:
+        spec = _load_spec(source, None, "auto", use_llm=False, allow_fallback=True)
+        cfg = ScaleConfig(preset=ScalePreset.TINY, threat_ratio=0.35, volume_profile=VolumeProfile.COMPACT, seed=42)
+        with stream_telemetry(spec, cfg, use_llm=False, sort_events=False) as stream:
+            for ev in stream:
+                if ev.labels.get("is_malicious"):
+                    raw_msg = format_event_for_wazuh_agent(ev, strip_labels=True).decode("utf-8", errors="replace")
+                    parts = raw_msg.split(":", 2)
+                    events.append(parts[2] if len(parts) == 3 else raw_msg)
+                    if len(events) >= max_samples:
+                        break
+    if not events:
+        console.print("[red]Provide at least one --line or --source.[/red]")
+        raise typer.Exit(code=1)
+
+    res = run_wazuh_api_logtest(
+        host,
+        events,
+        api_port=api_port,
+        api_username=api_user,
+        api_password=api_password,
+    )
+    if out_fmt == "json":
+        typer.echo(json.dumps(res, ensure_ascii=False, indent=2))
+        return
+
+    table = Table(title=f"Wazuh API Logtest — {host}:{api_port}")
+    table.add_column("Decoder", style="cyan")
+    table.add_column("Rule ID")
+    table.add_column("Lvl", justify="right")
+    table.add_column("Alert", justify="center")
+    table.add_column("Description")
+    for r in res["results"]:
+        table.add_row(
+            r.get("decoder") or "-",
+            r.get("rule_id") or "-",
+            str(r["rule_level"]) if r.get("rule_level") is not None else "-",
+            "[green]YES[/green]" if r.get("alert") else "no",
+            r.get("rule_description") or r["event_preview"][:70],
+        )
+    console.print(table)
+    console.print(f"[bold]Matched:[/bold] {res['matched_lines']}/{res['tested_lines']} | [bold]Alerts:[/bold] {res['alert_lines']}")
+
+
+@app.command("wazuh-deploy-rule")
+def cmd_wazuh_deploy_rule(
+    rule_file: Path = typer.Argument(..., help="Path to local Wazuh custom rules XML file."),
+    host: str = typer.Option("127.0.0.1", "--host", help="Wazuh Manager host."),
+    api_port: int = typer.Option(55000, "--api-port", help="Wazuh Manager API port."),
+    api_user: str = typer.Option("wazuh-wui", "--api-user", help="Wazuh Manager API username."),
+    api_password: str = typer.Option("", "--api-password", envvar="WAZUH_API_PASSWORD", help="Wazuh Manager API password."),
+    remote_name: str | None = typer.Option(None, "--remote-name", help="Remote filename in /var/ossec/etc/rules/ (defaults to local filename)."),
+    no_restart: bool = typer.Option(False, "--no-restart", help="Skip Wazuh manager restart after upload."),
+) -> None:
+    """Validate XML and deploy a custom rule file directly to Wazuh Manager API (:55000)."""
+    from archsim.siem.wazuh_admin import deploy_wazuh_custom_rule_file
+
+    xml_text = rule_file.read_text(encoding="utf-8")
+    target_name = remote_name or rule_file.name
+    res = deploy_wazuh_custom_rule_file(
+        host,
+        target_name,
+        xml_text,
+        api_port=api_port,
+        api_username=api_user,
+        api_password=api_password,
+        restart_manager=not no_restart,
+    )
+    console.print(
+        f"[green]Deployed[/green] {res['filename']} ({res['bytes_written']} bytes) -> {res['host']}:{api_port} "
+        f"| restarted={res['restarted_manager']} ready={res['manager_ready']}"
     )
 
 

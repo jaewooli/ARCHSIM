@@ -7,15 +7,100 @@ transport distinct from Manager API (:55000) and Indexer (:9200) maintenance.
 from __future__ import annotations
 
 import os
+import re
 import socket
 import ssl
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Any
 
 import httpx
 
 from archsim.siem.sinks import SinkError
+
+_SAFE_RULE_FILE_RE = re.compile(r"^[A-Za-z0-9._-]{1,120}\.xml$")
+
+
+def _validate_rule_filename(filename: str) -> str:
+    cleaned = (filename or "").strip()
+    if not cleaned or ".." in cleaned or "/" in cleaned or "\\" in cleaned or not _SAFE_RULE_FILE_RE.fullmatch(cleaned):
+        raise ValueError(
+            f"Invalid Wazuh rule filename '{filename}'. Expected a bare filename ending in .xml (no path separators)."
+        )
+    return cleaned
+
+
+def _authenticate_manager_api(
+    client: httpx.Client,
+    base_url: str,
+    api_username: str,
+    api_password: str,
+) -> str:
+    r_auth = client.post(
+        f"{base_url}/security/user/authenticate",
+        params={"raw": "true"},
+        auth=(api_username, api_password),
+    )
+    if r_auth.status_code != 200 or not r_auth.text.strip():
+        raise SinkError(f"Wazuh Manager API auth failed (HTTP {r_auth.status_code}).")
+    return r_auth.text.strip()
+
+
+def _wait_for_manager_ready(
+    cleaned_host: str,
+    *,
+    base_url: str,
+    api_username: str,
+    api_password: str,
+    remoted_port: int = 1514,
+    auth_port: int = 1515,
+    wait_ready_seconds: float = 45.0,
+    verify_tls: bool = False,
+) -> bool:
+    deadline = time.monotonic() + wait_ready_seconds
+    saw_down = False
+    time.sleep(min(2.0, wait_ready_seconds))
+    while time.monotonic() < deadline:
+        api_up = False
+        try:
+            with httpx.Client(verify=verify_tls, timeout=2.5) as probe_client:
+                r_p_auth = probe_client.post(
+                    f"{base_url}/security/user/authenticate",
+                    params={"raw": "true"},
+                    auth=(api_username, api_password),
+                )
+                if r_p_auth.status_code == 200 and r_p_auth.text.strip():
+                    p_tok = r_p_auth.text.strip()
+                    r_st = probe_client.get(
+                        f"{base_url}/manager/status",
+                        headers={"Authorization": f"Bearer {p_tok}"},
+                    )
+                    if r_st.status_code == 200:
+                        st_items = r_st.json().get("data", {}).get("affected_items", [])
+                        if st_items and all(
+                            st_items[0].get(d) == "running"
+                            for d in ("wazuh-authd", "wazuh-remoted", "wazuh-db")
+                        ):
+                            api_up = True
+        except httpx.HTTPError:
+            saw_down = True
+
+        if not api_up:
+            saw_down = True
+        elif saw_down or (time.monotonic() + 20.0) >= deadline:
+            probe = probe_wazuh_connection(
+                cleaned_host,
+                port=remoted_port,
+                auth_port=auth_port,
+                verify_tls=verify_tls,
+                timeout=2.5,
+            )
+            if probe["ok"]:
+                time.sleep(2.0)
+                return True
+        time.sleep(1.5)
+    return False
 
 
 def probe_wazuh_connection(
@@ -363,4 +448,226 @@ def purge_wazuh_logs(
         "freed_bytes_estimate": freed_est,
         "freed_mb_estimate": round(freed_est / (1024 * 1024), 2),
         "cleared_keystore": cleared_ks,
+    }
+
+
+def fetch_wazuh_custom_rule_file(
+    host: str,
+    filename: str = "z_archsim_lab_rules.xml",
+    *,
+    api_port: int = 55000,
+    api_username: str = "wazuh-wui",
+    api_password: str,
+    verify_tls: bool = False,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Fetch a custom rule XML file from Wazuh Manager API (``GET /rules/files/{filename}?raw=true``)."""
+    from archsim.siem.wazuh_agent import _validate_manager_host
+
+    cleaned = _validate_manager_host(host)
+    clean_name = _validate_rule_filename(filename)
+    if not api_password:
+        raise SinkError("Wazuh Manager API password is required to fetch rules.")
+
+    base_url = f"https://{cleaned}:{api_port}"
+    try:
+        with httpx.Client(verify=verify_tls, timeout=timeout) as client:
+            token = _authenticate_manager_api(client, base_url, api_username, api_password)
+            headers = {"Authorization": f"Bearer {token}"}
+            resp = client.get(
+                f"{base_url}/rules/files/{clean_name}",
+                params={"raw": "true"},
+                headers=headers,
+            )
+            if resp.status_code == 404:
+                return {
+                    "ok": True,
+                    "host": cleaned,
+                    "filename": clean_name,
+                    "exists": False,
+                    "xml_content": "",
+                }
+            if resp.status_code >= 400:
+                raise SinkError(
+                    f"Wazuh rule fetch failed for '{clean_name}' (HTTP {resp.status_code}): {resp.text[:200]}"
+                )
+            return {
+                "ok": True,
+                "host": cleaned,
+                "filename": clean_name,
+                "exists": True,
+                "xml_content": resp.text,
+            }
+    except httpx.HTTPError as exc:
+        raise SinkError(f"Wazuh Manager API request failed ({base_url}): {exc}") from exc
+
+
+def deploy_wazuh_custom_rule_file(
+    host: str,
+    filename: str,
+    xml_content: str,
+    *,
+    api_port: int = 55000,
+    api_username: str = "wazuh-wui",
+    api_password: str,
+    overwrite: bool = True,
+    restart_manager: bool = True,
+    wait_ready_seconds: float = 45.0,
+    remoted_port: int = 1514,
+    auth_port: int = 1515,
+    verify_tls: bool = False,
+    timeout: float = 15.0,
+) -> dict[str, Any]:
+    """Validate XML locally and deploy a custom rule file to Wazuh Manager (``PUT /rules/files/{filename}``)."""
+    from archsim.siem.wazuh_agent import _validate_manager_host
+
+    cleaned = _validate_manager_host(host)
+    clean_name = _validate_rule_filename(filename)
+    if not xml_content or not xml_content.strip():
+        raise ValueError("Wazuh rule XML content must not be empty.")
+    try:
+        ET.fromstring(f"<root>{xml_content}</root>")
+    except ET.ParseError as exc:
+        raise ValueError(f"Malformed Wazuh rule XML: {exc}") from exc
+    if not api_password:
+        raise SinkError("Wazuh Manager API password is required to deploy rules.")
+
+    body_bytes = xml_content.encode("utf-8")
+    base_url = f"https://{cleaned}:{api_port}"
+    restarted = False
+    try:
+        with httpx.Client(verify=verify_tls, timeout=timeout) as client:
+            token = _authenticate_manager_api(client, base_url, api_username, api_password)
+            headers = {"Authorization": f"Bearer {token}"}
+            resp = client.put(
+                f"{base_url}/rules/files/{clean_name}",
+                params={"overwrite": "true" if overwrite else "false"},
+                content=body_bytes,
+                headers={**headers, "Content-Type": "application/octet-stream"},
+            )
+            if resp.status_code >= 400:
+                raise SinkError(
+                    f"Wazuh rule deploy failed for '{clean_name}' (HTTP {resp.status_code}): {resp.text[:200]}"
+                )
+            if restart_manager:
+                r_rst = client.put(f"{base_url}/manager/restart", headers=headers)
+                if r_rst.status_code >= 400:
+                    raise SinkError(
+                        f"Wazuh manager restart failed (HTTP {r_rst.status_code}): {r_rst.text[:200]}"
+                    )
+                restarted = True
+    except httpx.HTTPError as exc:
+        raise SinkError(f"Wazuh Manager API request failed ({base_url}): {exc}") from exc
+
+    manager_ready = not restarted
+    if restarted and wait_ready_seconds > 0:
+        manager_ready = _wait_for_manager_ready(
+            cleaned,
+            base_url=base_url,
+            api_username=api_username,
+            api_password=api_password,
+            remoted_port=remoted_port,
+            auth_port=auth_port,
+            wait_ready_seconds=wait_ready_seconds,
+            verify_tls=verify_tls,
+        )
+
+    return {
+        "ok": True,
+        "host": cleaned,
+        "filename": clean_name,
+        "bytes_written": len(body_bytes),
+        "restarted_manager": restarted,
+        "manager_ready": manager_ready,
+    }
+
+
+def run_wazuh_api_logtest(
+    host: str,
+    events: list[str],
+    *,
+    api_port: int = 55000,
+    api_username: str = "wazuh-wui",
+    api_password: str,
+    log_format: str = "syslog",
+    location: str = "/var/log/archsim.json",
+    verify_tls: bool = False,
+    timeout: float = 10.0,
+) -> dict[str, Any]:
+    """Run raw log lines through Wazuh Manager API ``PUT /logtest`` with stateful session token reuse."""
+    from archsim.siem.wazuh_agent import _validate_manager_host
+
+    cleaned = _validate_manager_host(host)
+    if not api_password:
+        raise SinkError("Wazuh Manager API password is required for Wazuh logtest.")
+
+    clean_events = [str(ev) for ev in events if str(ev).strip()]
+    base_url = f"https://{cleaned}:{api_port}"
+    results: list[dict[str, Any]] = []
+    session_token: str | None = None
+
+    try:
+        with httpx.Client(verify=verify_tls, timeout=timeout) as client:
+            token = _authenticate_manager_api(client, base_url, api_username, api_password)
+            headers = {"Authorization": f"Bearer {token}"}
+            try:
+                for line in clean_events:
+                    payload: dict[str, Any] = {
+                        "event": line,
+                        "log_format": log_format,
+                        "location": location,
+                    }
+                    if session_token:
+                        payload["token"] = session_token
+                    resp = client.put(f"{base_url}/logtest", json=payload, headers=headers)
+                    if resp.status_code >= 400:
+                        raise SinkError(f"Wazuh logtest failed (HTTP {resp.status_code}): {resp.text[:200]}")
+                    body = resp.json() if resp.content else {}
+                    data = body.get("data", {}) if isinstance(body, dict) else {}
+                    if isinstance(data, dict) and data.get("token"):
+                        session_token = str(data["token"])
+                    out = data.get("output", {}) if isinstance(data, dict) and isinstance(data.get("output"), dict) else {}
+                    dec = out.get("decoder", {}) if isinstance(out.get("decoder"), dict) else {}
+                    rule = out.get("rule", {}) if isinstance(out.get("rule"), dict) else {}
+                    mitre_raw = rule.get("mitre")
+                    mitre_ids = (
+                        [str(m) for m in mitre_raw.get("id", [])]
+                        if isinstance(mitre_raw, dict) and isinstance(mitre_raw.get("id"), list)
+                        else []
+                    )
+                    groups = [str(g) for g in rule.get("groups", [])] if isinstance(rule.get("groups"), list) else []
+                    raw_lvl = rule.get("level")
+                    level = int(raw_lvl) if isinstance(raw_lvl, (int, float)) and not isinstance(raw_lvl, bool) else 0
+                    msgs = [str(m) for m in data.get("messages", [])] if isinstance(data, dict) and isinstance(data.get("messages"), list) else []
+                    results.append(
+                        {
+                            "event_preview": line[:160],
+                            "decoder": str(dec.get("name") or "") or None,
+                            "rule_id": str(rule.get("id") or "") or None,
+                            "rule_level": level if rule.get("id") else None,
+                            "rule_description": str(rule.get("description") or "") or None,
+                            "rule_groups": groups,
+                            "mitre_ids": mitre_ids,
+                            "alert": bool(data.get("alert")) if isinstance(data, dict) else False,
+                            "messages": msgs,
+                        }
+                    )
+            finally:
+                if session_token:
+                    try:
+                        client.delete(f"{base_url}/logtest/sessions/{session_token}", headers=headers)
+                    except httpx.HTTPError:
+                        pass
+    except httpx.HTTPError as exc:
+        raise SinkError(f"Wazuh Manager API request failed ({base_url}): {exc}") from exc
+
+    matched = sum(1 for r in results if r.get("rule_id"))
+    alerted = sum(1 for r in results if r.get("alert"))
+    return {
+        "ok": True,
+        "host": cleaned,
+        "tested_lines": len(clean_events),
+        "matched_lines": matched,
+        "alert_lines": alerted,
+        "results": results,
     }

@@ -654,9 +654,12 @@
                 <button id="btn-live-drill-stop" class="btn btn-secondary btn-mini" type="button" data-i18n="live.drill_stop" disabled>Stop Drill</button>
                 <button id="btn-live-aar-gen" class="btn btn-secondary btn-mini" type="button" data-i18n="live.aar_gen" disabled>Generate AAR</button>
                 <button id="btn-live-aar-dl" class="btn btn-secondary btn-mini" type="button" data-i18n="live.aar_dl" disabled>Download AAR (.md)</button>
+                <button id="btn-live-verify-wazuh" class="btn btn-secondary btn-mini" type="button" data-i18n="live.verify_wazuh_btn" disabled>Verify Wazuh Alerts</button>
               </div>
               <div id="live-aar-summary" class="hidden" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
               <pre id="live-aar-preview" class="code-box mono hidden" style="margin-top:6px;max-height:220px;overflow:auto;"></pre>
+              <div id="live-wazuh-verify-summary" class="hidden" style="margin-top:8px;display:flex;flex-wrap:wrap;gap:6px;"></div>
+              <div id="live-wazuh-verify-table" class="hidden" style="margin-top:6px;max-height:220px;overflow:auto;"></div>
               <div style="margin-top:10px;">
                 <div class="muted" style="font-size:11px;font-weight:700;margin-bottom:4px;" data-i18n="live.aar_history_title">Saved AAR History</div>
                 <div id="live-aar-history" class="live-list-stack"></div>
@@ -699,6 +702,9 @@
               <h2 data-i18n="live.rules_title">Topology &amp; Scenario Detection Rules Pack (Wazuh XML / Sigma YAML)</h2>
               <span id="live-rules-meta" class="pill mono">-</span>
             </div>
+            <div class="muted" style="font-size:11.5px;margin-bottom:8px;padding:6px 10px;border:1px solid var(--border);border-radius:6px;" data-i18n="live.rule_lab_loop">
+              Rule Lab Loop: 1. Inject Attack (Ops) &rarr; 2. Verify Wazuh Alerts (Before) &rarr; 3. Edit / Logtest / Deploy Rule XML &rarr; 4. Re-inject Same Seed &amp; Check Delta (After)
+            </div>
             <label class="checkbox-label" style="margin-bottom:8px;">
               <input id="live-rules-coexist" type="checkbox" checked>
               <span data-i18n="live.rules_coexist">Coexist with base archsim_rules.xml (parent_rule_id = 100500)</span>
@@ -713,7 +719,14 @@
                 <button id="btn-live-rules-tab-sigma" class="btn btn-secondary btn-mini" type="button">Sigma YAML</button>
               </div>
             </div>
-            <pre id="live-rules-preview" class="code-box mono hidden" style="margin-top:10px;max-height:260px;overflow:auto;font-size:11px;white-space:pre;"></pre>
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:8px;">
+              <input id="live-rules-filename" class="input input-sm mono" type="text" value="z_archsim_lab_rules.xml" style="max-width:240px;" aria-label="Remote Wazuh rule filename">
+              <button id="btn-live-rules-fetch" class="btn btn-secondary btn-mini" type="button" data-i18n="live.rules_fetch">Fetch from Wazuh</button>
+              <button id="btn-live-rules-logtest" class="btn btn-secondary btn-mini" type="button" data-i18n="live.rules_logtest">Test via Wazuh Logtest (:55000)</button>
+              <button id="btn-live-rules-deploy" class="btn btn-primary btn-mini" type="button" data-i18n="live.rules_deploy">Deploy to Wazuh (:55000)</button>
+            </div>
+            <textarea id="live-rules-editor" class="input mono" rows="12" style="margin-top:10px;width:100%;font-size:11px;resize:vertical;" data-i18n-placeholder="live.rules_editor_ph" placeholder="Generate a rules pack, fetch from Wazuh Manager, or paste custom Wazuh XML rules here to edit, test via /logtest, and deploy..."></textarea>
+            <div id="live-logtest-results" class="hidden" style="margin-top:10px;max-height:240px;overflow:auto;"></div>
           </section>
 
           <section class="card hidden" data-live-panel="rules" style="margin-top:14px;">
@@ -1036,6 +1049,10 @@
               </div>
             </div>
             <div class="muted" style="font-size:12px;margin-bottom:10px;" data-i18n="bench.desc">Offline Python emulation of 12 external rules (Wazuh built-in + SigmaHQ-equivalent) evaluated strictly on exported wire records with zero access to internal labels, severity, or outcome fields.</div>
+            <details style="margin-bottom:10px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
+              <summary style="cursor:pointer;font-size:12px;font-weight:600;" data-i18n="bench.sigma_toggle">Custom Sigma YAML Rules (optional — evaluates real rules instead of emulated 12)</summary>
+              <textarea id="bench-sigma-yaml" class="input mono" rows="6" style="margin-top:8px;width:100%;font-size:11px;" placeholder="title: Suspicious PowerShell&#10;logsource:&#10;  category: process_creation&#10;detection:&#10;  selection:&#10;    CommandLine|contains:&#10;      - '-enc'&#10;  condition: selection"></textarea>
+            </details>
             <div id="bench-summary" class="hidden" style="display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;"></div>
             <div class="table-wrap">
               <table class="data-table">
