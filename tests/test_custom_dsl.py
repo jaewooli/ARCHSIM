@@ -821,18 +821,33 @@ def test_all_blueprints_threat_groups_and_best_of_n_yaml_roundtrip() -> None:
     )
     from archsim.security.verifier import verify_custom_scenario
     from archsim.simulator.dsl import (
+        THREAT_GROUP_PROFILES,
+        build_fallback_custom_scenario,
         build_threat_group_scenario,
         generate_scenarios_best_of_n,
         load_custom_scenarios_yaml,
     )
 
     base = _parse_natural_language_rules("aws eks")
+    assert len(THREAT_GROUP_PROFILES) >= 8
     for bp_key in TOPOLOGY_BLUEPRINTS:
         spec = apply_topology_generation_options(base, blueprint=bp_key, security_posture="vulnerable_lab")
-        for tg in ("scattered_spider", "teamtnt", "lockbit", "lazarus"):
-            sc = build_threat_group_scenario(tg, spec)
-            rep = verify_custom_scenario(sc, spec)
-            assert rep.passed is True, (bp_key, tg, rep.errors)
+        for tg in THREAT_GROUP_PROFILES:
+            for mode in ("kill_chain", "atomic"):
+                sc = build_threat_group_scenario(tg, spec, execution_mode=mode)
+                rep = verify_custom_scenario(sc, spec)
+                assert rep.passed is True, (bp_key, tg, mode, rep.errors)
+
+    # Fallback enriches ssh_password_auth / mfa_disabled and adjusts noisy vs stealth bursts
+    vuln_spec = apply_topology_generation_options(base, blueprint="onprem_ad_dmz", security_posture="vulnerable_lab")
+    for c in vuln_spec.components:
+        if c.id == "mgmt_bastion":
+            c.vulnerabilities = ["ssh_password_auth"]
+    sc_noisy = build_fallback_custom_scenario("web attack to db", vuln_spec, stealth_level="noisy")
+    sc_stealth = build_fallback_custom_scenario("web attack to db", vuln_spec, stealth_level="stealth")
+    assert sc_noisy.steps[0].burst_count >= 4
+    assert all(s.burst_count == 1 for s in sc_stealth.steps)
+    assert all(s.delay_seconds >= 90 for s in sc_stealth.steps[1:])
 
     # Long prompt + Best-of-N fallback angle suffixes stay <=48 id / <=120 name and round-trip cleanly
     long_prompt = "External attack to crown jewel database and object storage via WAF and Kubernetes cluster"

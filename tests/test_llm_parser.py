@@ -542,3 +542,62 @@ def test_posture_caps_and_blueprint_anchor_merging():
     assert verify_topology(merged).checks_passed == verify_topology(merged).checks_total
 
 
+def test_new_blueprints_posture_metadata_sync_repair_dedup_and_catalog() -> None:
+    from fastapi.testclient import TestClient
+
+    from archsim.api.app import app
+    from archsim.models import ArchitectureSpec, InfraComponent, InfraEdge, NetworkZone
+    from archsim.parsers.blueprints import (
+        TOPOLOGY_BLUEPRINTS,
+        apply_security_posture,
+        apply_topology_generation_options,
+    )
+    from archsim.parsers.natural_language import _parse_natural_language_rules
+    from archsim.security.verifier import repair_topology_deterministic, verify_topology
+
+    base = _parse_natural_language_rules("aws eks")
+    for bp_key in ("zero_trust_corp_hybrid", "cicd_devsecops_factory"):
+        assert bp_key in TOPOLOGY_BLUEPRINTS
+        spec = apply_topology_generation_options(base, blueprint=bp_key, security_posture="vulnerable_lab")
+        rep = verify_topology(spec)
+        assert rep.passed is True, (bp_key, rep.errors)
+        for comp in spec.components:
+            vset = {v.lower() for v in comp.vulnerabilities}
+            if "imds_v1" in vset:
+                assert comp.metadata.get("imds_v2_required") is False
+            if "mfa_disabled" in vset:
+                assert comp.metadata.get("mfa_enforced") is False
+            if "ssh_password_auth" in vset:
+                assert comp.metadata.get("ssh_password_auth") is True
+
+        hard = apply_security_posture(spec, "hardened")
+        assert all(c.metadata.get("encryption_at_rest") is True for c in hard.components)
+        assert all(c.metadata.get("ssh_password_auth") is False for c in hard.components if c.type == AssetType.BASTION)
+
+    # Edge deduplication merges allowed_ports & normalizes accidental public exposure on private_app
+    dup_spec = ArchitectureSpec(
+        name="DupTest",
+        components=[
+            InfraComponent(id="app", name="App", type=AssetType.WEB_APP, zone=NetworkZone.PRIVATE_APP, exposure="public"),
+            InfraComponent(id="db", name="DB", type=AssetType.DATABASE, zone=NetworkZone.DATA, exposure="restricted"),
+        ],
+        edges=[
+            InfraEdge(source="app", target="db", protocol="tcp", allowed_ports=[5432]),
+            InfraEdge(source="app", target="db", protocol="tcp", allowed_ports=[5433], description="read replica"),
+        ],
+    )
+    repaired, notes = repair_topology_deterministic(dup_spec)
+    assert next(c for c in repaired.components if c.id == "app").exposure == "internal"
+    app_db_edges = [e for e in repaired.edges if e.source == "app" and e.target == "db" and e.protocol == "tcp"]
+    assert len(app_db_edges) == 1
+    assert app_db_edges[0].allowed_ports == [5432, 5433]
+    assert app_db_edges[0].description == "read replica"
+    assert any("duplicate" in n.lower() for n in notes)
+
+    # Catalog exposes blueprints and threat_groups without breaking existing keys
+    cat = TestClient(app).get("/api/v1/catalog").json()
+    assert "zero_trust_corp_hybrid" in cat["blueprints"]
+    assert "cicd_devsecops_factory" in cat["blueprints"]
+    assert {"volt_typhoon", "midnight_blizzard", "fin7", "lapsus"} <= set(cat["threat_groups"])
+
+

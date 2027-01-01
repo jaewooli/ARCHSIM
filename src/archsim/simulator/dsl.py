@@ -1072,7 +1072,43 @@ def build_fallback_custom_scenario(
                     delay_seconds=35,
                     target_component=vc.id if LogSourceType.STORAGE_ACCESS in vc.log_sources else _find_comp([AssetType.OBJECT_STORAGE], LogSourceType.STORAGE_ACCESS),
                     preferred_asset_types=[AssetType.OBJECT_STORAGE],
-                    details={"vulnerability": vtag, "object_key": "exports/customer_records.parquet"},
+                    details={"vulnerability": vtag, "exploited_vuln": vtag, "object_key": "exports/customer_records.parquet"},
+                ),
+            )
+        elif "ssh_password_auth" in vlow and LogSourceType.SSH_AUTH in detected:
+            steps.insert(
+                min(1, len(steps)),
+                CustomScenarioStep(
+                    log_source=LogSourceType.SSH_AUTH,
+                    mitre_tactic="Credential Access",
+                    mitre_technique="T1110.001",
+                    event_type="ssh_password_bruteforce",
+                    action="ssh_login",
+                    outcome="alert",
+                    severity=Severity.HIGH,
+                    delay_seconds=20,
+                    burst_count=5,
+                    burst_interval_seconds=2,
+                    target_component=vc.id if LogSourceType.SSH_AUTH in vc.log_sources else _find_comp([AssetType.BASTION, AssetType.VM_SERVER], LogSourceType.SSH_AUTH),
+                    preferred_asset_types=[AssetType.BASTION, AssetType.VM_SERVER],
+                    details={"vulnerability": vtag, "exploited_vuln": vtag, "auth_method": "password"},
+                ),
+            )
+        elif "mfa_disabled" in vlow and LogSourceType.IDP_AUTH in detected:
+            steps.insert(
+                min(1, len(steps)),
+                CustomScenarioStep(
+                    log_source=LogSourceType.IDP_AUTH,
+                    mitre_tactic="Initial Access",
+                    mitre_technique="T1078.004",
+                    event_type="single_factor_sso_takeover",
+                    action="user_login",
+                    outcome="alert",
+                    severity=Severity.HIGH,
+                    delay_seconds=20,
+                    target_component=vc.id if LogSourceType.IDP_AUTH in vc.log_sources else _find_comp([AssetType.IDP_SSO, AssetType.VPN], LogSourceType.IDP_AUTH),
+                    preferred_asset_types=[AssetType.IDP_SSO, AssetType.VPN],
+                    details={"vulnerability": vtag, "exploited_vuln": vtag, "mfa_method": "none"},
                 ),
             )
 
@@ -1097,11 +1133,18 @@ def build_fallback_custom_scenario(
         )
 
     steps[0].delay_seconds = 0
-    for step in steps[1:]:
+    if stealth_level == "noisy" and steps[0].burst_count < 4:
+        steps[0] = steps[0].model_copy(update={"burst_count": 5, "burst_interval_seconds": 2})
+    elif stealth_level == "stealth":
+        steps[0] = steps[0].model_copy(update={"burst_count": 1})
+    for idx_s, step in enumerate(steps[1:], start=1):
         if stealth_level == "stealth":
             step.delay_seconds = max(90, step.delay_seconds * 2)
+            step.burst_count = 1
         elif stealth_level == "noisy":
             step.delay_seconds = max(5, min(15, step.delay_seconds))
+            if idx_s == 1 and step.burst_count < 3:
+                step.burst_count = 3
         elif step.delay_seconds < 25:
             step.delay_seconds = 30
 

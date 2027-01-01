@@ -53,6 +53,26 @@ THREAT_GROUP_PROFILES: dict[str, dict[str, Any]] = {
         "actor_category": ActorCategory.COMPROMISED_SERVICE,
         "mitre_summary": ["T1566", "T1195.002", "T1610", "T1071"],
     },
+    "volt_typhoon": {
+        "label": "Volt Typhoon (Edge VPN/FW Exploit → LotL Harvest → AD/Bastion → Staging)",
+        "actor_category": ActorCategory.EXTERNAL_ATTACKER,
+        "mitre_summary": ["T1190", "T1003.003", "T1021.004", "T1074.001"],
+    },
+    "midnight_blizzard": {
+        "label": "Midnight Blizzard (SSO Password Spray → OAuth Replay → IAM/Email Exfil)",
+        "actor_category": ActorCategory.EXTERNAL_ATTACKER,
+        "mitre_summary": ["T1110.003", "T1078.004", "T1098.003", "T1114.002"],
+    },
+    "fin7": {
+        "label": "FIN7 (Spearphish → PowerShell Dropper → Core Tier Pivot → DB Exfil)",
+        "actor_category": ActorCategory.COMPROMISED_ENDPOINT,
+        "mitre_summary": ["T1566.001", "T1059.001", "T1021", "T1041"],
+    },
+    "lapsus": {
+        "label": "LAPSUS$ (Insider/Contractor SSO → Git/CI/CD → Secrets Vault → Bulk Exfil)",
+        "actor_category": ActorCategory.INSIDER_THREAT,
+        "mitre_summary": ["T1078", "T1213.003", "T1555", "T1567.002"],
+    },
 }
 
 
@@ -216,6 +236,168 @@ def build_threat_group_scenario(
                 details={"db_name": "{db_name}", "session_id": "{session_id}", "ransom_note": "Restore-My-Files.txt"},
             ),
         ]
+    elif tg == "volt_typhoon":
+        c1, s1 = _find([AssetType.VPN, AssetType.FIREWALL, AssetType.WAF, AssetType.LOAD_BALANCER], LogSourceType.VPN_AUTH)
+        c2, s2 = _find([AssetType.BASTION, AssetType.VM_SERVER, AssetType.WORKSTATION, AssetType.EDR], LogSourceType.SSH_AUTH)
+        c3, s3 = _find([AssetType.ACTIVE_DIRECTORY, AssetType.IDP_SSO, AssetType.BASTION, AssetType.VM_SERVER], LogSourceType.IDP_AUTH)
+        c4, s4 = _find([AssetType.DATABASE, AssetType.OBJECT_STORAGE, AssetType.KUBERNETES, AssetType.VM_SERVER], LogSourceType.DB_AUDIT)
+        s2_os: Literal["any", "windows", "macos", "linux"] = "linux" if s2.value.startswith("edr_") else "any"
+        steps = [
+            CustomScenarioStep(
+                target_component=c1, log_source=s1,
+                mitre_tactic="Initial Access", mitre_technique="T1190",
+                event_type="edge_appliance_exploit", action="vpn_zero_day_entry",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=0,
+                burst_count=4, burst_interval_seconds=2,
+                produces_facts=["edge_foothold"],
+                details={"src_ip": "{client_ip}", "session_id": "{session_id}", "user": "{user}"},
+            ),
+            CustomScenarioStep(
+                target_component=c2, log_source=s2,
+                mitre_tactic="Credential Access", mitre_technique="T1003.003",
+                event_type="lotl_credential_harvest", action="ntds_shadow_copy",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=45,
+                os_filter=s2_os,
+                requires_facts=["edge_foothold"], produces_facts=["stolen_ad_creds"],
+                details={"session_id": "{session_id}", "command_line": "grep -i secret /etc/shadow" if s2_os == "linux" else "ntdsutil snapshot"},
+            ),
+            CustomScenarioStep(
+                target_component=c3, log_source=s3,
+                mitre_tactic="Lateral Movement", mitre_technique="T1021.004",
+                event_type="lotl_admin_pivot", action="remote_admin_session",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=60,
+                requires_facts=["stolen_ad_creds"], produces_facts=["admin_pivot"],
+                details={"user": "{user}", "session_id": "{session_id}", "stolen_token": "{stolen_token}"},
+            ),
+            CustomScenarioStep(
+                target_component=c4, log_source=s4,
+                mitre_tactic="Collection", mitre_technique="T1074.001",
+                event_type="stealth_data_staging", action="stage_archive",
+                outcome="alert", severity=Severity.CRITICAL, delay_seconds=90,
+                requires_facts=["admin_pivot"],
+                details={"db_name": "{db_name}", "bucket": "{bucket}", "session_id": "{session_id}"},
+            ),
+        ]
+    elif tg == "midnight_blizzard":
+        c1, s1 = _find([AssetType.IDP_SSO, AssetType.VPN, AssetType.WAF], LogSourceType.IDP_AUTH)
+        c2, s2 = _find([AssetType.IDP_SSO, AssetType.VPN], LogSourceType.IDP_AUTH)
+        c3, s3 = _find([AssetType.IAM, AssetType.SECRETS_MANAGER, AssetType.EMAIL_GATEWAY], LogSourceType.IAM_AUDIT)
+        c4, s4 = _find([AssetType.EMAIL_GATEWAY, AssetType.OBJECT_STORAGE, AssetType.DATABASE], LogSourceType.EMAIL_SECURITY)
+        steps = [
+            CustomScenarioStep(
+                target_component=c1, log_source=s1,
+                mitre_tactic="Credential Access", mitre_technique="T1110.003",
+                event_type="oauth_password_spray", action="auth_attempt",
+                outcome="failure", severity=Severity.MEDIUM, delay_seconds=0,
+                burst_count=7, burst_interval_seconds=2,
+                produces_facts=["valid_sso_cred"],
+                details={"src_ip": "{client_ip}", "user": "{user}", "session_id": "{session_id}", "auth_method": "password"},
+            ),
+            CustomScenarioStep(
+                target_component=c2, log_source=s2,
+                mitre_tactic="Initial Access", mitre_technique="T1078.004",
+                event_type="rogue_oauth_app_login", action="oauth_token_exchange",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=30,
+                requires_facts=["valid_sso_cred"], produces_facts=["oauth_token"],
+                details={"user": "{user}", "session_id": "{session_id}", "stolen_token": "{stolen_token}"},
+            ),
+            CustomScenarioStep(
+                target_component=c3, log_source=s3,
+                mitre_tactic="Privilege Escalation", mitre_technique="T1098.003",
+                event_type="cloud_app_permission_grant", action="add_app_role_assignment",
+                outcome="alert", severity=Severity.CRITICAL, delay_seconds=45,
+                requires_facts=["oauth_token"], produces_facts=["app_mail_token"],
+                details={"role_arn": "{assumed_role_arn}", "access_key_id": "{temp_access_key}", "session_id": "{session_id}"},
+            ),
+            CustomScenarioStep(
+                target_component=c4, log_source=s4,
+                mitre_tactic="Exfiltration", mitre_technique="T1114.002",
+                event_type="exec_mailbox_bulk_collection", action="graph_mail_export",
+                outcome="alert", severity=Severity.CRITICAL, delay_seconds=60,
+                requires_facts=["app_mail_token"],
+                details={"user": "{user}", "bucket": "{bucket}", "session_id": "{session_id}"},
+            ),
+        ]
+    elif tg == "fin7":
+        c1, s1 = _find([AssetType.EMAIL_GATEWAY, AssetType.WORKSTATION], LogSourceType.EMAIL_SECURITY)
+        c2, s2 = _find([AssetType.WORKSTATION, AssetType.EDR], LogSourceType.EDR_PROCESS)
+        c3, s3 = _find([AssetType.KUBERNETES, AssetType.VM_SERVER, AssetType.MICROSERVICE, AssetType.BASTION], LogSourceType.K8S_AUDIT)
+        c4, s4 = _find([AssetType.DATABASE, AssetType.DATA_WAREHOUSE, AssetType.OBJECT_STORAGE], LogSourceType.DB_AUDIT)
+        s2_os_f: Literal["any", "windows", "macos", "linux"] = "windows" if s2.value.startswith("edr_") else "any"
+        steps = [
+            CustomScenarioStep(
+                target_component=c1, log_source=s1,
+                mitre_tactic="Initial Access", mitre_technique="T1566.001",
+                event_type="maldoc_phish_lure", action="deliver_attachment",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=0,
+                produces_facts=["phish_opened"],
+                details={"user": "{user}", "session_id": "{session_id}", "subject": "Vendor Payment Remittance"},
+            ),
+            CustomScenarioStep(
+                target_component=c2, log_source=s2,
+                mitre_tactic="Execution", mitre_technique="T1059.001",
+                event_type="jscript_powershell_dropper", action="powershell_exec",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=25,
+                os_filter=s2_os_f,
+                requires_facts=["phish_opened"], produces_facts=["endpoint_beacon"],
+                details={"parent_process": "winword.exe", "command_line": "powershell.exe -nop -w hidden -enc JABj", "session_id": "{session_id}"},
+            ),
+            CustomScenarioStep(
+                target_component=c3, log_source=s3,
+                mitre_tactic="Lateral Movement", mitre_technique="T1021",
+                event_type="payment_app_tier_pivot", action="remote_service_exec",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=40,
+                requires_facts=["endpoint_beacon"], produces_facts=["payment_tier_access"],
+                details={"namespace": "{namespace}", "service": "{service}", "session_id": "{session_id}"},
+            ),
+            CustomScenarioStep(
+                target_component=c4, log_source=s4,
+                mitre_tactic="Exfiltration", mitre_technique="T1041",
+                event_type="cardholder_db_exfil", action="bulk_select_exfil",
+                outcome="alert", severity=Severity.CRITICAL, delay_seconds=45,
+                requires_facts=["payment_tier_access"],
+                details={"db_name": "{db_name}", "query": "SELECT pan_masked, customer_id FROM transactions LIMIT 50000;", "session_id": "{session_id}"},
+            ),
+        ]
+    elif tg == "lapsus":
+        c1, s1 = _find([AssetType.IDP_SSO, AssetType.VPN, AssetType.WORKSTATION], LogSourceType.IDP_AUTH)
+        c2, s2 = _find([AssetType.GIT_REPO, AssetType.CICD, AssetType.BASTION, AssetType.VM_SERVER], LogSourceType.CICD_AUDIT)
+        c3, s3 = _find([AssetType.SECRETS_MANAGER, AssetType.IAM, AssetType.KUBERNETES], LogSourceType.CLOUD_AUDIT)
+        c4, s4 = _find([AssetType.OBJECT_STORAGE, AssetType.DATABASE, AssetType.DATA_WAREHOUSE], LogSourceType.STORAGE_ACCESS)
+        steps = [
+            CustomScenarioStep(
+                target_component=c1, log_source=s1,
+                mitre_tactic="Initial Access", mitre_technique="T1078",
+                event_type="contractor_sso_takeover", action="sso_login",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=0,
+                produces_facts=["insider_sso"],
+                details={"user": "{user}", "session_id": "{session_id}", "stolen_token": "{stolen_token}"},
+            ),
+            CustomScenarioStep(
+                target_component=c2, log_source=s2,
+                mitre_tactic="Collection", mitre_technique="T1213.003",
+                event_type="source_code_bulk_clone", action="git_clone_all",
+                outcome="alert", severity=Severity.HIGH, delay_seconds=30,
+                requires_facts=["insider_sso"], produces_facts=["repo_secrets"],
+                details={"user": "{user}", "service": "{service}", "session_id": "{session_id}"},
+            ),
+            CustomScenarioStep(
+                target_component=c3, log_source=s3,
+                mitre_tactic="Credential Access", mitre_technique="T1555",
+                event_type="vault_secrets_dump", action="GetSecretValue",
+                outcome="alert", severity=Severity.CRITICAL, delay_seconds=35,
+                requires_facts=["repo_secrets"], produces_facts=["prod_secrets"],
+                details={"access_key_id": "{temp_access_key}", "role_arn": "{assumed_role_arn}", "session_id": "{session_id}"},
+            ),
+            CustomScenarioStep(
+                target_component=c4, log_source=s4,
+                mitre_tactic="Exfiltration", mitre_technique="T1567.002",
+                event_type="extortion_bulk_exfil", action="GetObject",
+                outcome="alert", severity=Severity.CRITICAL, delay_seconds=40,
+                requires_facts=["prod_secrets"],
+                details={"bucket": "{bucket}", "db_name": "{db_name}", "session_id": "{session_id}"},
+            ),
+        ]
     else:  # lazarus
         c1, s1 = _find([AssetType.EMAIL_GATEWAY, AssetType.WORKSTATION], LogSourceType.EMAIL_SECURITY)
         c2, s2 = _find([AssetType.CICD, AssetType.GIT_REPO, AssetType.WORKSTATION, AssetType.BASTION], LogSourceType.CICD_AUDIT)
@@ -256,19 +438,25 @@ def build_threat_group_scenario(
             ),
         ]
 
+    eff_actor_cat: ActorCategory = profile["actor_category"]
     if execution_mode == "atomic":
         # Stratus Red Team style: focus on the highest-signal single TTP step
         atomic_step = steps[min(2, len(steps) - 1)].model_copy(update={"delay_seconds": 0, "requires_facts": []})
         steps = [atomic_step]
+        target_comp = next((c for c in spec.components if c.id == atomic_step.target_component), None)
+        if target_comp is not None and not (
+            target_comp.exposure == "public" or target_comp.zone in (NetworkZone.DMZ, NetworkZone.INTERNET)
+        ):
+            eff_actor_cat = ActorCategory.INSIDER_THREAT
 
     title_suffix = " (Atomic TTP)" if execution_mode == "atomic" else ""
     cleaned_desc = _clean_prompt_one_line(prompt)
-    enriched_steps = _infer_missing_movement_fields(steps, spec, actor_category=profile["actor_category"])
+    enriched_steps = _infer_missing_movement_fields(steps, spec, actor_category=eff_actor_cat)
     return CustomAttackScenario(
         id=f"apt_{tg}_{execution_mode}",
         name=f"{profile['label']}{title_suffix}",
         description=(cleaned_desc or f"Adversary emulation profile for {tg} grounded in {spec.name}."),
-        actor_category=profile["actor_category"],
+        actor_category=eff_actor_cat,
         steps=enriched_steps,
     )
 
@@ -595,6 +783,7 @@ def build_attack_path_scenario(
             details.setdefault("role_arn", "{assumed_role_arn}")
         if vuln_tag:
             details["cve"] = vuln_tag
+            details["exploited_vuln"] = vuln_tag
 
         if prev_edge and prev_edge.edge_type == "identity_trust":
             vector_desc = f"Identity Trust ({proto}/{port}) → {act}"

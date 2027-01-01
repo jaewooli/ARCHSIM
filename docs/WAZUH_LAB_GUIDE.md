@@ -73,7 +73,7 @@ docker compose -f labs/wazuh/docker-compose.wazuh.yml up -d
 ## 4. ArchSim 커스텀 탐지 룰 설치 (`archsim_rules.xml`)
 > **공존 설정**: 기본 `archsim_rules.xml`(부모 룰 `100500`)과 추가 생성한 룰팩을 함께 쓰려면 웹 대시보드의 **Coexist with base archsim_rules.xml (`parent_rule_id = 100500`)** 체크박스 또는 CLI `--parent-rule-id 100500` 옵션을 사용하고 파일명을 `z_archsim_generated_rules.xml`처럼 `archsim_rules.xml` 뒤에 로드되도록 배치하세요.
 
-Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100517`, `type="pcre2"` 검증 완료)을 설치합니다.
+Wazuh Manager에서 `/var/log/archsim.json` 및 `/var/log/archsim-win.json` 이벤트를 MITRE ATT&CK 기반으로 자동 탐지하려면 [archsim_rules.xml](../labs/wazuh/archsim_rules.xml) (`100500`–`100518`, `type="pcre2"` 검증 완료)을 설치합니다.
 ```bash
 cp labs/wazuh/archsim_rules.xml /var/ossec/etc/rules/archsim_rules.xml
 chown root:wazuh /var/ossec/etc/rules/archsim_rules.xml

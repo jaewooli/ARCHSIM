@@ -606,8 +606,30 @@ def repair_topology_deterministic(
             default_vendor = ASSET_CATALOG[comp.type].default_vendor
             repairs.append(f"Normalized incompatible vendor '{comp.vendor}' on '{comp.id}' -> '{default_vendor}'")
             comp.vendor = default_vendor
+        # Normalize accidental public exposure on strictly internal zones (keep DATA zone as T-INV-4 advisory)
+        if comp.zone in (NetworkZone.PRIVATE_APP, NetworkZone.CORPORATE, NetworkZone.MANAGEMENT) and comp.exposure == "public":
+            comp.exposure = "internal"
+            repairs.append(f"Normalized exposure='public' -> 'internal' on '{comp.id}' (zone={comp.zone.value})")
 
     _repair_topology_realism(repaired, repairs)
+
+    # Deduplicate duplicate (source, target, protocol, edge_type) edges while merging allowed_ports
+    dedup_edges: dict[tuple[str, str, str, str], InfraEdge] = {}
+    dup_removed = 0
+    for edge in repaired.edges:
+        ekey = (edge.source, edge.target, (edge.protocol or "").strip().lower(), edge.edge_type)
+        prev = dedup_edges.get(ekey)
+        if prev is None:
+            dedup_edges[ekey] = edge.model_copy(update={"allowed_ports": sorted(set(edge.allowed_ports))})
+        else:
+            dup_removed += 1
+            merged_ports = sorted(set(prev.allowed_ports) | set(edge.allowed_ports))
+            prev.allowed_ports = merged_ports
+            if not prev.description and edge.description:
+                prev.description = edge.description
+    if dup_removed > 0:
+        repaired.edges = list(dedup_edges.values())
+        repairs.append(f"Merged {dup_removed} duplicate topology edge(s)")
 
     before_edges = {(e.source, e.target) for e in repaired.edges}
     repaired = enrich_architecture(repaired)

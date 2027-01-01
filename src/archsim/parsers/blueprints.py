@@ -283,6 +283,91 @@ TOPOLOGY_BLUEPRINTS: dict[str, dict[str, Any]] = {
             ("rag_eks", "secops_siem", "https", "network", [1514]),
         ],
     },
+    "zero_trust_corp_hybrid": {
+        "label": "Zero-Trust Corporate & Cloud Hybrid",
+        "components": [
+            ("corp_okta", "Okta Zero-Trust SSO", AssetType.IDP_SSO, NetworkZone.CLOUD_CONTROL_PLANE, "okta", "public", "tier0_crown_jewel"),
+            ("corp_email", "Proofpoint Email Security", AssetType.EMAIL_GATEWAY, NetworkZone.INTERNET, "proofpoint", "public", None),
+            ("edge_waf", "Cloudflare WAF", AssetType.WAF, NetworkZone.DMZ, "cloudflare_waf", "public", None),
+            ("api_gateway", "Zero-Trust API Gateway", AssetType.API_GATEWAY, NetworkZone.DMZ, "kong", "public", None),
+            ("corp_vpn", "Zero-Trust Access Gateway (ZTNA)", AssetType.VPN, NetworkZone.DMZ, "paloalto_globalprotect", "public", None),
+            ("web_portal", "Internal/External Web Portal", AssetType.WEB_APP, NetworkZone.PRIVATE_APP, "nginx", "internal", None),
+            ("core_services", "Core Business Microservices", AssetType.MICROSERVICE, NetworkZone.PRIVATE_APP, "spring_boot", "internal", None),
+            ("corporate_workstations", "Corporate Managed Endpoints", AssetType.WORKSTATION, NetworkZone.CORPORATE, "crowdstrike_falcon", "internal", None),
+            ("corp_edr", "CrowdStrike Falcon EDR", AssetType.EDR, NetworkZone.CLOUD_CONTROL_PLANE, "crowdstrike_falcon", "internal", None),
+            ("corp_dlp", "Enterprise DLP", AssetType.DLP, NetworkZone.CORPORATE, "symantec_dlp", "restricted", None),
+            ("aws_iam", "AWS IAM Control Plane", AssetType.IAM, NetworkZone.CLOUD_CONTROL_PLANE, "aws_iam", "restricted", "tier0_crown_jewel"),
+            ("primary_db", "PostgreSQL Primary RDS", AssetType.DATABASE, NetworkZone.DATA, "aws_rds", "restricted", "tier0_crown_jewel"),
+            ("vault_secrets", "HashiCorp Vault", AssetType.SECRETS_MANAGER, NetworkZone.DATA, "hashicorp_vault", "restricted", "tier0_crown_jewel"),
+            ("secops_siem", "Wazuh SIEM Manager", AssetType.SIEM, NetworkZone.MANAGEMENT, "wazuh", "restricted", None),
+        ],
+        "edges": [
+            ("edge_waf", "api_gateway", "https", "network", [443]),
+            ("api_gateway", "web_portal", "https", "network", [443]),
+            ("web_portal", "core_services", "https", "network", [8443]),
+            ("core_services", "primary_db", "tcp/5432", "network", [5432]),
+            ("core_services", "vault_secrets", "https", "network", [8200]),
+            ("corporate_workstations", "corp_okta", "https", "network", [443]),
+            ("corporate_workstations", "corp_email", "https", "network", [443]),
+            ("corporate_workstations", "corp_vpn", "https", "network", [443]),
+            ("corporate_workstations", "corp_edr", "https", "network", [443]),
+            ("corporate_workstations", "corp_dlp", "https", "network", [443]),
+            ("corp_vpn", "web_portal", "https", "network", [443]),
+            ("corp_okta", "aws_iam", "saml/oidc", "identity_trust", [443]),
+            ("core_services", "aws_iam", "oidc", "identity_trust", [443]),
+            ("aws_iam", "vault_secrets", "iam-policy/https", "identity_trust", [443]),
+            ("corp_edr", "secops_siem", "https", "network", [1514]),
+            ("corp_dlp", "secops_siem", "syslog", "network", [514]),
+            ("core_services", "secops_siem", "https", "network", [1514]),
+        ],
+    },
+    "cicd_devsecops_factory": {
+        "label": "DevSecOps CI/CD & Supply Chain Factory",
+        "components": [
+            ("edge_waf", "AWS WAFv2", AssetType.WAF, NetworkZone.DMZ, "aws_waf", "public", None),
+            ("public_alb", "Application Load Balancer", AssetType.LOAD_BALANCER, NetworkZone.DMZ, "aws_alb", "public", None),
+            ("corp_vpn", "Engineering VPN", AssetType.VPN, NetworkZone.DMZ, "paloalto_globalprotect", "public", None),
+            ("prod_eks", "Production EKS Cluster", AssetType.KUBERNETES, NetworkZone.PRIVATE_APP, "aws_eks", "internal", None),
+            ("web_portal", "Customer Web Frontend", AssetType.WEB_APP, NetworkZone.PRIVATE_APP, "nginx", "internal", None),
+            ("primary_db", "Production PostgreSQL RDS", AssetType.DATABASE, NetworkZone.DATA, "aws_rds", "restricted", "tier0_crown_jewel"),
+            ("artifacts_s3", "Build Artifacts & Releases S3", AssetType.OBJECT_STORAGE, NetworkZone.DATA, "aws_s3", "restricted", "tier0_crown_jewel"),
+            ("vault_secrets", "HashiCorp Vault Signing Keys", AssetType.SECRETS_MANAGER, NetworkZone.MANAGEMENT, "hashicorp_vault", "restricted", "tier0_crown_jewel"),
+            ("corp_git", "GitHub Enterprise Repos", AssetType.GIT_REPO, NetworkZone.CLOUD_CONTROL_PLANE, "github_enterprise", "restricted", "tier0_crown_jewel"),
+            ("gh_actions", "GitHub Actions CI/CD Runners", AssetType.CICD, NetworkZone.CLOUD_CONTROL_PLANE, "github_actions", "restricted", None),
+            ("prod_ecr", "AWS ECR Container Registry", AssetType.CONTAINER_REGISTRY, NetworkZone.MANAGEMENT, "aws_ecr", "restricted", None),
+            ("corp_okta", "Okta Enterprise SSO", AssetType.IDP_SSO, NetworkZone.CLOUD_CONTROL_PLANE, "okta", "public", "tier0_crown_jewel"),
+            ("aws_iam", "AWS IAM Control Plane", AssetType.IAM, NetworkZone.CLOUD_CONTROL_PLANE, "aws_iam", "restricted", "tier0_crown_jewel"),
+            ("corporate_workstations", "Developer Workstations", AssetType.WORKSTATION, NetworkZone.CORPORATE, "crowdstrike_falcon", "internal", None),
+            ("corp_edr", "CrowdStrike Falcon EDR", AssetType.EDR, NetworkZone.CLOUD_CONTROL_PLANE, "crowdstrike_falcon", "internal", None),
+            ("mgmt_bastion", "Release Ops Bastion", AssetType.BASTION, NetworkZone.MANAGEMENT, "openssh", "restricted", None),
+            ("secops_siem", "Wazuh SIEM Manager", AssetType.SIEM, NetworkZone.MANAGEMENT, "wazuh", "restricted", None),
+        ],
+        "edges": [
+            ("edge_waf", "public_alb", "https", "network", [443]),
+            ("public_alb", "web_portal", "https", "network", [443]),
+            ("web_portal", "prod_eks", "https", "network", [8443]),
+            ("prod_eks", "primary_db", "tcp/5432", "network", [5432]),
+            ("prod_eks", "artifacts_s3", "https", "network", [443]),
+            ("prod_eks", "vault_secrets", "https", "network", [8200]),
+            ("corporate_workstations", "corp_okta", "https", "network", [443]),
+            ("corporate_workstations", "corp_git", "https", "network", [443]),
+            ("corporate_workstations", "corp_vpn", "https", "network", [443]),
+            ("corporate_workstations", "corp_edr", "https", "network", [443]),
+            ("corp_git", "gh_actions", "https", "network", [443]),
+            ("gh_actions", "prod_ecr", "https", "network", [443]),
+            ("gh_actions", "artifacts_s3", "https", "network", [443]),
+            ("gh_actions", "vault_secrets", "https", "network", [8200]),
+            ("prod_ecr", "prod_eks", "https", "network", [443]),
+            ("corp_vpn", "mgmt_bastion", "ssh", "network", [22]),
+            ("mgmt_bastion", "prod_eks", "https", "network", [443]),
+            ("corp_okta", "aws_iam", "saml/oidc", "identity_trust", [443]),
+            ("gh_actions", "aws_iam", "oidc", "identity_trust", [443]),
+            ("prod_eks", "aws_iam", "irsa/oidc", "identity_trust", [443]),
+            ("aws_iam", "artifacts_s3", "iam-policy/https", "identity_trust", [443]),
+            ("corp_edr", "secops_siem", "https", "network", [1514]),
+            ("prod_eks", "secops_siem", "https", "network", [1514]),
+        ],
+    },
 }
 
 
@@ -400,8 +485,11 @@ def apply_security_posture(
         for comp in out.components:
             comp.vulnerabilities = []
             comp.metadata["security_posture"] = "hardened"
+            comp.metadata["encryption_at_rest"] = True
             for wf in weak_flags:
                 comp.metadata.pop(wf, None)
+            if comp.type == AssetType.BASTION:
+                comp.metadata["ssh_password_auth"] = False
             if comp.type in (AssetType.IDP_SSO, AssetType.VPN, AssetType.IAM):
                 comp.metadata["mfa_enforced"] = True
                 comp.metadata.pop("mfa_enabled", None)
@@ -411,6 +499,17 @@ def apply_security_posture(
                 comp.metadata.pop("imdsv2_required", None)
                 comp.metadata.pop("imds_v1", None)
         return out
+
+    def _sync_vuln_metadata(comp: InfraComponent) -> None:
+        vset = {v.lower() for v in comp.vulnerabilities}
+        if "imds_v1" in vset:
+            comp.metadata["imds_v2_required"] = False
+        if "mfa_disabled" in vset:
+            comp.metadata["mfa_enforced"] = False
+        if "ssh_password_auth" in vset:
+            comp.metadata["ssh_password_auth"] = True
+        if "unencrypted_exports" in vset or "unencrypted" in vset:
+            comp.metadata["encryption_at_rest"] = False
 
     if posture == "realistic":
         for comp in out.components:
@@ -428,6 +527,8 @@ def apply_security_posture(
                     cand.vulnerabilities.append(vuln_tag)
                     cand.metadata[vuln_tag] = True
                     break
+        for comp in out.components:
+            _sync_vuln_metadata(comp)
         return out
 
     # vulnerable_lab: focused chainable CloudGoat/Ludus training path (capped at 6 total, max 2/node)
@@ -457,6 +558,8 @@ def apply_security_posture(
                     total += 1
                 if not tag.upper().startswith("CVE-"):
                     comp.metadata[tag] = True
+    for comp in out.components:
+        _sync_vuln_metadata(comp)
     return out
 
 

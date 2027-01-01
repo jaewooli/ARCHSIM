@@ -12,7 +12,7 @@
 [![OCSF](https://img.shields.io/badge/OCSF-v1.1-6366f1?style=flat-square)](#simulation-15-export-formats--detection-rules)
 [![MITRE](https://img.shields.io/badge/MITRE-ATT%26CK%20%7C%20D3FEND%20%7C%20STIX%202.1-dc2626?style=flat-square)](#formal-threat-modeling-cti--kill-chain-studio)
 
-[Quick Start](#quick-start) · [Why ArchSim?](#why-archsim) · [Architecture](#architecture) · [Codebase Map](docs/ARCHITECTURE.md) · [Key Features](#key-features) · [Wazuh 4.9.2 Lab](#wazuh-492-live-practice-lab) · [Demos](#end-to-end-demos) · [CLI](#cli-reference) · [API](#rest-api-reference-archsim-serve) · [LLM Setup](#llm-configuration)
+[Quick Start](#quick-start) · [한국어 가이드](docs/USER_GUIDE_KO.md) · [Why ArchSim?](#why-archsim) · [Architecture](#architecture) · [Codebase Map](docs/ARCHITECTURE.md) · [Key Features](#key-features) · [Wazuh 4.9.2 Lab](#wazuh-492-live-practice-lab) · [Demos](#end-to-end-demos) · [CLI](#cli-reference) · [API](#rest-api-reference-archsim-serve) · [LLM Setup](#llm-configuration)
 
 </div>
 
@@ -41,7 +41,7 @@ Given any infrastructure specification — **YAML/JSON topology, Terraform HCL/`
 
 ```mermaid
 flowchart LR
-  subgraph IN["Inputs (5 Parsers + 7 Blueprints)"]
+  subgraph IN["Inputs (5 Parsers + 9 Blueprints)"]
     I1["YAML / JSON\nTopology"]
     I2["Terraform HCL\n.tf.json / Plan"]
     I3["Kubernetes &\nDocker Compose"]
@@ -75,10 +75,10 @@ flowchart LR
 
 ## Key Features
 
-### Topology Parsing (5 Formats) & 7 Verified Blueprints
+### Topology Parsing (5 Formats) & 9 Verified Blueprints
 
 - **5 Input Parsers**: YAML/JSON topology, Terraform (HCL, `.tf.json`, Plan/State JSON with variables/locals/modules), Kubernetes (2-pass Service/Ingress/RBAC/PodSecurity), Docker Compose (`ports`, privileges, `depends_on`), and Korean/English natural language with OpenAI-compatible LLM harness (`repair`/`refine` loops with strict invariant gating).
-- **7 Zero-Unmediated-Crossing Blueprints** (all verified `T-INV-1..7` & `unmediated_crossings_count == 0`):
+- **9 Zero-Unmediated-Crossing Blueprints** (all verified `T-INV-1..7` & `unmediated_crossings_count == 0`):
 
 | Blueprint ID | Domain & Stack | Key Trust Boundaries |
 | :--- | :--- | :--- |
@@ -89,8 +89,10 @@ flowchart LR
 | `healthcare_emr_hybrid` | Healthcare EMR Hybrid | WAF → EMR API GW → EMR App → DB + AD/VPN/Email/EDR |
 | `ecommerce_high_traffic` | E-Commerce High-Traffic | CDN → WAF → ALB → EKS → Redis/RDS/S3 + ECR/GitHub Actions |
 | `ai_rag_platform` | AI / RAG LLM Platform | WAF → LLM API GW → RAG/vLLM EKS → Vector DB/Model S3/Cache |
+| `zero_trust_corp_hybrid` | Zero-Trust Corporate & Cloud Hybrid | Okta/Email/EDR → ZTNA VPN/WAF/API GW → Web/Services → DB/Vault/DLP + IAM |
+| `cicd_devsecops_factory` | DevSecOps CI/CD & Supply Chain Factory | GitHub Enterprise → Actions → ECR/Vault → EKS ← WAF/ALB + RDS/S3/IAM |
 
-- **Natural Language Hardening**: Supports Korean multi-negation (`"WAF와 VPN 없이"` / `"WAF, VPN 없이"`), auto-places standalone `web_app` nodes in `dmz` (`public`) for minimal 2-tier prompts, recognizes AI/RAG & OT/SCADA keywords, and enforces canonical security posture metadata (`mfa_enforced`, `imds_v2_required`).
+- **Natural Language & Posture Hardening**: Supports Korean multi-negation (`"WAF와 VPN 없이"` / `"WAF, VPN 없이"`), auto-places standalone `web_app` nodes in `dmz` (`public`) for minimal 2-tier prompts, recognizes AI/RAG & OT/SCADA keywords, synchronizes canonical security posture metadata (`mfa_enforced`, `imds_v2_required`, `encryption_at_rest`, `ssh_password_auth`) across `hardened`/`realistic`/`vulnerable_lab`, and performs deterministic edge deduplication (merging `allowed_ports`) & non-public zone exposure normalization.
 
 ### Formal Threat Modeling, CTI & Kill-Chain Studio
 
@@ -98,7 +100,7 @@ flowchart LR
 - **Threat Frameworks & Export**: MITRE D3FEND countermeasure mapping, Diamond Model, Lockheed Martin 7-Stage Kill Chain, and **STIX 2.1 Attack Flow v2** JSON bundles (with `TAxxxx` tactic IDs and resolving `identity` SDO).
 - **CTI Advisory Analyzer** (`POST /api/v1/cti/analyze`): Extracts CVEs, MITRE TTPs, and vendor/product mentions with word-boundary matching, maps them onto active topology nodes, and synthesizes ready-to-compile scenario prompts.
 - **Best-of-N Scenario Engine & Interactive Storyboard**: Parallel `balanced`/`deep` candidate generation scored by `30% Deterministic Rubric + 70% Purple-Team LLM Judge` with critique-polish refinement, `requires_facts`/`produces_facts` runtime gating, selectable candidate tabs, step reorder/delete (`normalize_steps=true`), and live YAML edit/re-verify.
-- **4 Pre-Verified Threat Groups**: `scattered_spider`, `teamtnt`, `lockbit`, and `lazarus` — verified `passed=True` across all 7 blueprints.
+- **8 Pre-Verified Threat Groups & 20 Built-In Scenarios**: `scattered_spider`, `teamtnt`, `lockbit`, `lazarus`, `volt_typhoon`, `midnight_blizzard`, `fin7`, and `lapsus` — all verified `passed=True` across all **9 blueprints** in both `kill_chain` and `atomic` modes (**144 combinations**), plus 20 built-in MITRE ATT&CK scenarios and vulnerability-aware offline fallback (`CVE-*`, `imds_v1`, `public_bucket`, `ssh_password_auth`, `mfa_disabled`) with `stealth`/`noisy` pacing.
 
 ### Simulation, 15 Export Formats & Detection Rules
 
@@ -174,7 +176,7 @@ flowchart LR
   subgraph WAZUH["Wazuh 4.9.2 Stack"]
     AUTH["wazuh-authd\n(1515/tcp TLS)"]
     REM["wazuh-remoted\n(1514/tcp AES-256-CBC)"]
-    AN["wazuh-analysisd\n(archsim_rules.xml 100500-100517)"]
+    AN["wazuh-analysisd\n(archsim_rules.xml 100500-100518)"]
     DB["wazuh-db\n(Syscollector · SCA · FIM)"]
     IDX["Wazuh Indexer & Dashboard\n(https://localhost:8443)"]
     AUTH --> REM --> AN --> IDX
@@ -238,7 +240,7 @@ bash labs/wazuh/start-wazuh-lab.sh examples/enterprise_saas.yaml
 | **Inventory Data (`Syscollector`)** | `osinfo`, `hwinfo`, `netiface`, `netaddr`, open `ports` (from `edges.allowed_ports`), CVE-mapped `packages`, and running `processes` |
 | **SCA (Compliance)** | OS-specific CIS checks & compliance scores reflecting asset misconfigurations (`imds_v1`, `mfa_enforced: false`, `ssh_password_auth`, `privileged`, `unencrypted`, CVEs) |
 | **Integrity Monitoring (`FIM`)** | Real-time `8:syscheck:` `added`/`modified`/`deleted` alerts (built-in rule `550`, MD5/SHA1/SHA256 hashes) triggered by file-tampering/ransomware/webshell events |
-| **Threat Hunting / Events** | Baseline episodes, gray-area noise, native OS/Sysmon/IDS logs (`Suricata EVE`, `Zeek JSON`), and MITRE-tagged attacks matched by [labs/wazuh/archsim_rules.xml](labs/wazuh/archsim_rules.xml) (`100500`–`100517`) |
+| **Threat Hunting / Events** | Baseline episodes, gray-area noise, native OS/Sysmon/IDS logs (`Suricata EVE`, `Zeek JSON`), `vuln_scan.json` CVE baseline (`100518`), and MITRE-tagged attacks matched by [labs/wazuh/archsim_rules.xml](labs/wazuh/archsim_rules.xml) (`100500`–`100518`) |
 | **Active Response** | Inbound `#!-execd` commands auto-block attacker IPs inside ArchSim in real time, plus optional webhook [labs/wazuh/archsim-active-response.sh](labs/wazuh/archsim-active-response.sh) |
 
 > [!NOTE]
@@ -334,7 +336,7 @@ Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 | :--- | :--- |
 | `GET /` | Interactive ArchSim SOC Studio Web Dashboard |
 | `GET /health` | Health, release version (`1.3.0`), and LLM configuration status |
-| `GET /api/v1/catalog` | Asset catalog, actor categories, scale presets, and MITRE ATT&CK scenarios |
+| `GET /api/v1/catalog` | Asset catalog (`29` types), actor categories, scale presets, `20` MITRE scenarios, `9` blueprints, & `8` threat groups |
 | `GET /api/v1/examples` | Built-in example topologies (YAML, Terraform, K8s, Korean NL) |
 | `POST /api/v1/parse` | Parse raw architecture input into normalized `ArchitectureSpec` |
 | `POST /api/v1/topology/generate` | Generate & verify a topology YAML from natural language (rule or LLM harness) |
@@ -355,7 +357,7 @@ Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 | `POST /api/v1/replay` | Stream simulated telemetry into Syslog UDP/TCP, Splunk HEC, or OpenSearch |
 | `POST /api/v1/audit` | Shift-Left security & attack-path audit (`json`, `markdown`, `sarif`) |
 | `POST /api/v1/rules/generate` | Generate topology- & scenario-tailored Wazuh XML & Sigma YAML |
-| `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `inject`, `reinject`, `drill/*`, `actions/*`, `answer-key`, `wazuh/*`) |
+| `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `inject`, `reinject`, `drill/*`, `actions/*`, `aar`, `answer-key`, `siem-plan`, `siem-provision`, `wazuh/*`) |
 | `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, & local config (`0600`) |
 | `GET/POST/PATCH/DELETE /api/v1/workspace/*` | Disk-backed saved topologies, scenarios, and AAR history (`~/.archsim/workspace/`) |
 
@@ -396,24 +398,23 @@ export ARCHSIM_RATE_LIMIT_RPM="120"
 ```text
 ARCHSIM/
 ├── src/archsim/
-│   ├── api/                 # FastAPI routes & offline SOC Studio web dashboard (static/)
-│   ├── exporters/           # 15 format exporters (OCSF, CloudTrail, Wazuh, Suricata, Zeek...)
-│   ├── parsers/             # Topology, Terraform, Kubernetes, Compose, & NL parsers
-│   ├── predictor/           # 13-category actor cohort predictor & fleet sizing
-│   ├── simulator/           # DSL compiler, threat chains, graph paths, & live engine
-│   ├── audit.py             # Shift-Left CI/CD gate (Markdown, SARIF v2.1.0, JSON)
-│   ├── cti_analyzer.py      # CVE/MITRE CTI advisory parser & topology mapper
-│   ├── rules_gen.py         # Wazuh XML & Sigma YAML generator + coverage diagnostics
-│   ├── scoring.py           # Hard-Gate + 0-100 Rubric + Purple-Team LLM Judge
-│   ├── threat_model.py      # DFD, STRIDE, Zero-Trust, ADTree, D3FEND, & STIX 2.1
-│   ├── verifier.py          # Formal topology (T-INV) & scenario (S-INV) invariants
-│   └── wazuh_agent.py       # Native 1515/1514 virtual agent client (+ wazuh_modules.py)
+│   ├── api/                 # FastAPI bootstrap (app.py), security.py, routes/ & offline SOC Studio UI (static/)
+│   ├── exporters/           # 15 format exporters (OCSF, CloudTrail, Wazuh, Suricata, Zeek, auditd...)
+│   ├── llm/                 # OpenAI-compatible client, TelemetryPlan (content.py), & leak guardrails
+│   ├── parsers/             # Topology, Terraform, K8s, Compose, NL, & 9 verified blueprints (blueprints.py)
+│   ├── predictor/           # 13-category actor cohort predictor & endpoint/workstation factory
+│   ├── security/            # audit.py, threat_model.py, cti_analyzer.py, verifier.py, scoring.py, rules_gen.py
+│   ├── siem/                # Sinks, SIEM placement policy, Wazuh 4.9.2 fleet, admin cleanup & deep modules
+│   ├── simulator/           # Batch & live engines, DSL compiler, 8 APT profiles (dsl_builders.py), 20 chains
+│   ├── catalog.py           # 29 asset types & 20 built-in MITRE ATT&CK scenario metadata
+│   ├── cli.py               # Typer CLI (parse, predict, generate, replay, live, audit, rules, catalog, serve)
+│   └── models.py            # Canonical Pydantic domain models
 ├── examples/                # Sample YAML, Terraform, K8s, Korean NL & custom scenarios
 ├── labs/
-│   ├── wazuh/               # Wazuh 4.9.2 compose, bootstrapper, rules XML, & AR script
+│   ├── wazuh/               # Wazuh 4.9.2 compose, bootstrapper, rules XML (100500-100518), & AR script
 │   └── cicd/                # GitHub Actions Shift-Left PR security gate workflow
-├── docs/                    # RELEASE_NOTES.md & WAZUH_LAB_GUIDE.md
-└── tests/                   # 272 unit, API, invariant, & dashboard regression tests
+├── docs/                    # USER_GUIDE_KO.md, ARCHITECTURE.md, RELEASE_NOTES.md & WAZUH_LAB_GUIDE.md
+└── tests/                   # 281 unit, API, invariant, & dashboard regression tests
 ```
 
 ---
@@ -421,4 +422,4 @@ ARCHSIM/
 ## Verification & Documentation
 
 - **CI Pipeline**: [.github/workflows/ci.yml](.github/workflows/ci.yml) runs `ruff check src tests`, `mypy src`, `node --check` across dashboard scripts, and `pytest --cov=archsim --cov-fail-under=80` on Python `3.10` / `3.11` / `3.12`.
-- **Documentation**: [Release Notes (`v1.3.0`)](docs/RELEASE_NOTES.md) · [Wazuh 4.9.2 Lab Guide](docs/WAZUH_LAB_GUIDE.md) · [Wazuh Rules XML](labs/wazuh/archsim_rules.xml) · [CI/CD Security Gate Workflow](labs/cicd/archsim-security-gate.yml)
+- **Documentation**: [한국어 사용 가이드](docs/USER_GUIDE_KO.md) · [Codebase Architecture](docs/ARCHITECTURE.md) · [Release Notes (`v1.3.0`)](docs/RELEASE_NOTES.md) · [Wazuh 4.9.2 Lab Guide](docs/WAZUH_LAB_GUIDE.md) · [Wazuh Rules XML](labs/wazuh/archsim_rules.xml) · [CI/CD Security Gate Workflow](labs/cicd/archsim-security-gate.yml)

@@ -155,6 +155,9 @@ def health() -> dict[str, Any]:
 
 @app.get("/api/v1/catalog")
 def get_catalog() -> dict[str, Any]:
+    from archsim.parsers.blueprints import TOPOLOGY_BLUEPRINTS
+    from archsim.simulator.dsl_builders import THREAT_GROUP_PROFILES
+
     return {
         "asset_types": {
             k.value: {
@@ -180,6 +183,22 @@ def get_catalog() -> dict[str, Any]:
                 "required_any_assets": [a.value for a in sc.required_any_assets],
             }
             for k, sc in ATTACK_SCENARIOS.items()
+        },
+        "blueprints": {
+            k: {
+                "label": bp["label"],
+                "component_count": len(bp["components"]),
+                "edge_count": len(bp["edges"]),
+            }
+            for k, bp in TOPOLOGY_BLUEPRINTS.items()
+        },
+        "threat_groups": {
+            k: {
+                "label": prof["label"],
+                "actor_category": prof["actor_category"].value,
+                "mitre_summary": list(prof["mitre_summary"]),
+            }
+            for k, prof in THREAT_GROUP_PROFILES.items()
         },
     }
 
