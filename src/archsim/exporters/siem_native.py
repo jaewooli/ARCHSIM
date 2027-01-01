@@ -71,6 +71,12 @@ def to_nginx_line(event: SecurityEvent, strip_labels: bool = False) -> str:
     if safe_details.get("trace_id"):
         trace_id = _clean_line(safe_details["trace_id"], 64).replace('"', "")
         extras.append(f'trace_id="{trace_id}"')
+    if safe_details.get("waf_rule_matched"):
+        waf_rule = _clean_line(safe_details["waf_rule_matched"], 96).replace('"', "")
+        extras.append(f'waf_rule="{waf_rule}"')
+    if safe_details.get("payload_sample"):
+        payload_s = _clean_line(safe_details["payload_sample"], 160).replace('"', "")
+        extras.append(f'payload="{payload_s}"')
     return f"{base_line} {' '.join(extras)}" if extras else base_line
 
 

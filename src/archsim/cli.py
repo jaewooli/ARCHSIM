@@ -1058,6 +1058,56 @@ def cmd_rules(
         typer.echo(result.sigma_yaml.rstrip("\n"))
 
 
+@app.command("benchmark")
+def cmd_benchmark(
+    source: str = typer.Argument(
+        "examples/enterprise_saas.yaml",
+        help="Path to architecture file (YAML, Terraform, K8s, Compose, NL).",
+    ),
+    input_format: InputFormat = typer.Option("auto", "--input-format", "-i", help="Input format."),
+    scale: ScalePreset = typer.Option(ScalePreset.SMALL, "--scale", "-s", help="tiny|small|medium"),
+    out_fmt: Literal["table", "json", "markdown"] = typer.Option("table", "--format", "-f", help="table|json|markdown"),
+    seed: int = typer.Option(42, "--seed", help="Random seed."),
+) -> None:
+    """Benchmark telemetry against external Wazuh built-in & SigmaHQ-equivalent detection rules."""
+    from archsim.security.benchmark import format_benchmark_markdown, run_external_rules_benchmark
+
+    spec = _load_spec(source, None, input_format, use_llm=False, allow_fallback=True)
+    report = run_external_rules_benchmark(spec, seed=seed, scale_preset=scale, strip_labels=True)
+
+    if out_fmt == "json":
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2))
+        return
+    if out_fmt == "markdown":
+        typer.echo(format_benchmark_markdown(report))
+        return
+
+    table = Table(title=f"External Ruleset Benchmark — {report['architecture_name']}")
+    table.add_column("Rule ID", style="cyan")
+    table.add_column("Framework")
+    table.add_column("Title")
+    table.add_column("TP", justify="right")
+    table.add_column("FP", justify="right")
+    table.add_column("Status", justify="center")
+    for r in report["per_rule"]:
+        table.add_row(
+            r["rule_id"],
+            r["source_framework"],
+            r["title"],
+            str(r["tp"]),
+            str(r["fp"]),
+            "[green]HIT[/green]" if r["matched"] else "[yellow]NO-HIT[/yellow]",
+        )
+    console.print(table)
+    console.print(
+        f"[bold]Events:[/bold] {report['total_events']} | "
+        f"[bold]Throughput:[/bold] {report['throughput_eps']:,} EPS | "
+        f"[bold]Rule Coverage:[/bold] {report['rules_triggered']}/{report['rules_evaluated']} ({report['rule_coverage_pct']}%) | "
+        f"[bold]Detection:[/bold] {report['malicious_detection_rate_pct']}% | "
+        f"[bold]Benign FPR:[/bold] {report['benign_fpr_pct']}%"
+    )
+
+
 @app.command("serve")
 def cmd_serve(
     host: str = typer.Option("127.0.0.1", "--host", help="Bind host."),

@@ -32,6 +32,7 @@ from archsim.exporters.ids_native import (
     to_windows_eventchannel_wire,
     to_zeek_record,
 )
+from archsim.exporters.native import to_cloudtrail_record
 from archsim.exporters.siem_native import (
     to_firewall_line,
     to_nginx_line,
@@ -655,6 +656,13 @@ def format_event_for_wazuh_agent(
         "severity": event.severity.value,
         **{k: v for k, v in safe_details.items() if v is not None},
     }
+    if event.log_source in (
+        LogSourceType.CLOUD_AUDIT,
+        LogSourceType.IAM_AUDIT,
+        LogSourceType.STORAGE_ACCESS,
+    ) and str(event.vendor or "").lower().startswith("aws"):
+        payload["integration"] = "aws"
+        payload["aws"] = to_cloudtrail_record(event, strip_labels=strip_labels)
     if safe_corr:
         payload["correlation_id"] = safe_corr
     if not strip_labels and event.labels:

@@ -2,7 +2,7 @@
 
 # ARCHSIM
 
-**Infrastructure-Driven Security Actor Predictor, Real-Time Wazuh Virtual Agent Fleet & Multi-Format Telemetry Simulator**
+**Zero-VM Wazuh 4.9.2 SOC Practice & Detection Engineering Platform — Multi-Format Telemetry Simulator**
 
 [![Version](https://img.shields.io/badge/version-v1.3.0-2563eb?style=flat-square)](docs/RELEASE_NOTES.md)
 [![CI](https://github.com/jaewooli/ARCHSIM/actions/workflows/ci.yml/badge.svg)](https://github.com/jaewooli/ARCHSIM/actions/workflows/ci.yml)
@@ -22,6 +22,25 @@ Given any infrastructure specification — **YAML/JSON topology, Terraform HCL/`
 
 > [!TIP]
 > **Zero-VM SIEM Practice & 100% Offline Fallback.** Run dozens to hundreds of realistic endpoints (`Syscollector`, `FIM`, `SCA`, native OS/IDS logs, and Active Response) against a live Wazuh 4.9.2 manager without spinning up VMs or agent containers. Every LLM feature falls back cleanly to deterministic offline rule engines when no API key is configured.
+
+---
+
+> [!NOTE]
+> **Scope & Realistic Boundaries.** ArchSim excels at **low-cost SIEM rule tuning, SOC Tier-1 triage drills, and topology-driven attack-path training** across 50–150+ virtual hosts. Because telemetry is synthesized (no live OS kernel or packet capture), it does **not** replace full live-OS DFIR forensics, memory dumps, or unanticipated kernel artifacts.
+
+## Measured External Ruleset Benchmark (`archsim benchmark`)
+
+Measured directly with ArchSim's own custom rules (`100500–100518`) **completely bypassed** (`strip_labels=True`, reproducible `seed=42`, `examples/enterprise_saas.yaml`, `small` scale):
+
+| Metric | Measured Result |
+| :--- | :--- |
+| **Events Generated** | `6,468` (`135` malicious, `6,333` benign) |
+| **Generation Throughput** | **`25,417.2 EPS`** (`254.5 ms`) |
+| **External Rule Coverage** (Wazuh Built-In + SigmaHQ) | **`12 / 12` (`100.0%`)** |
+| **Malicious Detection Rate** (12 external rules alone) | **`41.5%`** (`56 / 135`) |
+| **Benign False-Positive Rate** (incl. gray-area noise) | **`5.05%`** (`320 / 6,333`) |
+
+> Highlights: `sigmahq_aws_iam_or_kms_tamper` (**3 TP / 0 FP**), `sigmahq_k8s_pods_exec_or_secrets` (**5 TP / 0 FP**), `wazuh_builtin_550_fim_syscheck` (**5 TP / 0 FP**), `wazuh_builtin_5710_sshd_fail` (**1 TP / 0 FP**), `wazuh_builtin_31103_web_sqli_traversal` (**1 TP / 0 FP**). Reproduce anytime with `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown`.
 
 ---
 
@@ -106,6 +125,7 @@ flowchart LR
 
 - **V2 Realism Engine**: 13 actor categories (external users, crawlers, auto-inferred employee/admin workstations with dept `/24` VLANs, developers, service accounts, CI/CD, security agents, B2B partners + 4 threat categories), stateful baseline episodes, gray-area benign SOC noise, `trace_id`/`X-Forwarded-For` correlation, diurnal traffic curves, adaptive evasion, and `--strip-labels` ground-truth scrubbing.
 - **15 Export Formats**: `json`, `ndjson`, `ocsf` (v1.1), `syslog` (RFC 5424), `cef` (ArcSight), `cloudtrail` (v1.09), `okta`, `crowdstrike` (Falcon FDR), `wazuh`, `windows_event` (Security/Sysmon), `nginx`, `firewall` (PAN-OS), `suricata` (EVE JSON), `zeek` (Network JSON), and `native` auto-router.
+- **Adversarial Closed-Loop Defense (`Live SIEM Lab`)**: Isolating a benign web/app host causes real HTTP `503` outages, lowers `sla_availability_pct`, and penalizes the AAR score (up to `-15 pts`). With `adaptive_evasion=True`, attackers blocked by `block_ip` rotate IPs and attackers locked via `lock_user` during cloud/IAM/K8s/data stages pivot via **stolen session/STS token persistence** (`svc-token-*`).
 - **Auto-Generated Detection Rules** (`archsim rules`): Emits topology- & scenario-tailored **Wazuh XML** (with `{placeholder}` stripping, `low` severity regex support, and `<if_matched_sid>`/`<frequency>`/`<timeframe>` companion rules for `burst_count >= 3`) and **Sigma YAML**, plus per-step coverage diagnostics (`has_siem`, target validity, decoder accuracy).
 
 ### Interactive SOC Studio Web Dashboard
@@ -317,6 +337,7 @@ Sample output posted by [labs/cicd/archsim-security-gate.yml](labs/cicd/archsim-
 | `archsim replay` | Replay logs into Syslog UDP/TCP, Splunk HEC, or OpenSearch | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink splunk-hec --target https://splunk.local:8088 --speed 10.0` |
 | `archsim live` | Continuous real-time streaming to Wazuh Virtual Agents or SIEM sinks | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514 --auth-port 1515` |
 | `archsim audit` | Shift-Left CI/CD architecture & attack-path audit (`markdown`, `sarif`, `json`) | `.venv/bin/archsim audit examples/aws_infra.tf --format sarif --fail-on high --no-llm` |
+| `archsim benchmark` | Benchmark telemetry against 12 external Wazuh built-in & SigmaHQ rules (`table`, `json`, `markdown`) | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown` |
 | `archsim rules` | Generate **Wazuh Custom Rules XML** and **Sigma YAML** | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --parent-rule-id 100500 --out ./rules_out --no-llm` |
 | `archsim catalog` | List scale presets (`tiny`–`enterprise`) and built-in MITRE ATT&CK scenarios | `.venv/bin/archsim catalog` |
 | `archsim serve` | Launch FastAPI server + SOC Studio Web Dashboard (`/`) + OpenAPI (`/docs`) | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |
@@ -356,6 +377,7 @@ Interactive OpenAPI / Swagger UI is served at `http://127.0.0.1:8000/docs`.
 | `POST /api/v1/export/preview` | Preview 1–5 real formatted log records before export or SIEM replay |
 | `POST /api/v1/replay` | Stream simulated telemetry into Syslog UDP/TCP, Splunk HEC, or OpenSearch |
 | `POST /api/v1/audit` | Shift-Left security & attack-path audit (`json`, `markdown`, `sarif`) |
+| `POST /api/v1/benchmark/rules-compat` | External Wazuh built-in & SigmaHQ compatibility benchmark (`json` + `markdown`) |
 | `POST /api/v1/rules/generate` | Generate topology- & scenario-tailored Wazuh XML & Sigma YAML |
 | `GET/POST/DELETE /api/v1/live/*` | Live SIEM Lab lifecycle (`start`, `stop`, `status`, `telemetry-plan`, `inject`, `reinject`, `drill/*`, `actions/*`, `aar`, `answer-key`, `siem-plan`, `siem-provision`, `wazuh/*`) |
 | `GET/POST /api/v1/llm/*` | Runtime LLM status, provider `/models` discovery, & local config (`0600`) |
@@ -414,7 +436,7 @@ ARCHSIM/
 │   ├── wazuh/               # Wazuh 4.9.2 compose, bootstrapper, rules XML (100500-100518), & AR script
 │   └── cicd/                # GitHub Actions Shift-Left PR security gate workflow
 ├── docs/                    # USER_GUIDE_KO.md, ARCHITECTURE.md, RELEASE_NOTES.md & WAZUH_LAB_GUIDE.md
-└── tests/                   # 281 unit, API, invariant, & dashboard regression tests
+└── tests/                   # 285 unit, API, invariant, benchmark, & dashboard regression tests
 ```
 
 ---

@@ -146,6 +146,9 @@ class ActiveResponseState:
             updated.details["defense_control"] = "Active Response (EDR Host Isolation)"
             updated.details["active_response_action"] = "isolate_host"
             updated.details["defense_reason"] = host_rule.reason
+            if updated.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF):
+                updated.details["status_code"] = 503
+                updated.details["failure_reason"] = "host_isolated_service_unavailable"
             return True, updated
 
         assert user_rule is not None

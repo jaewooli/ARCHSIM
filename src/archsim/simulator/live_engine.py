@@ -394,6 +394,9 @@ class LiveSessionManager:
         self._auto_stop_mono: float | None = None
         self._auto_stopped: bool = False
         self._adaptive_evasion: bool = False
+        self._benign_total_events: int = 0
+        self._benign_disrupted_events: int = 0
+        self._disrupted_by_action: dict[str, int] = {"block_ip": 0, "isolate_host": 0, "lock_user": 0}
 
     def start(
         self,
@@ -614,6 +617,9 @@ class LiveSessionManager:
             self._events_sent = 0
             self._failed_events = 0
             self._bytes_sent = 0
+            self._benign_total_events = 0
+            self._benign_disrupted_events = 0
+            self._disrupted_by_action = {"block_ip": 0, "isolate_host": 0, "lock_user": 0}
             self._bg_seq = 0
             self._baseline_seq = 0
             self._comp_bg_cursor = 0
@@ -729,6 +735,14 @@ class LiveSessionManager:
         bg_count = max(1, int(round(total * 0.55)))
         baseline_count = max(1, total - bg_count)
         return baseline_count, bg_count
+
+    def _record_benign_evaluation(self, mitigated: bool, ev: SecurityEvent) -> None:
+        self._benign_total_events += 1
+        if mitigated:
+            self._benign_disrupted_events += 1
+            act = str(ev.details.get("active_response_action") or "")
+            if act in self._disrupted_by_action:
+                self._disrupted_by_action[act] += 1
 
     def _tick_once(self) -> None:
         now = datetime.now(timezone.utc)
@@ -851,6 +865,40 @@ class LiveSessionManager:
                                             (now_mono + 1.0 + st_idx * 1.5, self._queue_seq, inj_id, st_ev),
                                         )
                                     continue
+                        elif (
+                            self._adaptive_evasion
+                            and not rec.evasion_attempted
+                            and ar_act == "lock_user"
+                        ):
+                            token_sources = {
+                                LogSourceType.CLOUD_AUDIT,
+                                LogSourceType.IAM_AUDIT,
+                                LogSourceType.K8S_AUDIT,
+                                LogSourceType.STORAGE_ACCESS,
+                                LogSourceType.DB_AUDIT,
+                            }
+                            rem_items = [item for item in self._attack_queue if item[2] == inj_id]
+                            if rem_items and any(item[3].log_source in token_sources for item in rem_items):
+                                self._attack_queue = [item for item in self._attack_queue if item[2] != inj_id]
+                                heapq.heapify(self._attack_queue)
+                                rem_evs = [item[3] for item in sorted(rem_items, key=lambda x: (x[0], x[1]))]
+                                alt_user = f"svc-token-{rec.seed % 1000:03d}"
+                                rec.evasion_attempted = True
+                                rec.evasion_count += 1
+                                if alt_user not in rec.compromised_users:
+                                    rec.compromised_users.append(alt_user)
+                                rec.total_steps = rec.delivered_steps + len(rem_evs)
+                                for st_idx, st_ev in enumerate(rem_evs):
+                                    piv_ev = st_ev.model_copy(deep=True)
+                                    piv_ev.username = alt_user
+                                    piv_ev.details["evasion_technique"] = "stolen_token_session_persistence"
+                                    piv_ev.details["evaded_control"] = "lock_user"
+                                    self._queue_seq += 1
+                                    heapq.heappush(
+                                        self._attack_queue,
+                                        (now_mono + 1.0 + st_idx * 1.5, self._queue_seq, inj_id, piv_ev),
+                                    )
+                                continue
                         remaining = max(0, rec.total_steps - rec.delivered_steps)
                         rec.blocked_steps = min(rec.total_steps, rec.blocked_steps + 1 + remaining)
                         if rec.contained_at is None:
@@ -895,7 +943,8 @@ class LiveSessionManager:
             while self._episode_queue and self._episode_queue[0][0] <= now_mono:
                 _ep_at, _ep_seq, ep_raw_ev = heapq.heappop(self._episode_queue)
                 ep_item = ep_raw_ev.model_copy(update={"timestamp": now})
-                _, processed_ep_step = self._active_responses.evaluate_event(ep_item)
+                mit_ep_q, processed_ep_step = self._active_responses.evaluate_event(ep_item)
+                self._record_benign_evaluation(mit_ep_q, processed_ep_step)
                 batch.append(processed_ep_step)
 
             baseline_count, bg_count = self._compute_tick_counts(now)
@@ -921,7 +970,8 @@ class LiveSessionManager:
                 )
                 if sess_events:
                     attach_session_fingerprints(sess_events, actor)
-                    _, processed_first = self._active_responses.evaluate_event(sess_events[0])
+                    mit_first, processed_first = self._active_responses.evaluate_event(sess_events[0])
+                    self._record_benign_evaluation(mit_first, processed_first)
                     batch.append(processed_first)
                     cum_delay = 0.0
                     for step_ev in sess_events[1:]:
@@ -966,7 +1016,8 @@ class LiveSessionManager:
                     ev_list.extend(hops)
                 attach_session_fingerprints(ev_list, actor)
                 for item in ev_list:
-                    _, processed_item = self._active_responses.evaluate_event(item)
+                    mit_item, processed_item = self._active_responses.evaluate_event(item)
+                    self._record_benign_evaluation(mit_item, processed_item)
                     batch.append(processed_item)
 
             is_gray_tick = (self._tick_counter % 15 == 0) or (
@@ -995,7 +1046,8 @@ class LiveSessionManager:
                     if not self._gray_area_pool:
                         break
                     ga_ev = self._gray_area_pool.popleft().model_copy(update={"timestamp": now})
-                    _, processed_ga = self._active_responses.evaluate_event(ga_ev)
+                    mit_ga, processed_ga = self._active_responses.evaluate_event(ga_ev)
+                    self._record_benign_evaluation(mit_ga, processed_ga)
                     batch.append(processed_ga)
 
             noise_targets: list[tuple[Any, Any]] = []
@@ -1021,7 +1073,8 @@ class LiveSessionManager:
                 self._bg_seq += 1
                 ep_ts = now + timedelta(milliseconds=rng.randint(0, 400))
                 ep_ev = _generate_endpoint_bg_event(rng, ep_actor, ep_ts, self._bg_seq, cfg.seed, plan.domain)
-                _, processed_ep = self._active_responses.evaluate_event(ep_ev)
+                mit_ep_bg, processed_ep = self._active_responses.evaluate_event(ep_ev)
+                self._record_benign_evaluation(mit_ep_bg, processed_ep)
                 batch.append(processed_ep)
 
             for _ in range(comp_bg_count):
@@ -1042,7 +1095,8 @@ class LiveSessionManager:
                     plan.domain,
                     len(pool),
                 )
-                _, processed_bg = self._active_responses.evaluate_event(bg_ev)
+                mit_bg, processed_bg = self._active_responses.evaluate_event(bg_ev)
+                self._record_benign_evaluation(mit_bg, processed_bg)
                 batch.append(processed_bg)
 
             self._last_tick_at = now.isoformat().replace("+00:00", "Z")
@@ -1534,6 +1588,16 @@ class LiveSessionManager:
                 "auto_stopped": self._auto_stopped,
                 "last_error": self._last_error,
                 "active_responses": ar_snap,
+                "sla_impact": {
+                    "benign_total_events": self._benign_total_events,
+                    "benign_disrupted_events": self._benign_disrupted_events,
+                    "sla_availability_pct": (
+                        round(((self._benign_total_events - self._benign_disrupted_events) / self._benign_total_events) * 100.0, 2)
+                        if self._benign_total_events > 0
+                        else 100.0
+                    ),
+                    "disrupted_by_action": dict(self._disrupted_by_action),
+                },
                 "live_overlay": {
                     "running": self._running,
                     "hits_by_component": dict(self._live_hits_by_component),
@@ -1615,7 +1679,20 @@ class LiveSessionManager:
                 speed_pts = 0.0
             else:
                 speed_pts = 20.0 * (1.0 - (mttr_seconds - 30.0) / 270.0)
-            score = round(max(0.0, min(100.0, containment_pts + intercept_pts + speed_pts - false_positives * 8.0)), 1)
+            sla_availability_pct = (
+                round(((self._benign_total_events - self._benign_disrupted_events) / self._benign_total_events) * 100.0, 2)
+                if self._benign_total_events > 0
+                else 100.0
+            )
+            sla_penalty = (
+                round(min(15.0, max(0.0, (99.0 - sla_availability_pct) * 0.5)), 1)
+                if self._benign_disrupted_events > 0 and sla_availability_pct < 99.0
+                else 0.0
+            )
+            score = round(
+                max(0.0, min(100.0, containment_pts + intercept_pts + speed_pts - false_positives * 8.0 - sla_penalty)),
+                1,
+            )
 
             if score >= 95.0:
                 grade = "S"
@@ -1651,6 +1728,7 @@ class LiveSessionManager:
                 f"- **Average MTTR**: {mttr_label}",
                 f"- **Early Interception**: {early_interception_pct}%",
                 f"- **False Positive Actions**: {false_positives}",
+                f"- **SLA Availability**: {sla_availability_pct}% (`{self._benign_disrupted_events}` benign events disrupted, penalty `-{sla_penalty}`)",
                 "",
                 "## Scenario Breakdown",
                 "",
@@ -1688,6 +1766,9 @@ class LiveSessionManager:
                 "total_injections": total_inj,
                 "early_interception_pct": early_interception_pct,
                 "false_positives": false_positives,
+                "sla_availability_pct": sla_availability_pct,
+                "benign_disrupted_events": self._benign_disrupted_events,
+                "sla_penalty": sla_penalty,
                 "generated_at": now_iso,
                 "markdown": "\n".join(lines),
             }

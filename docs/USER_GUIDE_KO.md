@@ -1,6 +1,19 @@
 # ARCHSIM 프로젝트 개요 및 사용 가이드 (`v1.3.0`)
 
-> **한 줄 요약**: 물리 서버나 VM 수십 대를 직접 띄우지 않고도, **임의의 인프라 구성(YAML · Terraform · Kubernetes · Docker Compose · 자연어)** 에서 실제 SIEM/SOC에 바로 투입 가능한 보안 텔레메트리와 공격 시나리오를 생성·실시간 전송하고, **Wazuh 4.9.2 방어 실습 · 탐지 룰 검증 · Shift-Left CI/CD 보안 감사**까지 한 번에 수행하는 엔진입니다.
+> **한 줄 요약**: 물리 서버나 VM 수십 대 없이도, **임의의 인프라 구성(YAML · Terraform · Kubernetes · Docker Compose · 자연어)** 에서 실제 Wazuh 4.9.2 가상 에이전트와 표준 텔레메트리를 실시간 생성해 **SOC 1차 방어 실습 · Detection Engineering(룰 튜닝/검증) · 토폴로지 기반 공격 경로 훈련**을 수행하는 플랫폼입니다.
+
+> **현실적 범위와 한계**: ArchSim은 실제 OS 커널/메모리 덤프를 띄우는 풀-스택 DFIR 랩을 대체하지 않습니다. 대신 **저비용 SIEM 탐지 룰 검증·오탐 튜닝·대결형 트리아지 훈련**에 특화되어 있으며, `archsim benchmark`로 ArchSim 자체 룰(`100500–100518`) 없이 **외부 표준 룰(Wazuh 내장 + SigmaHQ)** 호환성을 정량 측정합니다.
+
+---
+
+## 실측 외부 룰셋 벤치마크 (`archsim benchmark`)
+
+`examples/enterprise_saas.yaml` (`scale=small`, `seed=42`, `strip_labels=True`) 기준, ArchSim 자체 룰을 전혀 쓰지 않은 실측 결과:
+
+- **생성량 / 처리량**: `6,468건` (`악성 135`, `정상 6,333`) · **`25,417.2 EPS`** (`254.5 ms`)
+- **외부 표준 룰 커버리지**: **`12 / 12` (`100.0%`)** (Wazuh 내장 8종 + SigmaHQ 4종)
+- **악성 탐지율 / 정상 오탐률(FPR)**: **`41.5%`** (`56/135`) / **`5.05%`** (`320/6,333`)
+- 재현 명령: `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown`
 
 ---
 
@@ -77,7 +90,8 @@
 - **가상 에이전트 플릿 (`1515/tcp` 등록 · `1514/tcp` AES-256-CBC)**: 별도 컨테이너/VM 없이 OS 서버와 개별 PC를 Wazuh `Endpoints` 탭에 **`Active` 에이전트**로 등록하고, WAF/ALB/S3/Okta/IAM 등 에이전트리스·관리형 PaaS 자산은 **`archsim-log-collector`** 1대로 분리 전달 (`siem` `#000` 제외)
 - **심층 에이전트 모듈 (기본 ON)**: `Syscollector` DBSync 7종 테이블(OS/하드웨어/네트워크/포트/OS별 패키지+CVE/프로세스), `SCA`(CIS 벤치마크 점수 및 자산 오설정 반영), `FIM`(`8:syscheck:` 실시간 변조 이벤트), `vuln_scan.json` CVE 베이스라인(룰 `100518`)
 - **Blind Purple-Team Drill & AAR**: 시간차 공격 주입, 정답지 격리, 종료 후 점수화 AAR(After Action Report) 및 이력 저장
-- **양방향 Active Response**: Wazuh Manager의 네이티브 `#!-execd` 명령 및 Webhook 스크립트를 받아 `block_ip`, `isolate_host`, `lock_user`를 실시간 반영
+- **양방향 대결형 Active Response & SLA 페널티**: Wazuh Manager의 네이티브 `#!-execd` 명령 및 Webhook으로 `block_ip`, `isolate_host`, `lock_user`를 실시간 반영합니다. 정상 웹/앱 호스트를 잘못 격리하면 실제 HTTP **`503` 장애**와 **`sla_availability_pct` 하락(AAR 최대 `-15점` 감점)**이 발생하며, `adaptive_evasion=True` 시 `block_ip`는 IP 로테이션, `lock_user`는 클라우드/IAM/K8s/데이터 단계의 **탈취 토큰 지속성(`svc-token-*`)**으로 우회를 시도합니다.
+- **AWS CloudTrail 호환 와이어**: AWS 클라우드/IAM/S3 JSON 전송 시 `"integration": "aws"` + `"aws"` CloudTrail 객체를 함께 포함해 Wazuh 기본 AWS 룰(`80200+`)과 ArchSim 룰이 동시 매칭됩니다.
 - **디스크·에이전트 관리**: `DISABLE_VULN_DETECTION=1` 기본 보호(약 55GB CVE 피드 스파이크 방지), 대시보드/CLI에서 안전한 로그 삭제 및 `#001` 에이전트 초기화 지원
 
 ### 2-6. Shift-Left CI/CD 보안 게이트 (`archsim audit`)
@@ -133,6 +147,7 @@ docker compose up --build -d
 | `replay` | Syslog / Splunk HEC / OpenSearch 전송 | `.venv/bin/archsim replay examples/enterprise_saas.yaml --sink syslog-udp --target 127.0.0.1:514` |
 | `live` | 실시간 스트리밍 및 Wazuh 가상 에이전트 | `.venv/bin/archsim live examples/enterprise_saas.yaml --sink wazuh-agent --target 127.0.0.1:1514` |
 | `audit` | Shift-Left CI/CD 보안 감사 | `.venv/bin/archsim audit examples/aws_infra.tf --format markdown --fail-on high --no-llm` |
+| `benchmark` | 외부 Wazuh/SigmaHQ 표준 룰 호환성 벤치마크 | `.venv/bin/archsim benchmark examples/enterprise_saas.yaml --scale small --format markdown` |
 | `rules` | Wazuh XML / Sigma YAML 탐지 룰 생성 | `.venv/bin/archsim rules examples/enterprise_saas.yaml --format both --parent-rule-id 100500 --out ./rules_out --no-llm` |
 | `catalog` | 규모 프리셋 및 내장 시나리오 조회 | `.venv/bin/archsim catalog` |
 | `serve` | 웹 대시보드 & REST API 서버 실행 | `.venv/bin/archsim serve --host 127.0.0.1 --port 8000` |

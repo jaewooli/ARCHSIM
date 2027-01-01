@@ -1642,3 +1642,28 @@ def api_export_preview(req: ExportPreviewRequest) -> dict[str, Any]:
         "samples": samples,
         "preview_text": "\n".join(samples),
     }
+
+
+class RulesCompatBenchmarkRequest(BaseModel):
+    content: str | None = None
+    format: InputFormat = "auto"
+    architecture: ArchitectureSpec | None = None
+    scale_preset: ScalePreset = ScalePreset.SMALL
+    seed: int = 42
+    strip_labels: bool = True
+
+
+@router.post("/benchmark/rules-compat")
+def api_benchmark_rules_compat(req: RulesCompatBenchmarkRequest) -> dict[str, Any]:
+    """Benchmark telemetry against external Wazuh built-in & SigmaHQ-equivalent detection rules."""
+    from archsim.security.benchmark import format_benchmark_markdown, run_external_rules_benchmark
+
+    spec = _resolve_target_spec(req.architecture, req.content, req.format, require_explicit=False)
+    report = run_external_rules_benchmark(
+        spec,
+        seed=req.seed,
+        scale_preset=req.scale_preset,
+        strip_labels=req.strip_labels,
+    )
+    report["markdown"] = format_benchmark_markdown(report)
+    return report

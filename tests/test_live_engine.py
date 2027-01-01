@@ -630,3 +630,93 @@ def test_live_siem_deployment_plan_and_auto_provision() -> None:
     siem_nodes = [c for c in prov["architecture"]["components"] if c["type"] == "siem"]
     assert len(siem_nodes) == 1 and siem_nodes[0]["zone"] == "management" and siem_nodes[0]["exposure"] == "restricted"
     assert any(e["target"] == siem_nodes[0]["id"] for e in prov["architecture"]["edges"])
+
+
+def test_live_sla_disruption_503_and_lock_user_stolen_token_evasion() -> None:
+    """Verify false-positive host isolation disrupts benign HTTP traffic (503 + SLA penalty) and lock_user triggers token evasion."""
+    import heapq
+    import time
+
+    from archsim.models import ActorCategory, LogSourceType, SecurityEvent, Severity
+
+    spec = parse_architecture_path(EXAMPLES / "enterprise_saas.yaml", use_llm=False)
+    mgr = LiveSessionManager()
+    sink = MemoryRingSink(maxlen=500)
+    try:
+        mgr.start(
+            spec,
+            ScaleConfig(preset="small", volume_profile="realistic", seed=7),
+            sink,
+            tick_seconds=1.0,
+            strip_labels=False,
+            adaptive_evasion=True,
+            use_llm=False,
+        )
+        # 1. Isolate a primary web/ingress component and verify HTTP 503 + SLA degradation
+        web_comp = next(c.id for c in spec.components if c.type.value in ("load_balancer", "web_app", "waf", "api_gateway"))
+        mgr.apply_action("isolate_host", web_comp, "False positive isolation drill")
+        for _ in range(5):
+            mgr._tick_once()
+        st = mgr.status()
+        sla = st["sla_impact"]
+        assert sla["benign_total_events"] > 0
+        assert sla["benign_disrupted_events"] > 0
+        assert sla["sla_availability_pct"] < 100.0
+        assert sla["disrupted_by_action"]["isolate_host"] > 0
+        assert any(
+            ev.log_source in (LogSourceType.HTTP_ACCESS, LogSourceType.WAF)
+            and ev.details.get("status_code") == 503
+            and ev.details.get("failure_reason") == "host_isolated_service_unavailable"
+            for ev in sink.captured
+        )
+
+        # 2. Inject cloud/IAM attack, lock initial compromised user -> adaptive stolen-token persistence evasion
+        mgr.revoke_action("isolate_host", web_comp)
+        inj = mgr.inject_attack("compromised_workload_k8s_secrets", seed=99, time_scale=20.0)
+        inj_id = inj["injection_id"]
+        with mgr._lock:
+            rec = mgr._injections[inj_id]
+            now_mono = time.monotonic()
+            # Ensure initial step uses a lockable username and second step is a cloud/IAM step due now
+            from datetime import datetime, timezone
+
+            ts_now = datetime.now(timezone.utc)
+            ev1 = SecurityEvent(
+                event_id="ev-lock-1", timestamp=ts_now, log_source=LogSourceType.IDP_AUTH, vendor="okta",
+                event_type="sso_login", action="login", outcome="alert", severity=Severity.HIGH,
+                actor_id="att_lock", actor_category=ActorCategory.EXTERNAL_ATTACKER,
+                username="emp_target", src_ip="198.51.100.77", dst_ip="10.10.0.5",
+                dst_component="corp_okta", hostname="corp_okta-01", details={},
+            )
+            ev2 = SecurityEvent(
+                event_id="ev-lock-2", timestamp=ts_now, log_source=LogSourceType.CLOUD_AUDIT, vendor="aws_iam",
+                event_type="iam_policy_tamper", action="PutRolePolicy", outcome="alert", severity=Severity.CRITICAL,
+                actor_id="att_lock", actor_category=ActorCategory.EXTERNAL_ATTACKER,
+                username="emp_target", src_ip="10.10.2.9", dst_ip="10.10.0.1",
+                dst_component="aws_iam", hostname="aws_iam-01", details={},
+            )
+            mgr._attack_queue.clear()
+            heapq.heappush(mgr._attack_queue, (now_mono - 1.0, 1, inj_id, ev1))
+            heapq.heappush(mgr._attack_queue, (now_mono - 0.5, 2, inj_id, ev2))
+            rec.total_steps = 2
+            rec.delivered_steps = 0
+            rec.evasion_attempted = False
+            mgr._contained_injections.discard(inj_id)
+
+        mgr.apply_action("lock_user", "emp_target", "Lock suspected user")
+        mgr._tick_once()
+        with mgr._lock:
+            rec_after = mgr._injections[inj_id]
+            assert rec_after.evasion_attempted is True
+            assert rec_after.evasion_count >= 1
+            assert any(u.startswith("svc-token-") for u in rec_after.compromised_users)
+            assert rec_after.status == "running"
+
+        # 3. AAR includes SLA fields and penalty when disrupted
+        aar = mgr.generate_aar(lang="en")
+        assert "sla_availability_pct" in aar
+        assert "benign_disrupted_events" in aar
+        assert aar["benign_disrupted_events"] > 0
+        assert "SLA Availability" in aar["markdown"]
+    finally:
+        mgr.stop()
